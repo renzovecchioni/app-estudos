@@ -50,7 +50,7 @@ let server: ReturnType<typeof fakeServer>;
 beforeEach(async () => {
   process.env.EXPO_PUBLIC_API_URL = "http://api.test";
   server = fakeServer();
-  global.fetch = jest.fn((url: string, init?: RequestInit) => server.handler(url, init)) as never;
+  globalThis.fetch = jest.fn((url: string, init?: RequestInit) => server.handler(url, init)) as never;
   await tokens.set({ access: "stale-access", refresh: "old-refresh" });
   onSessionExpired(() => {});
 });
@@ -86,8 +86,8 @@ test("refresh recusado limpa os tokens e avisa que a sessão expirou", async () 
 });
 
 test("falha de rede vira ApiError de rede e preserva os tokens", async () => {
-  global.fetch = jest.fn(() => Promise.reject(new TypeError("Network request failed"))) as never;
-  const err = await api("/me").catch((e) => e);
+  globalThis.fetch = jest.fn(() => Promise.reject(new TypeError("Network request failed"))) as never;
+  const err = (await api("/me").catch((e) => e)) as ApiError;
   expect(err).toBeInstanceOf(ApiError);
   expect(err.network).toBe(true);
   expect(await tokens.get()).toEqual({ access: "stale-access", refresh: "old-refresh" });
