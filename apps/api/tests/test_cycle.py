@@ -156,3 +156,42 @@ async def test_concurrent_first_attempts_on_same_topic_do_not_fail(client, ana, 
         *(attempt(client, ana, q[i], "B") for i in range(3)), return_exceptions=True
     )
     assert not [r for r in results if isinstance(r, BaseException)], results
+
+
+async def test_get_question_by_id_does_not_leak_answer(client, ana, catalog):
+    qid = catalog["question_ids"][0]
+    r = await client.get(f"/questions/{qid}", headers=auth(ana))
+    assert r.status_code == 200
+    assert r.json()["id"] == qid
+    for hidden in ("correct_answer", "short_solution", "step_solution"):
+        assert hidden not in r.text
+
+
+async def test_get_question_of_other_users_subject_is_404(client, ana, bia):
+    from estudos.core.db import SessionLocal
+    from estudos.modules.questions.models import Question
+    from estudos.modules.subjects.models import Subject, Topic
+
+    ana_id = (await client.get("/me", headers=auth(ana))).json()["id"]
+    async with SessionLocal() as s:
+        subject = Subject(name="Privada", owner_id=ana_id)
+        s.add(subject)
+        await s.flush()
+        topic = Topic(subject_id=subject.id, name="T")
+        s.add(topic)
+        await s.flush()
+        q = Question(
+            topic_id=topic.id,
+            statement="?",
+            choices=["a", "b"],
+            correct_answer="a",
+            short_solution="x",
+            step_solution=None,
+            source="teste",
+        )
+        s.add(q)
+        await s.commit()
+        qid = str(q.id)
+
+    assert (await client.get(f"/questions/{qid}", headers=auth(ana))).status_code == 200
+    assert (await client.get(f"/questions/{qid}", headers=auth(bia))).status_code == 404

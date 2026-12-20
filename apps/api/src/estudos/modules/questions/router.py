@@ -27,6 +27,19 @@ async def list_questions(
     return list(rows)
 
 
+@router.get("/{question_id}", response_model=QuestionOut)
+async def get_question(question_id: UUID, user: CurrentUser, session: SessionDep):
+    question = await session.scalar(
+        select(Question)
+        .join(Topic, Question.topic_id == Topic.id)
+        .join(Subject, Topic.subject_id == Subject.id)
+        .where(Question.id == question_id, visible_subjects(user))
+    )
+    if question is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Questao nao encontrada")
+    return question
+
+
 @router.get("/{question_id}/solution", response_model=SolutionOut)
 async def get_solution(question_id: UUID, user: CurrentUser, session: SessionDep):
     question = await session.scalar(
