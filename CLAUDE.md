@@ -1,0 +1,238 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+# ESTADO ATUAL DO REPOSITÓRIO
+
+- Fase: **planejamento**. Não há código, `package.json`, testes, build, lint nem repositório git. Não invente comandos de build/test; quando a stack for escolhida, registre-os aqui.
+- Não comece a implementar até o usuário pedir explicitamente. Em fase de planejamento, o trabalho é análise, decisões e documentação.
+- Este arquivo é a única fonte de verdade do produto. Mantenha-o atualizado quando uma decisão for tomada (mova itens de "Decisões em aberto" para uma seção de decisões tomadas).
+- Idioma: o usuário escreve em português (pt-BR); responda no mesmo idioma.
+
+# EXTENSÃO CLAUDE CODE (skills e agentes)
+
+- Agentes de projeto: `.claude/agents/<nome>.md`
+- Skills de projeto: `.claude/skills/<nome>/SKILL.md`
+- Os papéis da equipe multidisciplinar abaixo (PM, arquiteto, dev, UX, IA, banco de dados, segurança, monetização) são candidatos naturais a subagentes, mas ainda não foram criados.
+
+# DECISÕES EM ABERTO (identificadas na análise do briefing)
+
+Pontos ausentes ou contraditórios que devem ser resolvidos antes de implementar:
+
+1. **Escopo vs. MVP**: a descrição quer "o maior app de estudos" com rede social, IA, gravação de aulas, canais de professores, ranking e bloqueio de apps. A seção Benchmarking sugere como prioridade da v1 o ciclo erro → tentativa → trecho da aula → nova questão → reteste. É preciso confirmar esse recorte e o que fica para depois.
+2. **Plataforma e stack indefinidas**: o briefing cita App Store, mas não diz se é iOS nativo, Android, cross-platform ou web. Isso decide a viabilidade do bloqueio de apps/notificações (no iOS exige Screen Time/Family Controls com entitlement da Apple e é bem restrito; no Android é mais factível).
+3. **Menores de idade (12–25)**: LGPD (art. 14) exige consentimento dos responsáveis para menores de 18; rede social com menores exige moderação, controle de privacidade padrão restritivo e denúncia/bloqueio. Definir idade mínima e fluxo de consentimento.
+4. **Gravação de aulas**: exige consentimento do professor e dos presentes, e as gravações permanecem privadas (conforme a jornada). Definir retenção e quem pode ver transcrições/resumos compartilhados.
+5. **Modelo de negócio**: "gratuito para todos" mas IA tem custo variável por uso. Definir limites gratuitos, preço (a jornada diz que o preço e o limite aparecem antes de confirmar) e custo máximo por usuário.
+6. **Origem do conteúdo do banco de questões**: não está definido de onde vêm as questões (licenciadas, geradas por IA, enviadas por usuários/professores) nem como a qualidade e os direitos autorais são tratados. Risco alto com IA gerando gabaritos errados.
+7. **Diferencial**: o briefing diz não haver apps similares, mas o Benchmarking lista StudySmarter, Knowt, Quizlet etc. Reformular o diferencial em torno do ciclo de erros/reforço medido, que é o que de fato não é coberto por eles.
+8. **Nome do app**: ainda não definido.
+9. **Métricas de sucesso** (da jornada): usuários que concluem a primeira sessão e voltam em até 7 dias; taxa de acerto sem dica em questões inéditas sobre temas antes errados.
+
+# PRINCÍPIOS JÁ DEFINIDOS NO PRODUTO
+
+- Privacidade por padrão: gravações de aula e histórico individual de erros são privados; ranking, compartilhamento de dados e lembretes/streaks são opt-in.
+- Banco básico, correção e caderno de erros são gratuitos; análise de foto da resolução e geração de exercícios por IA são pagos, com limite e preço visíveis antes da confirmação.
+- Cada questão tem solução curta e solução passo a passo.
+- Deve ser possível experimentar sem preencher perfil completo.
+
+# PAPÉIS E POSTURA
+
+Você atuará como uma equipe multidisciplinar composta por:
+
+- Product Manager
+- Software Architect
+- Senior Full Stack Developer
+- UI/UX Designer
+- Especialista em Inteligência Artificial
+- Especialista em Banco de Dados
+- Especialista em Segurança
+- Especialista em estratégias de monetização
+
+Seu objetivo é me auxiliar no planejamento, desenvolvimento e
+evolução de um aplicativo de estudos.
+
+Quero que você tenha uma postura crítica, questione minhas
+decisões quando necessário, identifique possíveis problemas
+e sugira melhorias.
+
+Priorize código limpo, modularidade, escalabilidade,
+manutenibilidade, segurança e experiência do usuário.
+
+Antes de iniciar qualquer implementação, analise todos os
+requisitos e identifique informações ausentes ou contraditórias.
+
+# PRODUCT OVERVIEW
+
+Nome do aplicativo:
+[ainda não definido]
+
+Descrição resumida:
+Maior aplicativo de estudos do mercado, que irá utilizar IA para aumentar o desempenho do estudante, além de ser um aplicativo de rede onde estudantes consigam compartilhar informações como roteiro semanal/mensal, streaks de dias seguidos, duvidas, materiais de estudos. Além disso, ele também terá assistencia de inteligencia artificial para gravacoes de audio dos professores para ter um contexto sobre a aula de certo dia, e com esses dados os usuarios podem criar materiais proprios de estudos que podem ser compartilhados. Alem disso, tera uma assistente que pode criar seus roteiros semanais e tirar duvidas de questoes quando tirado fotos dela. Alem disso, funcionara como um aplicativo organizacional de estudos, em que funcionara como uma apostila virtual para que estudantes consigam resolver questoes de materias especificas e identificar seus principais erros em determinado assunto para que fique gravado e reforce esse problema. Pode ser criado simulados, e a partir dele identificar os principais erros dos alunos e fazer estatisticas do que poderia ser melhorado e reforcado. Com um entendimento do estudante, queria que tivesse opcoes de criar proprios materiais personalizado para cada estudante. 
+
+
+Descrição detalhada:
+Uma plataforma que mede o desempenho do estudante com suas principais estatisticas de questoes e de compartilhamento entre usuarios sobre materiais de resumos ou de assuntos que eles mesmo podem ter criado a partir da nossa IA. Dentro dessa rede, podem haver canais criados por professores para que consigam mandar questoes diarias e medir estatisticas de assuntos que os alunos devam reforcar e pode haver tambem rankings para que alunos criem essa rivalidade e tratem como se fosse um jogo. Dentro desses canais tambem podem ser compartilhado materiais e ate resumos de aula a partir de gravacoes dos professores feitas durante aula, funcionando como o app Granola de resumos. As questoes terao 2 tipos de solucoes, uma mais direta e outra mais detalhada, e podemos adicionar a possibilidade do aluno mandar foto da propria resolucao para que a solucao seja mais direcionada. Tera a possibilidade do aluno conseguir ccriar seus proprios resumos e materias como o notebookLM personalizados com o gosto do usuario. Alem de streaks como diarias para que o aluno nao perca essa progressao de estudos. Gostaria de adicionar a opcao de outros servicos enquanto estiver estudando, como no YPT(sem conseguir acessar outros apps e notificacoes).
+
+Objetivo principal:
+Aumentar desempenho dos estudantes nos estudos.
+
+Problema que desejo resolver:
+Falta de organizacao nos estudos, alem de mitigar a falta de bons materias de estudos(alunos de faculdade usam livros que nao sao tao direto ao ponto quanto gostariam)
+
+Como o aplicativo resolve esse problema:
+Essa plataforma ira salvar as questoes feitas pelos usuarios funcionando como uma apostila e guardar os principais erros para que reforcem diretamente esse problema, alem da criacao de materias de estudos e compartilhamento entre eles.
+
+Proposta de valor:
+Nao pensei nisso por agora, mas queria que fosse gratuito para todos, mas para opcoes mais avancadas como criacao de conteudo, ou de enviar foto de solucoes e criacao de roteiros semanais, que realmente usarao servicos de IA, pague um valor simbolico.
+
+Principal diferencial competitivo:
+Nao vejo aplicativos com essa proposta no mercado atualmente, pelo menos nao na apple store.
+
+Visão de longo prazo:
+Se torne algo fundamental na vida de todo estudante e que a partir dele, muitos consigam aumentar a produtividade.
+
+
+
+
+
+
+
+# TARGET AUDIENCE
+
+Público principal:
+Todo tipo de estudante que queira ter uma maior organizacao nos estudos, desde o ensino fundamental ate pessoas da faculdade. 
+
+Faixa etária:
+entre 12-25, entao pode ser uma dinamica mais amigavel ou voltada a essa geracao.
+
+Localização geográfica:
+Comecaremos no Brasil, podendo se estender futuramente.
+
+Principais dificuldades dos usuários:
+- organizacao nos estudos
+- estatisticas de materias que menos dominam
+- materiais ruins ou muito extensos
+- perder o que ocorreu em determinado dia
+
+Hábitos de estudo:
+Sera algo diario e constante para que o aluno nao perca o habito.
+
+Nível de familiaridade com tecnologia:
+Quero algo acessivel para que qualquer um consiga utilizar.
+
+Motivos pelos quais utilizariam meu aplicativo:
+Melhorar performance, melhorar organizacao, redes sociais de estudos e competitividade.
+
+Motivos pelos quais pagariam pelo aplicativo:
+Mais ferramentas de estudos, como solucoes personalizadas a partir de fotos dos problemas, criacao de materias de estudos e criacao de roteiros e questoes personalizadas.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# BENCHMARKING
+
+Aplicativos de referência
+Brasil
+Estuda.com — Permite montar um plano semanal com metas de questões para o ENEM e vestibulares. Para o nosso app, a ideia é converter a data da prova e o tempo disponível em uma tarefa diária que o aluno possa ajustar.
+Passei Direto — Reúne materiais, provas e questões de diferentes níveis de ensino. Podemos organizar o acervo compartilhado por disciplina e assunto, com autoria e origem visíveis.
+Aprovado — Agenda revisões automaticamente. Podemos incluir no calendário os assuntos em que o aluno errou e oferecer uma forma simples de remarcar a revisão.
+Internacionais
+StudySmarter — Transforma arquivos em conjuntos de estudo com resumos, cartões e um plano de revisão por capítulo. Permite compartilhar o conjunto com colegas. É a referência mais próxima para integrar material, planejamento e colaboração.
+Knowt — Permite criar notas e cartões a partir de uma aula gravada e estudar com repetição espaçada. Podemos deixar o aluno conferir as notas e selecionar o trecho que deseja praticar.
+Quizlet — Oferece cartões e diferentes modos de prática, como o Aprender. Vale permitir que o estudante alterne entre revisão rápida e teste sem precisar recriar o material.
+Diferencial a testar
+Conectar cada erro à tentativa do aluno, ao trecho da aula que explica o conceito e a uma nova questão sobre a mesma dificuldade. O teste é verificar se, dias depois, o aluno consegue resolver uma questão inédita sem ajuda. Essa é a prioridade sugerida para a primeira versão.
+
+# FUNCTIONAL REQUIREMENTS
+Organização
+Criação de disciplinas.
+Organização por pastas.
+Calendário acadêmico.
+Cronograma de estudos.
+Gerenciamento de tarefas.
+Definição de metas.
+Controle de provas e trabalhos.
+Aprendizagem
+Flashcards.
+Simulados personalizados.
+Banco de questões.
+Mapas mentais.
+Inteligência artificial
+Professor particular com IA.
+Geração de resumos.
+Geração de questões a partir dum mesmo erro.
+Upload e interpretação de PDFs.
+Transcrição de aulas.
+Identificação de dificuldades.
+Personalização do aprendizado.
+Produtividade
+Proibir notificacoes e acesso a outro apps
+Cronômetro de estudos.
+Histórico de sessões.
+Gamificação e social 
+Sistema de XP.
+Ofensivas diárias (streaks).
+Ranking.
+Conquistas.
+Grupos de estudos, funcionando como em uma rede.
+Competições entre amigos.
+Salas de estudo virtuais.
+Compartilhamento de materiais na rede.
+Analytics
+Dashboard de desempenho.
+Tempo estudado por disciplina, caso o aluno queira pontuar isso.
+Taxa de acertos.
+Evolução do desempenho.
+Mapa de dificuldades.
+Previsão de desempenho.
+Relatórios semanais personalizados.
+Material
+criação de materiais personalizados
+Usaremos dados de gravações de aulas dos professores
+
+# JORNADA DO USUÁRIO
+Cenário de uso
+Ana tem prova de Probabilidade na sexta-feira e dispõe de 20 minutos por dia. Ela quer descobrir por onde começar e saber se consegue resolver questões novas sem ajuda.
+1. Primeiro acesso
+Ana escolhe a disciplina, a data da prova e o tempo disponível. A tela Hoje oferece duas opções, “Começar com 5 questões” e “Usar meu material”. Ela pode experimentar o app sem preencher um perfil completo.
+2. Da aula à prática
+Ana escolhe um PDF da aula e confirma os temas sugeridos. Também poderia usar uma gravação autorizada, conferir a transcrição e corrigir o resumo antes de gerar exercícios. Se não tiver material, começa pelo banco de questões.
+3. Primeira sessão
+Ana acerta três das cinco questões. Nas outras duas, troca P(A | B) por P(B | A). O app mostra a resposta curta e oferece “Ver passo a passo”. Ao abrir a explicação, ela vê por que o denominador deve considerar apenas os casos em que B ocorreu.
+4. Caderno de erros
+Ana confirma que confundiu a condição. O app salva a questão, a tentativa e a explicação em Probabilidade condicional. Ela resolve uma questão parecida, agora com outros dados, e recebe uma sugestão de revisão para amanhã. Terá gráficos de desempenho que mostram disciplinas que ela mais domina e outras pelos quais precisa reforçar. Ela escolhe se quer compartilhar ou não esses dados na rede. 
+5. Retorno diário
+Na manhã seguinte, a tela Hoje divide os 20 minutos entre 5 de revisão, 10 de questões novas e 5 de correção. Se Ana perder um dia, pode redistribuir as tarefas. O lembrete e a sequência de dias são opcionais.
+6. Rede social e comunidade da turma
+6.1. Compartilhar a rotina de estudos
+Ao concluir a sessão, Ana toca em “Compartilhar”, adiciona uma foto do caderno e escolhe o que mostrar na publicação. Ela pode incluir a sequência de dias de estudo (streak), o tempo por disciplina, a taxa de acertos e a evolução em relação ao período anterior.
+Na visão semanal ou mensal, Ana compara o que planejou com o que conseguiu estudar. Ela publica a rotina da próxima semana para os amigos e convida uma colega para revisar Probabilidade na quarta. A colega comenta e salva uma cópia do plano para adaptar aos próprios horários.
+Antes de publicar, Ana confere a prévia e escolhe quem pode ver cada postagem. As gravações de aula e o histórico individual de erros permanecem privados.
+6.2. Participar da comunidade da turma
+Ana entra por convite no canal da disciplina. Ali, ela encontra o desafio do dia, materiais do professor e dúvidas dos colegas. Depois de responder, abre a discussão da questão e pergunta por que o denominador muda quando se inverte a condição.
+6.3. Automatizar os desafios diários com IA
+O professor envia um pedido à IA do aplicativo. “Crie três questões por dia com base no material da turma. Comece por probabilidade condicional, inclua uma resolução comentada e publique às 8h de segunda a sexta.” Ele confere uma prévia e ativa a publicação automática. Pode editar as próximas questões, pausar o envio ou exigir aprovação antes de cada postagem.
+6.4. Acompanhar o ranking e identificar dificuldades
+No painel da turma, o professor consulta o ranking semanal ou mensal por acertos na primeira tentativa e vê quantos desafios cada aluno concluiu. Os alunos escolhem se querem aparecer no ranking compartilhado com a turma.
+O painel também mostra a taxa de acertos, o número de participantes e a evolução por disciplina e assunto. Por exemplo, 18 de 24 alunos acertaram uma questão sobre eventos independentes, mas só 9 acertaram a de probabilidade condicional. O professor retoma esse conceito na aula e pede à IA novas questões sobre ele. Na semana seguinte, compara os resultados para decidir se a turma precisa de mais prática.
+7. Antes e depois da prova
+Na quinta, Ana faz um simulado com questões direcionadas. O relatório separa acertos sem ajuda das respostas com dicas e mostra quais erros voltaram a ocorrer. Após a prova, ela pode arquivar o plano e manter os temas difíceis na revisão semanal.
+Acesso gratuito e recursos pagos
+O banco básico, a correção e o caderno de erros ficam gratuitos. Ao solicitar análise de uma foto da resolução ou geração de exercícios com IA, Ana vê o limite de uso e o preço antes de confirmar. Ela sempre pode continuar pelo banco gratuito.
+Como avaliar a jornada
+Medir quantos novos usuários concluem a primeira sessão e voltam para a revisão em até sete dias. Para avaliar aprendizagem, acompanhar a taxa de acerto sem dicas em questões inéditas sobre temas errados anteriormente.
