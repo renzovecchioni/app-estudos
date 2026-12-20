@@ -1,0 +1,90 @@
+import { tokens } from "./tokens";
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public network = false,
+  ) {
+    super(message);
+  }
+}
+
+type Init = { method?: string; body?: unknown };
+
+const baseUrl = () => process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
+
+let expiredCallback: () => void = () => {};
+export function onSessionExpired(cb: () => void): void {
+  expiredCallback = cb;
+}
+
+async function rawFetch(path: string, init: Init, access?: string): Promise<Response> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (access) headers.Authorization = `Bearer ${access}`;
+  try {
+    return await fetch(`${baseUrl()}${path}`, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  } catch {
+    throw new ApiError(0, "Sem conexão com o servidor", true);
+  }
+}
+
+// Uma única renovação por vez: o refresh token é de uso único e reusá-lo derruba a sessão.
+let refreshing: Promise<boolean> | null = null;
+
+function refreshTokens(): Promise<boolean> {
+  refreshing ??= doRefresh().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function doRefresh(): Promise<boolean> {
+  const current = await tokens.get();
+  if (!current) return false;
+  const res = await rawFetch("/auth/refresh", {
+    method: "POST",
+    body: { refresh_token: current.refresh },
+  });
+  if (!res.ok) {
+    await tokens.clear();
+    expiredCallback();
+    return false;
+  }
+  const data = await res.json();
+  await tokens.set({ access: data.access_token, refresh: data.refresh_token });
+  return true;
+}
+
+async function errorFrom(res: Response): Promise<ApiError> {
+  let message = `Erro ${res.status}`;
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === "string") message = data.detail;
+  } catch {
+    // corpo vazio ou não-JSON: mantém a mensagem genérica
+  }
+  return new ApiError(res.status, message);
+}
+
+export async function api<T>(path: string, init: Init = {}): Promise<T> {
+  const isAuthRoute = path.startsWith("/auth/");
+  const sent = (await tokens.get())?.access;
+  let res = await rawFetch(path, init, isAuthRoute ? undefined : sent);
+
+  if (res.status === 401 && !isAuthRoute) {
+    // Se outra chamada já renovou enquanto esta voava, basta repetir com o token novo.
+    const now = await tokens.get();
+    const alreadyRenewed = now !== null && now.access !== sent;
+    if (alreadyRenewed || (await refreshTokens())) {
+      res = await rawFetch(path, init, (await tokens.get())?.access);
+    }
+  }
+
+  if (!res.ok) throw await errorFrom(res);
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}

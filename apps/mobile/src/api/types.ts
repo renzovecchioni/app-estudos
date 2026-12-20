@@ -1,0 +1,81 @@
+// Espelha os schemas da API (apps/api/src/estudos/modules/*/schemas.py).
+
+export type TokenOut = { access_token: string; refresh_token: string; token_type: string };
+
+export type Subject = { id: string; name: string; is_catalog: boolean };
+export type Topic = { id: string; subject_id: string; name: string };
+export type Enrollment = { subject_id: string; exam_date: string | null; daily_minutes: number };
+
+export type Question = {
+  id: string;
+  topic_id: string;
+  statement: string;
+  choices: string[];
+  source: string;
+  license: string | null;
+};
+
+export type AttemptOut = {
+  id: string;
+  is_correct: boolean;
+  correct_answer: string;
+  short_solution: string;
+  mistake_id: string | null;
+  review_stage: number;
+  next_review_at: string;
+};
+
+export type Solution = {
+  question_id: string;
+  correct_answer: string;
+  short_solution: string;
+  step_solution: string | null;
+};
+
+export type Minutes = { review: number; new: number; correction: number };
+export type ReviewItem = {
+  topic_id: string;
+  topic_name: string;
+  due_at: string;
+  question_id: string | null;
+};
+export type NewItem = { question_id: string; topic_id: string };
+export type CorrectionItem = {
+  mistake_id: string;
+  topic_id: string;
+  topic_name: string;
+  question_id: string;
+};
+export type Today = {
+  subject_id: string;
+  exam_date: string | null;
+  days_to_exam: number | null;
+  daily_minutes: number;
+  minutes: Minutes;
+  review: ReviewItem[];
+  new: NewItem[];
+  correction: CorrectionItem[];
+};
+
+export type Mistake = {
+  id: string;
+  attempt_id: string;
+  question_id: string;
+  topic_id: string;
+  topic_name: string;
+  note: string | null;
+  confirmed_at: string | null;
+  created_at: string;
+};
+
+export type TopicStat = {
+  topic_id: string;
+  topic_name: string;
+  subject_id: string;
+  subject_name: string;
+  attempts: number;
+  correct: number;
+  correct_without_hint: number;
+  accuracy: number;
+};
+export type FirstTryRate = { total: number; correct: number; rate: number | null };
