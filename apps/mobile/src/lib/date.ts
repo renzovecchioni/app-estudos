@@ -9,3 +9,10 @@ export function parseBrDate(input: string): string | null | "invalid" {
   const ok = d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
   return ok ? `${m[3]}-${m[2]}-${m[1]}` : "invalid";
 }
+
+/** "2026-12-18T12:00:00Z" -> "18/12/2026" (no fuso do aparelho). */
+export function formatBrDate(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+}

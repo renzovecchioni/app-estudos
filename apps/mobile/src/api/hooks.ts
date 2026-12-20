@@ -5,6 +5,7 @@ import { useSession } from "./session";
 import type {
   AttemptOut,
   Enrollment,
+  Mistake,
   Question,
   Solution,
   Subject,
@@ -58,7 +59,11 @@ export function useSaveEnrollment() {
 }
 
 export const useQuestion = (id: string) =>
-  useQuery({ queryKey: ["question", id], queryFn: () => api<Question>(`/questions/${id}`) });
+  useQuery({
+    queryKey: ["question", id],
+    queryFn: () => api<Question>(`/questions/${id}`),
+    enabled: id !== "",
+  });
 
 /** A solução só existe depois da primeira tentativa (a API responde 403 antes). */
 export const useSolution = (id: string, enabled: boolean) =>
@@ -118,3 +123,23 @@ export const useTopicQuestions = () =>
   useMutation({
     mutationFn: (topicId: string) => api<Question[]>(`/questions?topic_id=${topicId}`),
   });
+
+export const useMistakes = (onlyUnconfirmed: boolean) =>
+  useQuery({
+    queryKey: ["mistakes", onlyUnconfirmed],
+    queryFn: () =>
+      api<Mistake[]>(onlyUnconfirmed ? "/mistakes?only_unconfirmed=true" : "/mistakes"),
+  });
+
+/** Confirma o erro (com anotação opcional) e troca o item nas listas em cache pela resposta. */
+export function useConfirmMistake() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, note }: { id: string; note: string | null }) =>
+      api<Mistake>(`/mistakes/${id}/confirm`, { method: "POST", body: { note } }),
+    onSuccess: (updated) =>
+      queryClient.setQueriesData<Mistake[]>({ queryKey: ["mistakes"] }, (list) =>
+        list?.map((m) => (m.id === updated.id ? updated : m)),
+      ),
+  });
+}
