@@ -10,6 +10,8 @@ import type {
   Subject,
   TokenOut,
   Today,
+  Topic,
+  TopicStat,
 } from "./types";
 
 export const keys = {
@@ -101,3 +103,18 @@ export function useRedistribute(subjectId?: string) {
     onSuccess: (data) => queryClient.setQueryData(todayKey(subjectId), data),
   });
 }
+
+export const useTopics = (subjectId: string) =>
+  useQuery({
+    queryKey: ["topics", subjectId],
+    queryFn: () => api<Topic[]>(`/subjects/${subjectId}/topics`),
+  });
+
+export const useTopicStats = () =>
+  useQuery({ queryKey: ["stats", "topics"], queryFn: () => api<TopicStat[]>("/stats/topics") });
+
+/** Busca as questões de um assunto na hora do toque (a lista não é exibida). */
+export const useTopicQuestions = () =>
+  useMutation({
+    mutationFn: (topicId: string) => api<Question[]>(`/questions?topic_id=${topicId}`),
+  });
