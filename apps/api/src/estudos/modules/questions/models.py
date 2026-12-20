@@ -15,7 +15,8 @@ class Question(IdMixin, CreatedAtMixin, Base):
     choices: Mapped[list[str]] = mapped_column(JSONB)
     correct_answer: Mapped[str] = mapped_column(String(500))
     short_solution: Mapped[str] = mapped_column(Text)
-    step_solution: Mapped[str] = mapped_column(Text)
+    # Opcional: a solucao detalhada ainda nao existe para todas as questoes importadas.
+    step_solution: Mapped[str | None] = mapped_column(Text)
     # Origem e licenca sao obrigatorias para rastrear direitos autorais (decisao em aberto #6).
     source: Mapped[str] = mapped_column(String(200))
     license: Mapped[str | None] = mapped_column(String(100))

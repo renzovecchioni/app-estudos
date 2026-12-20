@@ -19,4 +19,4 @@ class SolutionOut(BaseModel):
     question_id: UUID
     correct_answer: str
     short_solution: str
-    step_solution: str
+    step_solution: str | None

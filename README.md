@@ -95,3 +95,7 @@ O Supabase é uma opção para reunir autenticação, arquivos e PostgreSQL com 
 ## Acesso planejado
 
 A proposta é manter gratuitos o banco básico de questões, a correção e o caderno de erros. Recursos de IA com maior custo, como análise de fotos e geração de listas personalizadas, poderão ter limites de uso e planos pagos. Preços e cotas ainda estão em aberto.
+
+## Pendências de conteúdo
+
+- [ ] **Obter questões originais.** O banco atual usa apenas questões autorais e questões baseadas em provas de vestibulares, reescritas e com a origem registrada. Ainda falta pedir autorização às bancas para usar as questões originais. Quando ela sair, as questões baseadas devem ser substituídas ou mantidas conforme o que cada licença permitir.
