@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
+import { tokens } from "./tokens";
 import { useSession } from "./session";
 import type {
   AttemptOut,
   Enrollment,
+  FirstTryRate,
   Mistake,
   Question,
   Solution,
@@ -141,5 +143,29 @@ export function useConfirmMistake() {
       queryClient.setQueriesData<Mistake[]>({ queryKey: ["mistakes"] }, (list) =>
         list?.map((m) => (m.id === updated.id ? updated : m)),
       ),
+  });
+}
+
+export const useFirstTryRate = () =>
+  useQuery({
+    queryKey: ["stats", "first-try-rate"],
+    queryFn: () => api<FirstTryRate>("/stats/first-try-rate"),
+  });
+
+/** Encerra a sessão no servidor (se der) e sempre limpa os tokens do aparelho. */
+export function useLogout() {
+  const { signOut } = useSession();
+  return useMutation({
+    mutationFn: async () => {
+      const t = await tokens.get();
+      if (t) {
+        try {
+          await api("/auth/logout", { method: "POST", body: { refresh_token: t.refresh } });
+        } catch {
+          // sem rede: a sessão local é encerrada mesmo assim
+        }
+      }
+      await signOut();
+    },
   });
 }
