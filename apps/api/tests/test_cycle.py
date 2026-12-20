@@ -195,3 +195,10 @@ async def test_get_question_of_other_users_subject_is_404(client, ana, bia):
 
     assert (await client.get(f"/questions/{qid}", headers=auth(ana))).status_code == 200
     assert (await client.get(f"/questions/{qid}", headers=auth(bia))).status_code == 404
+
+
+async def test_topic_stats_include_subject(client, ana, catalog):
+    await attempt(client, ana, catalog["question_ids"][0], "A")
+    topics = (await client.get("/stats/topics", headers=auth(ana))).json()
+    assert topics[0]["subject_id"] == catalog["subject_id"]
+    assert topics[0]["subject_name"] == "Probabilidade"

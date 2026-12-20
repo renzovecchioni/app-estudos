@@ -7,7 +7,7 @@ from estudos.modules.attempts.models import Attempt
 from estudos.modules.mistakes.models import Mistake
 from estudos.modules.questions.models import Question
 from estudos.modules.stats.schemas import FirstTryRate, TopicStat
-from estudos.modules.subjects.models import Topic
+from estudos.modules.subjects.models import Subject, Topic
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -17,23 +17,28 @@ async def topic_stats(user: CurrentUser, session: SessionDep):
     correct = func.sum(case((Attempt.is_correct, 1), else_=0))
     clean = func.sum(case((and_(Attempt.is_correct, ~Attempt.hint_used), 1), else_=0))
     rows = await session.execute(
-        select(Topic.id, Topic.name, func.count(Attempt.id), correct, clean)
+        select(
+            Topic.id, Topic.name, Subject.id, Subject.name, func.count(Attempt.id), correct, clean
+        )
+        .join(Subject, Topic.subject_id == Subject.id)
         .join(Question, Question.topic_id == Topic.id)
         .join(Attempt, Attempt.question_id == Question.id)
         .where(Attempt.user_id == user.id)
-        .group_by(Topic.id, Topic.name)
+        .group_by(Topic.id, Topic.name, Subject.id, Subject.name)
         .order_by(Topic.name)
     )
     return [
         TopicStat(
             topic_id=tid,
             topic_name=name,
+            subject_id=sid,
+            subject_name=sname,
             attempts=n,
             correct=int(c),
             correct_without_hint=int(cl),
             accuracy=round(int(c) / n, 4),
         )
-        for tid, name, n, c, cl in rows.all()
+        for tid, name, sid, sname, n, c, cl in rows.all()
     ]
 
 
