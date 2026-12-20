@@ -40,7 +40,6 @@ export function ChoiceRow({ letter, text, state, onPress, disabled }: Props) {
         )}
       </View>
       <Text style={[styles.text, tone && { color: tone.fg }]}>{text}</Text>
-      {word && tone ? <Text style={[styles.word, { color: tone.fg }]}>{word}</Text> : null}
     </Pressable>
   );
 }
@@ -69,5 +68,4 @@ const styles = StyleSheet.create({
   },
   letterText: { fontFamily: tokens.font.bodyBold, fontSize: 14, color: tokens.colors.ink },
   text: { flex: 1, fontFamily: tokens.font.bodyMedium, fontSize: 16, color: tokens.colors.ink },
-  word: { fontFamily: tokens.font.bodyBold, fontSize: 13 },
 });

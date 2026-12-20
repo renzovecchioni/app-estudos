@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
 import { useSession } from "./session";
-import type { Enrollment, Subject, TokenOut } from "./types";
+import type { AttemptOut, Enrollment, Question, Solution, Subject, TokenOut } from "./types";
 
 export const keys = {
   subjects: ["subjects"] as const,
@@ -44,5 +44,34 @@ export function useSaveEnrollment() {
       ]);
       queryClient.invalidateQueries();
     },
+  });
+}
+
+export const useQuestion = (id: string) =>
+  useQuery({ queryKey: ["question", id], queryFn: () => api<Question>(`/questions/${id}`) });
+
+/** A solução só existe depois da primeira tentativa (a API responde 403 antes). */
+export const useSolution = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["solution", id],
+    queryFn: () => api<Solution>(`/questions/${id}/solution`),
+    enabled,
+  });
+
+export function useAnswer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    // Sem botão de dica na v1: hint_used é sempre falso.
+    mutationFn: (v: { questionId: string; answer: string; seconds: number }) =>
+      api<AttemptOut>("/attempts", {
+        method: "POST",
+        body: {
+          question_id: v.questionId,
+          answer: v.answer,
+          hint_used: false,
+          seconds: v.seconds,
+        },
+      }),
+    onSuccess: () => queryClient.invalidateQueries(),
   });
 }
