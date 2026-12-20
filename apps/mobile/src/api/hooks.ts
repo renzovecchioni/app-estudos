@@ -2,7 +2,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
 import { useSession } from "./session";
-import type { AttemptOut, Enrollment, Question, Solution, Subject, TokenOut } from "./types";
+import type {
+  AttemptOut,
+  Enrollment,
+  Question,
+  Solution,
+  Subject,
+  TokenOut,
+  Today,
+} from "./types";
 
 export const keys = {
   subjects: ["subjects"] as const,
@@ -73,5 +81,23 @@ export function useAnswer() {
         },
       }),
     onSuccess: () => queryClient.invalidateQueries(),
+  });
+}
+
+const todayKey = (subjectId?: string) => ["today", subjectId ?? null] as const;
+const withSubject = (path: string, subjectId?: string) =>
+  subjectId ? `${path}?subject_id=${subjectId}` : path;
+
+export const useToday = (subjectId?: string) =>
+  useQuery({
+    queryKey: todayKey(subjectId),
+    queryFn: () => api<Today>(withSubject("/today", subjectId)),
+  });
+
+export function useRedistribute(subjectId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Today>(withSubject("/today/redistribute", subjectId), { method: "POST" }),
+    onSuccess: (data) => queryClient.setQueryData(todayKey(subjectId), data),
   });
 }

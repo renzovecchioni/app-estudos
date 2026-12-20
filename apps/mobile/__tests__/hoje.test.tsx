@@ -1,0 +1,137 @@
+import { fireEvent, screen } from "@testing-library/react-native";
+
+import { ApiError, api } from "@/api/client";
+import HojeScreen from "@/app/(tabs)/index";
+import type { Today } from "@/api/types";
+
+import { renderScreen, router } from "./helpers/render";
+
+jest.mock("expo-router", () => ({
+  useRouter: () => require("./helpers/render").router,
+}));
+jest.mock("expo-secure-store", () => ({
+  getItemAsync: async () => null,
+  setItemAsync: async () => {},
+  deleteItemAsync: async () => {},
+}));
+jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
+
+const apiMock = api as jest.Mock;
+
+const today = (over: Partial<Today> = {}): Today => ({
+  subject_id: "s-prob",
+  exam_date: "2026-12-25",
+  days_to_exam: 5,
+  daily_minutes: 20,
+  minutes: { review: 5, new: 10, correction: 5 },
+  review: [{ topic_id: "t1", topic_name: "Probabilidade condicional", due_at: "2026-12-20", question_id: "q-r" }],
+  new: [{ question_id: "q-n", topic_id: "t2" }],
+  correction: [{ mistake_id: "m1", topic_id: "t3", topic_name: "Teorema de Bayes", question_id: "q-c" }],
+  ...over,
+});
+
+let todayResponse: () => Promise<unknown>;
+const enrollments = [{ subject_id: "s-prob", exam_date: "2026-12-25", daily_minutes: 20 }];
+const subjects = [
+  { id: "s-prob", name: "Probabilidade", is_catalog: true },
+  { id: "s-fis", name: "Física", is_catalog: true },
+];
+
+beforeEach(() => {
+  apiMock.mockReset();
+  router.push.mockReset();
+  todayResponse = async () => today();
+  apiMock.mockImplementation(async (path: string) => {
+    if (path.startsWith("/today")) return todayResponse();
+    if (path === "/enrollments") return enrollments;
+    if (path === "/subjects") return subjects;
+    throw new Error(`rota inesperada ${path}`);
+  });
+});
+
+test("mostra a contagem regressiva até a prova", async () => {
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("5")).toBeTruthy();
+  expect(screen.getByText("dias para a prova")).toBeTruthy();
+});
+
+test("um dia restante usa o singular", async () => {
+  todayResponse = async () => today({ days_to_exam: 1 });
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("dia para a prova")).toBeTruthy();
+});
+
+test("sem data de prova não há contagem e o cartão pede a data", async () => {
+  todayResponse = async () => today({ exam_date: null, days_to_exam: null });
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("Qual é a data da sua prova?")).toBeTruthy();
+  expect(screen.queryByText(/dias? para a prova/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Adicionar data da prova"));
+  expect(router.push).toHaveBeenCalledWith("/onboarding");
+});
+
+test("mostra a divisão de minutos entre revisão, novas e correção", async () => {
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("Revisão · 5 min")).toBeTruthy();
+  expect(screen.getByText("Novas · 10 min")).toBeTruthy();
+  expect(screen.getByText("Correção · 5 min")).toBeTruthy();
+});
+
+test("Começar abre a sessão com a fila na ordem revisão, novas, correção", async () => {
+  await renderScreen(<HojeScreen />);
+  await fireEvent.press(await screen.findByLabelText("Começar"));
+  const queue = [
+    { questionId: "q-r", topicName: "Probabilidade condicional", kind: "review" },
+    { questionId: "q-n", topicName: "Questão nova", kind: "new" },
+    { questionId: "q-c", topicName: "Teorema de Bayes", kind: "correction" },
+  ];
+  expect(router.push).toHaveBeenCalledWith({
+    pathname: "/sessao",
+    params: { queue: JSON.stringify(queue) },
+  });
+});
+
+test("revisão sem questão disponível aparece como concluída e fora da fila", async () => {
+  todayResponse = async () =>
+    today({
+      review: [{ topic_id: "t1", topic_name: "Condicional", due_at: "2026-12-20", question_id: null }],
+      new: [],
+      correction: [],
+    });
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("Condicional")).toBeTruthy();
+  expect(screen.getByText("Concluído")).toBeTruthy();
+  expect(screen.getByText("Tudo em dia por hoje")).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Começar"));
+  expect(router.push).not.toHaveBeenCalled();
+});
+
+test("falha de rede mostra tentar de novo e recarrega", async () => {
+  todayResponse = async () => {
+    throw new ApiError(0, "Sem conexão", true);
+  };
+  await renderScreen(<HojeScreen />);
+  const retry = await screen.findByLabelText("Tentar de novo");
+  todayResponse = async () => today();
+  await fireEvent.press(retry);
+  expect(await screen.findByText("dias para a prova")).toBeTruthy();
+});
+
+test("Redistribuir chama a API de redistribuição", async () => {
+  await renderScreen(<HojeScreen />);
+  await fireEvent.press(await screen.findByLabelText("Redistribuir"));
+  expect(apiMock).toHaveBeenCalledWith("/today/redistribute", { method: "POST" });
+});
+
+test("com mais de uma matrícula, escolher a disciplina pede o Hoje dela", async () => {
+  apiMock.mockImplementation(async (path: string) => {
+    if (path.startsWith("/today")) return todayResponse();
+    if (path === "/enrollments")
+      return [...enrollments, { subject_id: "s-fis", exam_date: null, daily_minutes: 20 }];
+    if (path === "/subjects") return subjects;
+    throw new Error(`rota inesperada ${path}`);
+  });
+  await renderScreen(<HojeScreen />);
+  await fireEvent.press(await screen.findByText("Física"));
+  expect(apiMock).toHaveBeenCalledWith("/today?subject_id=s-fis");
+});
