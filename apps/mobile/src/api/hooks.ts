@@ -1,0 +1,48 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { api } from "./client";
+import { useSession } from "./session";
+import type { Enrollment, Subject, TokenOut } from "./types";
+
+export const keys = {
+  subjects: ["subjects"] as const,
+  enrollments: ["enrollments"] as const,
+};
+
+function useAuthMutation(path: "/auth/login" | "/auth/register") {
+  const { signIn } = useSession();
+  return useMutation({
+    mutationFn: (body: Record<string, string>) =>
+      api<TokenOut>(path, { method: "POST", body }),
+    onSuccess: (t) => signIn({ access: t.access_token, refresh: t.refresh_token }),
+  });
+}
+
+export const useLogin = () => useAuthMutation("/auth/login");
+export const useRegister = () => useAuthMutation("/auth/register");
+
+export const useSubjects = () =>
+  useQuery({ queryKey: keys.subjects, queryFn: () => api<Subject[]>("/subjects") });
+
+export const useEnrollments = () =>
+  useQuery({ queryKey: keys.enrollments, queryFn: () => api<Enrollment[]>("/enrollments") });
+
+export function useSaveEnrollment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { subjectId: string; exam_date: string | null; daily_minutes: number }) =>
+      api<Enrollment>(`/enrollments/${v.subjectId}`, {
+        method: "PUT",
+        body: { exam_date: v.exam_date, daily_minutes: v.daily_minutes },
+      }),
+    onSuccess: (saved) => {
+      // As abas podem ter guardado a lista vazia; sem isto elas redirecionariam de volta
+      // ao onboarding com o cache antigo antes de a revalidação terminar.
+      queryClient.setQueryData<Enrollment[]>(keys.enrollments, (old = []) => [
+        ...old.filter((e) => e.subject_id !== saved.subject_id),
+        saved,
+      ]);
+      queryClient.invalidateQueries();
+    },
+  });
+}
