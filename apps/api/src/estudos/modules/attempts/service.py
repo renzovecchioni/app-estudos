@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.attempts.models import Attempt
@@ -52,6 +52,14 @@ async def record_attempt(session: AsyncSession, user: User, data: AttemptIn) -> 
         await session.flush()
         mistake_id = mistake.id
 
+    # O FOR UPDATE abaixo nao trava uma linha que ainda nao existe: dois envios simultaneos
+    # no mesmo assunto tentariam criar a revisao juntos (violacao de unicidade). O lock
+    # consultivo serializa por usuario e assunto ate o fim da transacao.
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(func.hashtextextended(f"{user.id}:{question.topic_id}", 0))
+        )
+    )
     review = await session.scalar(
         select(Review)
         .where(Review.user_id == user.id, Review.topic_id == question.topic_id)

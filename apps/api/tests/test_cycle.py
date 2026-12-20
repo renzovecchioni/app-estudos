@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 from tests.conftest import auth
@@ -146,3 +147,12 @@ async def test_first_try_rate_counts_only_unseen_questions_on_topics_with_past_m
 
     topics = (await client.get("/stats/topics", headers=auth(ana))).json()
     assert topics[0]["attempts"] == 4 and topics[0]["correct"] == 3
+
+
+async def test_concurrent_first_attempts_on_same_topic_do_not_fail(client, ana, catalog):
+    """Dois envios simultaneos no mesmo assunto (duplo toque) criam a revisao uma unica vez."""
+    q = catalog["question_ids"]
+    results = await asyncio.gather(
+        *(attempt(client, ana, q[i], "B") for i in range(3)), return_exceptions=True
+    )
+    assert not [r for r in results if isinstance(r, BaseException)], results
