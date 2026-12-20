@@ -1,0 +1,15 @@
+# Postgres de desenvolvimento (opcional se você já tem um Postgres local).
+# Usa imagem com pgvector para a futura fase de IA/RAG.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: estudos
+      POSTGRES_PASSWORD: estudos
+      POSTGRES_DB: estudos
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:

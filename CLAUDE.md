@@ -4,10 +4,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # ESTADO ATUAL DO REPOSITÓRIO
 
-- Fase: **planejamento**. Não há código, `package.json`, testes, build, lint nem repositório git. Não invente comandos de build/test; quando a stack for escolhida, registre-os aqui.
-- Não comece a implementar até o usuário pedir explicitamente. Em fase de planejamento, o trabalho é análise, decisões e documentação.
+- Fase: **implementação do backend v1** (ciclo erro → tentativa → revisão → tela Hoje). O app mobile (`apps/mobile`) ainda é só um placeholder.
 - Este arquivo é a única fonte de verdade do produto. Mantenha-o atualizado quando uma decisão for tomada (mova itens de "Decisões em aberto" para uma seção de decisões tomadas).
 - Idioma: o usuário escreve em português (pt-BR); responda no mesmo idioma.
+
+# STACK E ESTRUTURA (decisões tomadas)
+
+- Plataforma: **mobile-first** com React Native + Expo (TypeScript, Expo Router) para iOS e Android; web é secundário. Bloqueio de apps/notificações exige módulos nativos (iOS: Family Controls) e *development build*; fora da v1.
+- API: FastAPI + SQLAlchemy 2 async + asyncpg + Alembic, Python **3.12** fixado (uv). Postgres puro; **auth próprio** (argon2id, JWT de acesso 15 min, refresh token rotativo com detecção de reuso). Sem Supabase. pgvector só na fase de IA.
+- Monorepo: `apps/api` (backend), `apps/mobile` (placeholder), `infra/` (docker-compose do Postgres), `docs/`.
+- Backend modular em `apps/api/src/estudos/modules/<contexto>/` (models, schemas, service, router); núcleo em `core/`. Lógica pura e testada: `reviews/scheduler.py` (Leitner 1/3/7/14 dias) e `today/allocation.py` (25/50/25 minutos).
+- Modelo: `subjects` com `owner_id` NULL = catálogo compartilhado (usuário também cria as próprias); `enrollments` guarda prova e minutos diários por usuário/disciplina. Tentativas e caderno de erros são sempre filtrados por `user_id`.
+- Regra: erro cria entrada no caderno e reinicia a revisão do assunto; acerto com dica reinicia a revisão sem criar erro; acerto sem dica sobe de estágio.
+
+## Comandos (rodar em `apps/api`)
+
+- Instalar: `uv sync`. Testes: `uv run pytest`. Lint/format: `uv run ruff check .` e `uv run ruff format .`.
+- Migrations: `uv run alembic upgrade head` / `uv run alembic revision --autogenerate -m "msg"`.
+- Seed (questões autorais): `.venv/bin/python scripts/seed.py`. Neste ambiente `uv run python ...` falha com exit 120; use `.venv/bin/python`.
+- Servidor: `.venv/bin/uvicorn estudos.main:app --reload` (docs em `/docs`).
+- Config: copie `.env.example` para `.env` (o `.env` não é versionado; `JWT_SECRET` é obrigatório).
+- Banco de dev: o Docker exige o grupo `docker`; sem ele, há um cluster local em `.devdb/` (ignorado pelo git), porta **5434**, bancos `estudos` e `estudos_test`. Subir: `/usr/lib/postgresql/18/bin/pg_ctl -D .devdb/data -o "-p 5434 -k /tmp -c listen_addresses=127.0.0.1" -l .devdb/pg.log start`. Alternativa: `docker compose -f infra/docker-compose.yml up -d` (porta 5433; ajuste `DATABASE_URL`).
 
 # EXTENSÃO CLAUDE CODE (skills e agentes)
 
@@ -20,7 +37,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Pontos ausentes ou contraditórios que devem ser resolvidos antes de implementar:
 
 1. **Escopo vs. MVP**: a descrição quer "o maior app de estudos" com rede social, IA, gravação de aulas, canais de professores, ranking e bloqueio de apps. A seção Benchmarking sugere como prioridade da v1 o ciclo erro → tentativa → trecho da aula → nova questão → reteste. É preciso confirmar esse recorte e o que fica para depois.
-2. **Plataforma e stack indefinidas**: o briefing cita App Store, mas não diz se é iOS nativo, Android, cross-platform ou web. Isso decide a viabilidade do bloqueio de apps/notificações (no iOS exige Screen Time/Family Controls com entitlement da Apple e é bem restrito; no Android é mais factível).
+2. ~~**Plataforma e stack indefinidas**~~ **Resolvido** (ver "Stack e estrutura"): React Native + Expo. Pendente apenas: viabilidade do bloqueio de apps/notificações (iOS exige Screen Time/Family Controls com entitlement da Apple e é bem restrito; Android é mais factível).
 3. **Menores de idade (12–25)**: LGPD (art. 14) exige consentimento dos responsáveis para menores de 18; rede social com menores exige moderação, controle de privacidade padrão restritivo e denúncia/bloqueio. Definir idade mínima e fluxo de consentimento.
 4. **Gravação de aulas**: exige consentimento do professor e dos presentes, e as gravações permanecem privadas (conforme a jornada). Definir retenção e quem pode ver transcrições/resumos compartilhados.
 5. **Modelo de negócio**: "gratuito para todos" mas IA tem custo variável por uso. Definir limites gratuitos, preço (a jornada diz que o preço e o limite aparecem antes de confirmar) e custo máximo por usuário.

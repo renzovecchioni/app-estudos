@@ -1,0 +1,95 @@
+import os
+
+# Precisa vir antes de importar a aplicacao (settings sao lidas na importacao).
+os.environ["DATABASE_URL"] = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://estudos@127.0.0.1:5434/estudos_test"
+)
+os.environ.setdefault("JWT_SECRET", "segredo-somente-para-testes-0123456789")
+
+import pytest  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from estudos import models  # noqa: E402
+from estudos.core.db import Base, SessionLocal, engine  # noqa: E402
+from estudos.main import create_app  # noqa: E402
+from estudos.modules.questions.models import Question  # noqa: E402
+from estudos.modules.subjects.models import Subject, Topic  # noqa: E402
+
+assert models.Base is Base
+
+
+@pytest.fixture(scope="session", autouse=True)
+async def _schema():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    await engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+async def _clean(_schema):
+    async with engine.begin() as conn:
+        tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture
+async def client():
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+async def register(client: AsyncClient, email: str = "ana@example.com") -> dict:
+    r = await client.post("/auth/register", json={"email": email, "password": "senha-forte-123"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def auth(tokens: dict) -> dict:
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+@pytest.fixture
+async def ana(client):
+    return await register(client, "ana@example.com")
+
+
+@pytest.fixture
+async def bia(client):
+    return await register(client, "bia@example.com")
+
+
+@pytest.fixture
+async def catalog():
+    """Disciplina de catalogo com 1 assunto e 3 questoes autorais."""
+    async with SessionLocal() as s:
+        subject = Subject(name="Probabilidade", owner_id=None)
+        s.add(subject)
+        await s.flush()
+        topic = Topic(subject_id=subject.id, name="Probabilidade condicional")
+        other = Topic(subject_id=subject.id, name="Eventos independentes")
+        s.add_all([topic, other])
+        await s.flush()
+        qs = [
+            Question(
+                topic_id=topic.id,
+                statement=f"Questao {i}",
+                choices=["A", "B", "C"],
+                correct_answer="B",
+                short_solution="Resposta curta",
+                step_solution="Passo a passo",
+                source="teste-autoral",
+            )
+            for i in range(3)
+        ]
+        s.add_all(qs)
+        await s.commit()
+        return {
+            "subject_id": str(subject.id),
+            "topic_id": str(topic.id),
+            "other_topic_id": str(other.id),
+            "question_ids": [str(q.id) for q in qs],
+        }

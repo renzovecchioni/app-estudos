@@ -1,0 +1,45 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from estudos.core.config import get_settings
+from estudos.modules.attempts.router import router as attempts_router
+from estudos.modules.auth.router import router as auth_router
+from estudos.modules.mistakes.router import router as mistakes_router
+from estudos.modules.questions.router import router as questions_router
+from estudos.modules.stats.router import router as stats_router
+from estudos.modules.subjects.router import router as subjects_router
+from estudos.modules.today.router import router as today_router
+from estudos.modules.users.router import router as users_router
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Estudos API", version="0.1.0")
+
+    origins = get_settings().cors_origins
+    if origins:  # app nativo nao precisa de CORS; so para web/dev
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    @app.get("/health", tags=["meta"])
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    for router in (
+        auth_router,
+        users_router,
+        subjects_router,
+        questions_router,
+        attempts_router,
+        mistakes_router,
+        today_router,
+        stats_router,
+    ):
+        app.include_router(router)
+    return app
+
+
+app = create_app()
