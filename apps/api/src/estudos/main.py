@@ -6,6 +6,7 @@ from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
 from estudos.modules.files.router import router as files_router
 from estudos.modules.learn.router import router as learn_router
+from estudos.modules.materials.router import router as materials_router
 from estudos.modules.mistakes.router import router as mistakes_router
 from estudos.modules.questions.router import router as questions_router
 from estudos.modules.stats.router import router as stats_router
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
         study_router,
         learn_router,
         files_router,
+        materials_router,
     ):
         app.include_router(router)
     return app
