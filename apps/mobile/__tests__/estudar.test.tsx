@@ -108,6 +108,32 @@ test("falha ao salvar mantém o estado e reenvia o mesmo client_id", async () =>
   expect(router.back).toHaveBeenCalled();
 });
 
+test("mais de 12 h não chama a API e oferece descartar", async () => {
+  await renderScreen(<EstudarScreen />);
+  await fireEvent.press(screen.getByLabelText("Iniciar"));
+  jest.setSystemTime(Date.now() + 13 * 3600 * 1000); // cronometro esquecido ligado
+  await fireEvent.press(screen.getByLabelText("Encerrar e salvar"));
+  await act(async () => {});
+  expect(posts()).toHaveLength(0);
+  expect(screen.getByText(/acima de 12 horas/)).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Descartar"));
+  expect(router.back).toHaveBeenCalled();
+});
+
+test("recusa definitiva do servidor (422) oferece descartar em vez de repetir", async () => {
+  apiMock.mockRejectedValueOnce(new ApiError(422, "Sessao invalida"));
+  await renderScreen(<EstudarScreen />);
+  await fireEvent.press(screen.getByLabelText("Iniciar"));
+  await elapse(90_000);
+  await fireEvent.press(screen.getByLabelText("Encerrar e salvar"));
+  await act(async () => {});
+  expect(screen.getByText(/recusada/)).toBeTruthy();
+  expect(screen.queryByLabelText("Encerrar e salvar")).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Descartar"));
+  expect(router.back).toHaveBeenCalled();
+  expect(posts()).toHaveLength(1);
+});
+
 test("no tema escuro a tela renderiza", async () => {
   await renderScreen(<EstudarScreen />, { scheme: "dark" });
   expect(screen.getByText("00:00")).toBeTruthy();

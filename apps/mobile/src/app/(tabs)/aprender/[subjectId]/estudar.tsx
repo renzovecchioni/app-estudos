@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { ApiError } from "@/api/client";
 import { useSaveStudySession, type StudySessionBody } from "@/api/learn";
 import {
   elapsedSeconds,
@@ -18,8 +19,21 @@ import { Screen } from "@/ui/Screen";
 import { Text } from "@/ui/Text";
 import { tokens } from "@/ui/tokens";
 
-/** Abaixo disto a sessão não é salva (o servidor também recusa). */
+/** Abaixo disto a sessão não é salva (o app não envia; o servidor aceita desde 1 s). */
 export const MIN_SAVE_SECONDS = 60;
+/** Acima disto o servidor recusa (422): quase sempre o cronômetro ficou ligado por esquecimento. */
+export const MAX_SAVE_SECONDS = 12 * 3600;
+
+/** 4xx permanente: repetir o mesmo corpo nunca vai dar certo (401, 408 e 429 voltam a tentar). */
+function isPermanentRejection(e: unknown): boolean {
+  return (
+    e instanceof ApiError &&
+    !e.network &&
+    e.status >= 400 &&
+    e.status < 500 &&
+    ![401, 408, 429].includes(e.status)
+  );
+}
 
 function clock(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);
@@ -38,6 +52,8 @@ export default function EstudarScreen() {
   const [, setTick] = useState(0);
   const [finished, setFinished] = useState(false);
   const [tooShort, setTooShort] = useState(false);
+  const [tooLong, setTooLong] = useState(false);
+  const [rejected, setRejected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Mesmo id em todas as tentativas de salvar: o servidor não duplica as horas.
   const clientId = useRef<string | null>(null);
@@ -67,6 +83,7 @@ export default function EstudarScreen() {
       setWatch(stopped);
       setFinished(true);
       if (studied < MIN_SAVE_SECONDS) return setTooShort(true);
+      if (studied > MAX_SAVE_SECONDS) return setTooLong(true);
       payload.current = {
         client_id: clientId.current!,
         subject_id: subjectId,
@@ -78,7 +95,8 @@ export default function EstudarScreen() {
     try {
       await save.mutateAsync(payload.current);
       router.back();
-    } catch {
+    } catch (e) {
+      if (isPermanentRejection(e)) return setRejected(true);
       setError("Não foi possível salvar. Tente de novo.");
     }
   }
@@ -90,9 +108,15 @@ export default function EstudarScreen() {
       <View style={styles.clockBox} accessible accessibilityLabel={`Tempo estudado ${clock(seconds)}`}>
         <Text style={styles.clock}>{clock(seconds)}</Text>
       </View>
-      {tooShort ? (
+      {tooShort || tooLong || rejected ? (
         <>
-          <Text tone="muted">Sessões com menos de 1 minuto não são salvas.</Text>
+          <Text tone="muted">
+            {tooShort
+              ? "Sessões com menos de 1 minuto não são salvas."
+              : tooLong
+                ? "Sessões acima de 12 horas não são salvas. Provavelmente o cronômetro ficou ligado."
+                : "Esta sessão foi recusada pelo servidor e não pode ser salva."}
+          </Text>
           <Button label="Descartar" variant="ghost" onPress={() => router.back()} />
         </>
       ) : (
