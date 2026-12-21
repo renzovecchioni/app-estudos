@@ -54,3 +54,29 @@ def new_refresh_token() -> tuple[str, str]:
 
 def hash_refresh_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_file_token(file_id: UUID, minutes: int = 5) -> str:
+    """Link curto para baixar um arquivo sem cabecalho de autorizacao. Nunca vale como login."""
+    s = get_settings()
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(file_id),
+        "iat": now,
+        "exp": now + timedelta(minutes=minutes),
+        "typ": "file",
+    }
+    return jwt.encode(payload, s.jwt_secret, algorithm=s.jwt_algorithm)
+
+
+def decode_file_token(token: str) -> UUID | None:
+    s = get_settings()
+    try:
+        payload = jwt.decode(
+            token, s.jwt_secret, algorithms=[s.jwt_algorithm], options={"require": ["exp", "sub"]}
+        )
+        if payload.get("typ") != "file":
+            return None
+        return UUID(payload["sub"])
+    except (jwt.PyJWTError, ValueError):
+        return None
