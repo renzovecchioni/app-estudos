@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from estudos.core.config import get_settings
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
+from estudos.modules.learn.router import router as learn_router
 from estudos.modules.mistakes.router import router as mistakes_router
 from estudos.modules.questions.router import router as questions_router
 from estudos.modules.stats.router import router as stats_router
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
         today_router,
         stats_router,
         study_router,
+        learn_router,
     ):
         app.include_router(router)
     return app
