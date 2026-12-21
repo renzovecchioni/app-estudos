@@ -14,4 +14,4 @@ Haverá PDFs, imagens e áudios de aula. Os bytes não devem ficar no banco, e o
 
 ## Consequências
 - Para produção falta implementar `S3Storage` (R2, MinIO ou S3) e definir a conta.
-- Validação de upload por conteúdo (assinatura do arquivo) e limites de tamanho entram com o primeiro endpoint de upload (Fase 2).
+- **Feito na Fase 2:** validação de upload por assinatura (PDF, PNG, JPEG, WebP), limite de 10 MiB, teto do corpo da requisição e link assinado de 5 minutos. Detalhes e limites conhecidos no ADR 0006.

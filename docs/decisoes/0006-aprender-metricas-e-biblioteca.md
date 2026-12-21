@@ -1,0 +1,38 @@
+# 0006 — Aprender: métricas, sessões de estudo e biblioteca pessoal
+
+**Status:** aceita (2026-12-21)
+
+## Contexto
+A Fase 2 mostra desempenho por matéria, registra tempo de estudo e guarda materiais. Todo número na tela precisa ter uma definição única, ser calculado com dados reais do usuário e ficar vazio (nunca inventado) quando não há dado.
+
+## Decisão
+
+### Métricas (`modules/learn/service.py`)
+- **Respondidas / certas / erradas:** contagem de **tentativas** (`attempts`), não de questões distintas. Errar e depois acertar a mesma questão conta duas respondidas.
+- **Acerto:** certas ÷ respondidas; `null` (traço na tela) quando não há tentativa. Nunca 0% por falta de dado.
+- **Acerto na 1ª tentativa:** só a primeira tentativa de cada questão (`row_number` por questão e usuário, sobre todo o histórico); depois filtra pelo período.
+- **Progresso:** questões **distintas já acertadas alguma vez** ÷ questões da matéria (ou do assunto); `null` quando a matéria não tem questões. Ignora o filtro de período.
+- **Horas estudadas:** soma de `study_sessions.studied_seconds`. O total e os "últimos 7 dias" **não** mudam com o período escolhido.
+- **Período:** em **dias locais** do usuário (`users.timezone`). Semana = hoje e mais 6 dias antes, mês = hoje e mais 29, tudo = sem filtro. Série de tempo: 7 ou 30 pontos de dia (zerados onde não houve sessão) ou, em "tudo", buckets mensais do mês da primeira sessão até o atual. Uma sessão conta no dia local de `started_at`.
+- **Escopos de questões:** `new` = sem tentativa do usuário; `wrong` = a **última** tentativa foi errada; `saved` = em `saved_questions`.
+
+### Sessões de estudo (`POST /study-sessions`)
+- Idempotente por `(user_id, client_id)`: o app gera o id uma vez e reenvia o mesmo ao tentar de novo; o servidor responde 200 com a sessão já gravada em vez de duplicar as horas.
+- Limites: 1 a 43 200 s (12 h); `studied_seconds` ≤ intervalo `started_at`→`ended_at` + 5 s; fim ≤ agora + 60 s e ≥ agora − 7 dias; limite de 60 chamadas por minuto.
+- O app não salva sessão com menos de 60 s.
+
+### Biblioteca e arquivos
+- Tipos de material: `note`, `link`, `pdf`, `image`. Link só `http`/`https` com host (recusa `javascript:`, `data:`, `file:`, `ftp:`).
+- Upload: o tipo vem da **assinatura dos bytes** (PDF, PNG, JPEG, WebP), nunca do `Content-Type` nem da extensão enviados. Limite de 10 MiB por arquivo; vazio → 400, grande → 413, tipo desconhecido → 415. A chave de storage é `<id do usuário>/<uuid>.<ext>`; o nome enviado é ignorado.
+- Limite do corpo: `core/bodylimit.py` recusa com 413 antes do parser multipart quando o `Content-Length` declarado ou os bytes recebidos passam de 10 MiB + 64 KiB. **O proxy reverso de produção deve repetir o mesmo teto.**
+- Acesso: `GET /files/{id}/link` (dono) devolve um link com token `typ="file"` de 5 minutos; `GET /files/{id}/content?token=` não usa cabeçalho de autorização. Um token de arquivo nunca vale como login e um token de acesso nunca vale como link.
+- Cada arquivo sustenta um único material. Apagar o material apaga a linha, o `File` e os bytes; se os bytes não puderem ser apagados, a exclusão vale mesmo assim.
+- Busca na biblioteca: `%`, `_` e `\` são literais.
+
+## Consequências / limites conhecidos
+- Fechar o app no meio de uma sessão de estudo **perde** o tempo (a fila local entra na Fase 3).
+- Se o envio do arquivo der certo e a criação do material falhar, o arquivo fica **órfão** (não há `DELETE /files`). Precisa de uma varredura de órfãos.
+- A busca de matérias ignora acento e caixa **em Python**, sobre as matérias visíveis; com milhares de matérias isso vira `unaccent` no Postgres.
+- Sem `S3Storage` ainda: em produção os arquivos precisam de um storage compartilhado (ADR 0003).
+- O chip "Arquivos" filtra no app (a API aceita um `kind` por vez) e a lista é limitada a 100 itens.
+- Questões próprias existem só como múltipla escolha, em matérias do próprio usuário; o banco compartilhado nunca recebe questão de usuário.
