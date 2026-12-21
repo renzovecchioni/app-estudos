@@ -8,8 +8,12 @@ import {
   useDeleteMaterial,
   useFlashcards,
   useMaterials,
+  useOpenFile,
+  useUploadFile,
 } from "@/api/materials";
+import { ApiError } from "@/api/client";
 import type { Flashcard, Material, MaterialKind } from "@/api/types";
+import { pickImage, pickPdf, toFormData, uploadErrorMessage, type PickedFile } from "@/lib/upload";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -78,6 +82,9 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
   const createCard = useCreateFlashcard();
   const deleteMaterial = useDeleteMaterial();
   const deleteCard = useDeleteFlashcard();
+  const uploadFile = useUploadFile();
+  const openFile = useOpenFile();
+  const [fileError, setFileError] = useState<string | null>(null);
 
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -106,6 +113,40 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
       close();
     } catch {
       setError("Não foi possível salvar. Tente de novo.");
+    }
+  }
+
+  const baseName = (name: string) => name.replace(/\.[^./\\]+$/, "") || name;
+
+  /** Escolhe, envia o arquivo e só então cria o material (tipo vindo do servidor, pela assinatura). */
+  async function addFile(pick: () => Promise<PickedFile | null>) {
+    setFileError(null);
+    let picked: PickedFile | null;
+    try {
+      picked = await pick();
+    } catch {
+      return setFileError("Não foi possível abrir o seletor de arquivos.");
+    }
+    if (!picked) return; // cancelou
+    try {
+      const sent = await uploadFile.mutateAsync(toFormData(picked));
+      await createMaterial.mutateAsync({
+        subject_id: subjectId,
+        kind: sent.mime === "application/pdf" ? "pdf" : "image",
+        title: baseName(picked.name),
+        file_id: sent.id,
+      });
+    } catch (e) {
+      setFileError(uploadErrorMessage(e instanceof ApiError ? e.status : 0));
+    }
+  }
+
+  async function openMaterialFile(id: string) {
+    setFileError(null);
+    try {
+      await openFile.mutateAsync(id);
+    } catch {
+      setFileError("Não foi possível abrir o arquivo. Tente de novo.");
     }
   }
 
@@ -154,7 +195,20 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
         <Button label="Nova nota" variant="ghost" onPress={() => open("note")} />
         <Button label="Novo link" variant="ghost" onPress={() => open("link")} />
         <Button label="Novo flashcard" variant="ghost" onPress={() => open("card")} />
+        <Button
+          label="Adicionar PDF"
+          variant="ghost"
+          disabled={uploadFile.isPending || createMaterial.isPending}
+          onPress={() => addFile(pickPdf)}
+        />
+        <Button
+          label="Adicionar imagem"
+          variant="ghost"
+          disabled={uploadFile.isPending || createMaterial.isPending}
+          onPress={() => addFile(pickImage)}
+        />
       </View>
+      <ErrorText>{fileError}</ErrorText>
 
       {form === "note" ? (
         <Card style={styles.card}>
@@ -221,6 +275,15 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
                 variant="ghost"
                 accessibilityLabel={`Abrir ${m.title}`}
                 onPress={() => Linking.openURL(m.url!)}
+              />
+            ) : null}
+            {m.file_id ? (
+              <Button
+                label="Abrir"
+                variant="ghost"
+                accessibilityLabel={`Abrir ${m.title}`}
+                disabled={openFile.isPending}
+                onPress={() => openMaterialFile(m.file_id!)}
               />
             ) : null}
             <RemoveButton

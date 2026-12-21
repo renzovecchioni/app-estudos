@@ -12,7 +12,7 @@ export class ApiError extends Error {
 
 type Init = { method?: string; body?: unknown };
 
-const baseUrl = () => process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
+export const baseUrl = () => process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
 
 let expiredCallback: () => void = () => {};
 export function onSessionExpired(cb: () => void): void {
@@ -20,13 +20,15 @@ export function onSessionExpired(cb: () => void): void {
 }
 
 async function rawFetch(path: string, init: Init, access?: string): Promise<Response> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  // FormData (upload): o fetch define o Content-Type com o limite do multipart; não serializa.
+  const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
+  const headers: Record<string, string> = isForm ? {} : { "Content-Type": "application/json" };
   if (access) headers.Authorization = `Bearer ${access}`;
   try {
     return await fetch(`${baseUrl()}${path}`, {
       method: init.method ?? "GET",
       headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
     });
   } catch {
     throw new ApiError(0, "Sem conexão com o servidor", true);

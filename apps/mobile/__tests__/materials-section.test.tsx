@@ -4,6 +4,8 @@ import { Linking } from "react-native";
 import { ApiError, api } from "@/api/client";
 import SubjectScreen from "@/app/(tabs)/aprender/[subjectId]/index";
 import { MaterialsSection } from "@/features/aprender/MaterialsSection";
+import * as upload from "@/lib/upload";
+import * as WebBrowser from "expo-web-browser";
 
 import { renderScreen } from "./helpers/render";
 
@@ -19,7 +21,17 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
 
+jest.mock("@/lib/upload", () => ({
+  ...jest.requireActual("@/lib/upload"),
+  pickPdf: jest.fn(),
+  pickImage: jest.fn(),
+}));
+jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn() }));
+
 const apiMock = api as jest.Mock;
+const pickPdf = upload.pickPdf as jest.Mock;
+const pickImage = upload.pickImage as jest.Mock;
+const openBrowser = WebBrowser.openBrowserAsync as jest.Mock;
 
 const material = (over: Record<string, unknown>) => ({
   id: "m1",
@@ -36,6 +48,7 @@ const card = { id: "f1", subject_id: "s-fis", front: "Índice de refração?", b
 
 let materials: unknown[];
 let flashcards: unknown[];
+let uploadedMime = "application/pdf";
 
 const urls = () => apiMock.mock.calls.map(([p]) => String(p));
 const calls = (method: string, prefix: string) =>
@@ -43,12 +56,17 @@ const calls = (method: string, prefix: string) =>
 
 beforeEach(() => {
   apiMock.mockReset();
+  pickPdf.mockReset();
+  pickImage.mockReset();
+  openBrowser.mockReset();
+  process.env.EXPO_PUBLIC_API_URL = "http://api.test";
   materials = [
     material({}),
     material({ id: "m2", kind: "link", title: "Aula de ótica", body: null, url: "https://exemplo.com/otica" }),
     material({ id: "m3", kind: "pdf", title: "Apostila", body: null, file_id: "file-1" }),
   ];
   flashcards = [card];
+  uploadedMime = "application/pdf";
   apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: Record<string, unknown> }) => {
     if (path === "/learn/subjects") return [];
     if (path.startsWith("/materials") && !init?.method) {
@@ -56,6 +74,10 @@ beforeEach(() => {
       return kind ? (materials as { kind: string }[]).filter((m) => m.kind === kind) : materials;
     }
     if (path.startsWith("/flashcards") && !init?.method) return flashcards;
+    if (path === "/files" && init?.method === "POST")
+      return { id: "file-novo", mime: uploadedMime, size_bytes: 10 };
+    if (path.startsWith("/files/") && path.endsWith("/link"))
+      return { path: "/files/file-1/content?token=abc", expires_in: 300 };
     if (init?.method === "POST") return { id: "novo", ...init.body };
     if (init?.method === "DELETE") return undefined;
     throw new Error(`rota inesperada ${path}`);
@@ -266,4 +288,83 @@ test("Materiais aparece no seletor da matéria e abre a biblioteca", async () =>
 test("renderiza no tema escuro", async () => {
   await renderScreen(<MaterialsSection subjectId="s-fis" />, { scheme: "dark" });
   expect(await screen.findByText("Lei de Snell")).toBeTruthy();
+});
+
+describe("arquivos", () => {
+  const picked = { uri: "file:///tmp/a.pdf", name: "Apostila de ótica.pdf", mimeType: "application/pdf" };
+
+  test("escolher PDF envia o arquivo e depois cria o material com o file_id", async () => {
+    pickPdf.mockResolvedValue(picked);
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await fireEvent.press(await screen.findByLabelText("Adicionar PDF"));
+    await act(async () => {});
+    const sent = calls("POST", "/files");
+    expect(sent).toHaveLength(1);
+    expect(sent[0][1].body).toBeInstanceOf(FormData);
+    const created = calls("POST", "/materials");
+    expect(created).toHaveLength(1);
+    expect(created[0][1].body).toEqual({
+      subject_id: "s-fis",
+      kind: "pdf",
+      title: "Apostila de ótica",
+      file_id: "file-novo",
+    });
+    // a ordem importa: primeiro o arquivo, depois o material
+    const order = apiMock.mock.calls.map(([p, i]) => `${i?.method ?? "GET"} ${p}`);
+    expect(order.indexOf("POST /files")).toBeLessThan(order.indexOf("POST /materials"));
+  });
+
+  test("escolher imagem cria material do tipo image", async () => {
+    uploadedMime = "image/png";
+    pickImage.mockResolvedValue({ uri: "file:///f.png", name: "quadro.png", mimeType: "image/png" });
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await fireEvent.press(await screen.findByLabelText("Adicionar imagem"));
+    await act(async () => {});
+    expect(calls("POST", "/materials")[0][1].body).toMatchObject({ kind: "image", title: "quadro" });
+  });
+
+  test("cancelar o seletor não chama a API", async () => {
+    pickPdf.mockResolvedValue(null);
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await fireEvent.press(await screen.findByLabelText("Adicionar PDF"));
+    await act(async () => {});
+    expect(calls("POST", "/files")).toHaveLength(0);
+    expect(calls("POST", "/materials")).toHaveLength(0);
+  });
+
+  test.each([
+    [413, "Arquivo maior que 10 MB."],
+    [415, "Use PDF, PNG, JPEG ou WebP."],
+  ])("erro %d no envio mostra a mensagem certa e não cria material", async (status, message) => {
+    pickPdf.mockResolvedValue(picked);
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await screen.findByText("Lei de Snell");
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/files") throw new ApiError(status, "x");
+      return [];
+    });
+    await fireEvent.press(screen.getByLabelText("Adicionar PDF"));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(calls("POST", "/materials")).toHaveLength(0);
+  });
+
+  test("tocar num arquivo pede o link e abre o navegador com a URL base + path", async () => {
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await fireEvent.press(await screen.findByLabelText("Abrir Apostila"));
+    await act(async () => {});
+    expect(urls()).toContain("/files/file-1/link");
+    expect(openBrowser).toHaveBeenCalledWith("http://api.test/files/file-1/content?token=abc");
+  });
+
+  test("falha ao abrir o arquivo mostra mensagem", async () => {
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await screen.findByText("Apostila");
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/link")) throw new ApiError(404, "Arquivo nao encontrado");
+      return [];
+    });
+    await fireEvent.press(screen.getByLabelText("Abrir Apostila"));
+    expect(await screen.findByText("Não foi possível abrir o arquivo. Tente de novo.")).toBeTruthy();
+    expect(openBrowser).not.toHaveBeenCalled();
+  });
 });

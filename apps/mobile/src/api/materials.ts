@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api } from "./client";
+import * as WebBrowser from "expo-web-browser";
+
+import { api, baseUrl } from "./client";
 import type { Flashcard, Material, MaterialKind } from "./types";
 
 function query(params: Record<string, string | undefined>): string {
@@ -65,3 +67,19 @@ export function useDeleteFlashcard() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["flashcards"] }),
   });
 }
+
+export type UploadedFile = { id: string; mime: string; size_bytes: number };
+
+export const useUploadFile = () =>
+  useMutation({
+    mutationFn: (body: FormData) => api<UploadedFile>("/files", { method: "POST", body }),
+  });
+
+/** Pede um link assinado de 5 minutos e abre o arquivo no navegador do aparelho. */
+export const useOpenFile = () =>
+  useMutation({
+    mutationFn: async (fileId: string) => {
+      const link = await api<{ path: string; expires_in: number }>(`/files/${fileId}/link`);
+      await WebBrowser.openBrowserAsync(`${baseUrl()}${link.path}`);
+    },
+  });

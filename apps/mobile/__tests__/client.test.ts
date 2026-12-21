@@ -111,3 +111,30 @@ test("401 no login não tenta renovar token", async () => {
   ).rejects.toMatchObject({ status: 401 });
   expect(server.calls.refresh).toEqual([]);
 });
+
+test("corpo FormData vai como está, sem JSON e sem Content-Type fixo", async () => {
+  const form = new FormData();
+  form.append("campo", "valor");
+  await api("/files", { method: "POST", body: form });
+  const [, init] = (globalThis.fetch as jest.Mock).mock.calls.at(-1)!;
+  expect(init.body).toBe(form);
+  expect(init.headers["Content-Type"]).toBeUndefined();
+  expect(init.headers.Authorization).toMatch(/^Bearer /);
+});
+
+test("corpo JSON continua com Content-Type application/json", async () => {
+  await api("/x", { method: "POST", body: { a: 1 } });
+  const [, init] = (globalThis.fetch as jest.Mock).mock.calls.at(-1)!;
+  expect(init.headers["Content-Type"]).toBe("application/json");
+  expect(init.body).toBe('{"a":1}');
+});
+
+test("upload com FormData também renova o token e repete a chamada", async () => {
+  const form = new FormData();
+  form.append("campo", "valor");
+  await expect(api("/files", { method: "POST", body: form })).resolves.toEqual({ ok: true });
+  expect(server.calls.refresh).toEqual(["old-refresh"]);
+  const sent = (globalThis.fetch as jest.Mock).mock.calls.filter(([u]) => String(u).endsWith("/files"));
+  expect(sent).toHaveLength(2);
+  expect(sent[1][1].body).toBe(form);
+});
