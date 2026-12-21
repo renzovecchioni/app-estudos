@@ -9,11 +9,13 @@ import { Card } from "@/ui/Card";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Field } from "@/ui/Field";
 import { Screen } from "@/ui/Screen";
+import { useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 const MAX_NOTE = 2000;
 
 export default function ErroDetalhe() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const mistakes = useMistakes(false);
@@ -89,12 +91,13 @@ export default function ErroDetalhe() {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 28, color: tokens.colors.ink },
-  statement: { fontFamily: tokens.font.body, fontSize: 17, lineHeight: 24, color: tokens.colors.ink },
-  label: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: "#55554F" },
-  answer: { fontFamily: tokens.font.title, fontSize: 20, color: tokens.colors.ink },
-  body: { fontFamily: tokens.font.body, fontSize: 16, lineHeight: 22, color: tokens.colors.ink },
-  note: { fontFamily: tokens.font.body, fontSize: 13, color: "#55554F" },
-  badge: { fontFamily: tokens.font.bodyMedium, fontSize: 14, color: tokens.colors.ink },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 28, color: c.ink },
+  statement: { fontFamily: tokens.font.body, fontSize: 17, lineHeight: 24, color: c.ink },
+  label: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: c.muted },
+  answer: { fontFamily: tokens.font.title, fontSize: 20, color: c.ink },
+  body: { fontFamily: tokens.font.body, fontSize: 16, lineHeight: 22, color: c.ink },
+  note: { fontFamily: tokens.font.body, fontSize: 13, color: c.muted },
+  badge: { fontFamily: tokens.font.bodyMedium, fontSize: 14, color: c.ink },
 });

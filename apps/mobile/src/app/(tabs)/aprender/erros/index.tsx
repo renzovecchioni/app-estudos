@@ -4,19 +4,23 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useMistakes } from "@/api/hooks";
 import { formatBrDate } from "@/lib/date";
+import { Button } from "@/ui/Button";
 import { Chip } from "@/ui/Chip";
 import { ErrorState } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
 import { subjectColor } from "@/ui/subjectColor";
+import { useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 export default function ErrosScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const [onlyUnconfirmed, setOnlyUnconfirmed] = useState(false);
   const mistakes = useMistakes(onlyUnconfirmed);
 
   return (
     <Screen scroll>
+      <Button label="Voltar" variant="ghost" onPress={() => router.back()} />
       <Text style={styles.title}>Erros</Text>
       <View style={styles.filters}>
         <Chip label="Todos" active={!onlyUnconfirmed} onPress={() => setOnlyUnconfirmed(false)} />
@@ -42,7 +46,7 @@ export default function ErrosScreen() {
               key={m.id}
               accessibilityRole="button"
               accessibilityLabel={`Abrir erro em ${m.topic_name}`}
-              onPress={() => router.push({ pathname: "/erros/[id]", params: { id: m.id } })}
+              onPress={() => router.push({ pathname: "/aprender/erros/[id]", params: { id: m.id } })}
               style={[styles.row, { backgroundColor: subjectColor(m.topic_name).bg }]}
             >
               <View style={styles.rowText}>
@@ -58,8 +62,9 @@ export default function ErrosScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink },
   filters: { flexDirection: "row", gap: tokens.space.sm },
   list: { gap: tokens.space.sm },
   row: {
@@ -72,9 +77,9 @@ const styles = StyleSheet.create({
     gap: tokens.space.sm,
   },
   rowText: { flex: 1, gap: tokens.space.xs },
-  name: { fontFamily: tokens.font.title, fontSize: 18, color: tokens.colors.ink },
-  note: { fontFamily: tokens.font.body, fontSize: 13, color: "#55554F" },
-  badge: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: tokens.colors.ink },
+  name: { fontFamily: tokens.font.title, fontSize: 18, color: c.onPastel },
+  note: { fontFamily: tokens.font.body, fontSize: 13, color: c.onPastelMuted },
+  badge: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: c.onPastel },
   empty: { gap: tokens.space.sm, paddingVertical: tokens.space.xl },
-  emptyTitle: { fontFamily: tokens.font.title, fontSize: 22, color: tokens.colors.ink },
+  emptyTitle: { fontFamily: tokens.font.title, fontSize: 22, color: c.ink },
 });

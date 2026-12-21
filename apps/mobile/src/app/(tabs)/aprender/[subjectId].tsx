@@ -7,9 +7,11 @@ import type { QueueItem } from "@/session/queue";
 import { Button } from "@/ui/Button";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
+import { useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 export default function AssuntosScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { subjectId } = useLocalSearchParams<{ subjectId: string }>();
   const topics = useTopics(subjectId);
@@ -73,16 +75,17 @@ export default function AssuntosScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink },
   list: { gap: tokens.space.sm },
   row: {
     minHeight: tokens.touch.button,
     padding: tokens.space.md,
     borderRadius: tokens.radius.option,
-    backgroundColor: tokens.colors.surface,
+    backgroundColor: c.surface,
     gap: tokens.space.xs,
   },
-  name: { fontFamily: tokens.font.bodyMedium, fontSize: 16, color: tokens.colors.ink },
-  note: { fontFamily: tokens.font.body, fontSize: 13, color: "#55554F" },
+  name: { fontFamily: tokens.font.bodyMedium, fontSize: 16, color: c.ink },
+  note: { fontFamily: tokens.font.body, fontSize: 13, color: c.muted },
 });

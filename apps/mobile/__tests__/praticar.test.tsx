@@ -1,8 +1,9 @@
 import { fireEvent, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
-import PraticarScreen from "@/app/(tabs)/praticar";
-import AssuntosScreen from "@/app/praticar/[subjectId]";
+import PraticarScreen from "@/app/(tabs)/aprender/index";
+import AssuntosScreen from "@/app/(tabs)/aprender/[subjectId]";
 import type { TopicStat } from "@/api/types";
 import { accuracyBySubject } from "@/lib/accuracy";
 
@@ -86,9 +87,21 @@ describe("grade de disciplinas", () => {
     await renderScreen(<PraticarScreen />);
     await fireEvent.press(await screen.findByText("Química"));
     expect(router.push).toHaveBeenCalledWith({
-      pathname: "/praticar/[subjectId]",
+      pathname: "/aprender/[subjectId]",
       params: { subjectId: "s-qui" },
     });
+  });
+
+  test("o botão Caderno de erros abre a lista de erros", async () => {
+    await renderScreen(<PraticarScreen />);
+    await fireEvent.press(await screen.findByLabelText("Caderno de erros"));
+    expect(router.push).toHaveBeenCalledWith("/aprender/erros");
+  });
+
+  test("no tema escuro o nome da matéria continua escuro sobre o cartão pastel", async () => {
+    await renderScreen(<PraticarScreen />, { scheme: "dark" });
+    const name = await screen.findByText("Física");
+    expect(StyleSheet.flatten(name.props.style).color).toBe("#111111");
   });
 
   test("falha de rede mostra tentar de novo", async () => {

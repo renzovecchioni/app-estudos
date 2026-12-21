@@ -2,8 +2,8 @@ import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import { api } from "@/api/client";
 import type { Mistake } from "@/api/types";
-import ErrosScreen from "@/app/(tabs)/erros";
-import ErroDetalhe from "@/app/erros/[id]";
+import ErrosScreen from "@/app/(tabs)/aprender/erros/index";
+import ErroDetalhe from "@/app/(tabs)/aprender/erros/[id]";
 
 import { renderScreen, router } from "./helpers/render";
 
@@ -69,7 +69,7 @@ describe("lista de erros", () => {
     apiMock.mockResolvedValue([mistake()]);
     await renderScreen(<ErrosScreen />);
     await fireEvent.press(await screen.findByLabelText("Abrir erro em Probabilidade condicional"));
-    expect(router.push).toHaveBeenCalledWith({ pathname: "/erros/[id]", params: { id: "m1" } });
+    expect(router.push).toHaveBeenCalledWith({ pathname: "/aprender/erros/[id]", params: { id: "m1" } });
   });
 });
 
