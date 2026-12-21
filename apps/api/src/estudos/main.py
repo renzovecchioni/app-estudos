@@ -1,9 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
+from estudos.modules.files import service as files_service
 from estudos.modules.files.router import router as files_router
 from estudos.modules.learn.router import router as learn_router
 from estudos.modules.materials.router import router as materials_router
@@ -15,9 +17,16 @@ from estudos.modules.subjects.router import router as subjects_router
 from estudos.modules.today.router import router as today_router
 from estudos.modules.users.router import router as users_router
 
+_MULTIPART_OVERHEAD = 64 * 1024  # delimitadores e cabecalhos das partes
+
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Estudos API", version="0.1.0")
+
+    # Teto do corpo (arquivo + folga do multipart), valido para todas as rotas.
+    app.add_middleware(
+        BodyLimitMiddleware, limit=lambda: files_service.MAX_UPLOAD_BYTES + _MULTIPART_OVERHEAD
+    )
 
     origins = get_settings().cors_origins
     if origins:  # app nativo nao precisa de CORS; so para web/dev
