@@ -4,20 +4,24 @@ from datetime import date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Date, String, case, cast, distinct, func, literal, select
+from fastapi import HTTPException, status
+from sqlalchemy import Date, String, case, cast, distinct, exists, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.learn.schemas import (
+    AttemptItem,
     FirstTry,
     Period,
+    Scope,
+    ScopedQuestion,
     Series,
     SeriesPoint,
     SubjectCard,
     SubjectOverview,
     TopicOverview,
 )
-from estudos.modules.questions.models import Question
+from estudos.modules.questions.models import Question, SavedQuestion
 from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
 from estudos.modules.users.models import User
@@ -267,3 +271,101 @@ async def build_overview(
 
 def _next_month(d: date) -> date:
     return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+async def scoped_questions(
+    session: AsyncSession,
+    user: User,
+    subject: Subject,
+    scope: Scope,
+    topic_id: UUID | None,
+    limit: int,
+) -> list[ScopedQuestion]:
+    """Questoes da materia para praticar, sem gabarito. Ordem estavel por id."""
+    attempted = exists().where(Attempt.user_id == user.id, Attempt.question_id == Question.id)
+    saved = exists().where(
+        SavedQuestion.user_id == user.id, SavedQuestion.question_id == Question.id
+    )
+    query = (
+        select(Question, Topic.name, saved.label("saved"))
+        .join(Topic, Question.topic_id == Topic.id)
+        .where(Topic.subject_id == subject.id)
+        .order_by(Question.id)
+        .limit(limit)
+    )
+    if topic_id is not None:
+        # Assunto de outra materia (ou inexistente) = 404, nao lista vazia.
+        owns = await session.scalar(
+            select(Topic.id).where(Topic.id == topic_id, Topic.subject_id == subject.id)
+        )
+        if owns is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Assunto nao encontrado")
+        query = query.where(Question.topic_id == topic_id)
+    if scope == "new":
+        query = query.where(~attempted)
+    elif scope == "saved":
+        query = query.where(saved)
+    elif scope == "wrong":
+        latest = (
+            select(
+                Attempt.question_id.label("question_id"),
+                Attempt.is_correct.label("is_correct"),
+                func.row_number()
+                .over(
+                    partition_by=Attempt.question_id,
+                    order_by=(Attempt.created_at.desc(), Attempt.id.desc()),
+                )
+                .label("rn"),
+            )
+            .where(Attempt.user_id == user.id)
+            .subquery()
+        )
+        wrong_ids = select(latest.c.question_id).where(latest.c.rn == 1, ~latest.c.is_correct)
+        query = query.where(Question.id.in_(wrong_ids))
+    rows = (await session.execute(query)).all()
+    return [
+        ScopedQuestion(
+            id=q.id,
+            topic_id=q.topic_id,
+            topic_name=topic_name,
+            statement=q.statement,
+            choices=q.choices,
+            source=q.source,
+            license=q.license,
+            saved=is_saved,
+        )
+        for q, topic_name, is_saved in rows
+    ]
+
+
+_STATEMENT_PREVIEW = 140
+
+
+async def attempt_history(
+    session: AsyncSession, user: User, subject: Subject, limit: int, offset: int
+) -> list[AttemptItem]:
+    rows = (
+        await session.execute(
+            select(Attempt, Question.statement, Topic.name)
+            .join(Question, Attempt.question_id == Question.id)
+            .join(Topic, Question.topic_id == Topic.id)
+            .where(Attempt.user_id == user.id, Topic.subject_id == subject.id)
+            .order_by(Attempt.created_at.desc(), Attempt.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    ).all()
+    return [
+        AttemptItem(
+            id=a.id,
+            question_id=a.question_id,
+            topic_name=topic_name,
+            statement=statement
+            if len(statement) <= _STATEMENT_PREVIEW
+            else statement[:_STATEMENT_PREVIEW] + "…",
+            answer=a.answer,
+            is_correct=a.is_correct,
+            created_at=a.created_at,
+        )
+        for a, statement, topic_name in rows
+    ]

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -60,3 +60,29 @@ class SubjectOverview(BaseModel):
     first_try: FirstTry
     topics: list[TopicOverview]
     series: Series
+
+
+Scope = Literal["all", "new", "wrong", "saved"]
+
+
+class ScopedQuestion(BaseModel):
+    """Enunciado para praticar: sem gabarito nem solucao."""
+
+    id: UUID
+    topic_id: UUID
+    topic_name: str
+    statement: str
+    choices: list[str]
+    source: str
+    license: str | None
+    saved: bool
+
+
+class AttemptItem(BaseModel):
+    id: UUID
+    question_id: UUID
+    topic_name: str
+    statement: str
+    answer: str
+    is_correct: bool
+    created_at: datetime
