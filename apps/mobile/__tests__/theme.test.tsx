@@ -78,3 +78,14 @@ describe.each([
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+describe.each([
+  ["claro", lightColors],
+  ["escuro", darkColors],
+] as const)("marcas de gráfico no tema %s", (_name, c) => {
+  const marks = Object.entries(c.chart);
+  test.each(marks)("chart.%s tem pelo menos 3:1 contra background e surface", (_k, color) => {
+    expect(contrast(color, c.background)).toBeGreaterThanOrEqual(3);
+    expect(contrast(color, c.surface)).toBeGreaterThanOrEqual(3);
+  });
+});

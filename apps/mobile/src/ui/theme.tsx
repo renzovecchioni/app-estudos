@@ -21,6 +21,8 @@ export type Colors = {
   pastel: { blue: string; yellow: string; mint: string; pink: string; lilac: string; peach: string };
   right: { fg: string; bg: string };
   wrong: { fg: string; bg: string };
+  /** Marcas de gráfico sobre `background`/`surface` (não sobre pastel): contraste ≥ 3:1. */
+  chart: { bar: string; right: string; wrong: string };
 };
 
 // Pastéis e pares certo/errado são os mesmos nos dois temas: o texto sobre eles é sempre escuro.
@@ -50,6 +52,7 @@ export const lightColors: Colors = {
   border: "#D9D8D0",
   link: "#2B3FBF",
   danger: "#9E2A1F",
+  chart: { bar: "#2B3FBF", right: "#14663F", wrong: "#9E2A1F" },
 };
 
 export const darkColors: Colors = {
@@ -63,6 +66,7 @@ export const darkColors: Colors = {
   border: "#3A3A36",
   link: "#9DB0FF",
   danger: "#FF8A7A",
+  chart: { bar: "#9DB0FF", right: "#5FD08F", wrong: "#FF8A7A" },
 };
 
 /** Pastéis iguais nos dois temas (usados também para a cor estável de cada disciplina). */
