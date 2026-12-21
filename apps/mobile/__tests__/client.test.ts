@@ -85,6 +85,18 @@ test("refresh recusado limpa os tokens e avisa que a sessão expirou", async () 
   expect(await tokens.get()).toBeNull();
 });
 
+test("refresh com erro 500 do servidor preserva os tokens e não desloga", async () => {
+  globalThis.fetch = jest.fn(async (url: string) => {
+    const status = url.endsWith("/auth/refresh") ? 500 : 401;
+    return { ok: false, status, json: async () => ({}) } as Response;
+  }) as never;
+  const expired = jest.fn();
+  onSessionExpired(expired);
+  await expect(api("/me")).rejects.toBeInstanceOf(ApiError);
+  expect(expired).not.toHaveBeenCalled();
+  expect(await tokens.get()).toEqual({ access: "stale-access", refresh: "old-refresh" });
+});
+
 test("falha de rede vira ApiError de rede e preserva os tokens", async () => {
   globalThis.fetch = jest.fn(() => Promise.reject(new TypeError("Network request failed"))) as never;
   const err = (await api("/me").catch((e) => e)) as ApiError;

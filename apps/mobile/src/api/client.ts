@@ -51,8 +51,11 @@ async function doRefresh(): Promise<boolean> {
     body: { refresh_token: current.refresh },
   });
   if (!res.ok) {
-    await tokens.clear();
-    expiredCallback();
+    // Só um token recusado encerra a sessão; erro do servidor (5xx) é passageiro.
+    if (res.status === 401 || res.status === 403) {
+      await tokens.clear();
+      expiredCallback();
+    }
     return false;
   }
   const data = await res.json();
