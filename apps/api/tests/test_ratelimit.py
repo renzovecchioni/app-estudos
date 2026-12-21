@@ -123,3 +123,12 @@ def test_key_table_is_capped_and_evicts_oldest():
         limiter.hit(f"k{i}")
     assert len(limiter) <= 3
     assert limiter.hit("k9") > 0  # a chave mais recente continua limitada
+
+
+def test_eviction_is_least_recently_active_so_hammered_keys_stay_limited():
+    limiter = SlidingWindowLimiter(1, 60, clock=FakeClock(), max_keys=3)
+    for key in ("a", "b", "c"):
+        assert limiter.hit(key) == 0.0
+    assert limiter.hit("a") > 0  # "a" continua ativa (bloqueada), logo e a mais recente
+    limiter.hit("d")  # estoura o teto: sai a menos recente ("b"), nao a "a"
+    assert limiter.hit("a") > 0

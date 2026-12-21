@@ -6,7 +6,7 @@ todos parecem o mesmo IP; com mais de uma instancia o limite efetivo multiplica.
 
 import ipaddress
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from math import ceil
 
@@ -31,7 +31,7 @@ class SlidingWindowLimiter:
         self._window = window_seconds
         self._clock = clock
         self._max_keys = max_keys
-        self._hits: dict[str, deque[float]] = {}
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()  # do menos ao mais recente
         self._last_sweep = clock()
 
     def __len__(self) -> int:
@@ -42,6 +42,7 @@ class SlidingWindowLimiter:
         now = self._clock()
         cutoff = now - self._window
         calls = self._hits.setdefault(key, deque())
+        self._hits.move_to_end(key)
         while calls and calls[0] <= cutoff:
             calls.popleft()
         if len(calls) >= self._limit:
@@ -57,8 +58,8 @@ class SlidingWindowLimiter:
             self._last_sweep = now
             for key in [k for k, c in self._hits.items() if not c or c[-1] <= cutoff]:
                 del self._hits[key]
-        while len(self._hits) > self._max_keys:  # dict preserva a ordem de insercao
-            del self._hits[next(iter(self._hits))]
+        while len(self._hits) > self._max_keys:
+            self._hits.popitem(last=False)  # a chave menos recentemente ativa
 
     def reset(self) -> None:
         self._hits.clear()
