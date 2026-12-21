@@ -2,7 +2,14 @@
 
 export type TokenOut = { access_token: string; refresh_token: string; token_type: string };
 
-export type Subject = { id: string; name: string; is_catalog: boolean };
+export type Subject = {
+  id: string;
+  name: string;
+  is_catalog: boolean;
+  topic_count: number;
+  /** Assuntos que casaram com a busca (vazio sem busca ou se casou só pelo nome). */
+  matched_topics: string[];
+};
 export type Topic = { id: string; subject_id: string; name: string };
 export type Enrollment = { subject_id: string; exam_date: string | null; daily_minutes: number };
 

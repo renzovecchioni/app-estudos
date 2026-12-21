@@ -37,6 +37,22 @@ export const useRegister = () => useAuthMutation("/auth/register");
 export const useSubjects = () =>
   useQuery({ queryKey: keys.subjects, queryFn: () => api<Subject[]>("/subjects") });
 
+/** Catálogo + matérias próprias; com `q`, filtra por nome ou assunto (sem acento, sem caixa). */
+export const useSubjectSearch = (q: string) =>
+  useQuery({
+    queryKey: [...keys.subjects, "search", q],
+    queryFn: () => api<Subject[]>(q ? `/subjects?q=${encodeURIComponent(q)}` : "/subjects"),
+    placeholderData: (previous) => previous,
+  });
+
+export function useCreateSubject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => api<Subject>("/subjects", { method: "POST", body: { name } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.subjects }),
+  });
+}
+
 export const useEnrollments = () =>
   useQuery({ queryKey: keys.enrollments, queryFn: () => api<Enrollment[]>("/enrollments") });
 
