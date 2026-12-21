@@ -139,3 +139,31 @@ async def test_history_pagination(client, ana, catalog):
     assert [i["question_id"] for i in page2] == q[2:]
     for bad in ({"limit": 0}, {"limit": 101}, {"offset": -1}):
         assert (await client.get(url, params=bad, headers=auth(ana))).status_code == 422
+
+
+async def test_offset_pages_through_all_questions_without_overlap(client, ana, catalog):
+    async with SessionLocal() as s:
+        s.add_all(
+            Question(
+                topic_id=UUID(catalog["topic_id"]),
+                statement=f"Extra {i}",
+                choices=["A", "B"],
+                correct_answer="A",
+                short_solution="x",
+                source="teste-autoral",
+            )
+            for i in range(27)
+        )
+        await s.commit()  # 3 do catalogo + 27 = 30 questoes
+    sid = catalog["subject_id"]
+    first = (await _list(client, ana, sid, scope="all", limit=20, offset=0)).json()
+    second = (await _list(client, ana, sid, scope="all", limit=20, offset=20)).json()
+    third = (await _list(client, ana, sid, scope="all", limit=20, offset=40)).json()
+    assert (len(first), len(second), len(third)) == (20, 10, 0)
+    ids = [q["id"] for q in first + second]
+    assert len(set(ids)) == 30
+
+
+async def test_negative_offset_is_rejected(client, ana, catalog):
+    r = await _list(client, ana, catalog["subject_id"], offset=-1)
+    assert r.status_code == 422

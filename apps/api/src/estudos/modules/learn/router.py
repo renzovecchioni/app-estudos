@@ -39,9 +39,10 @@ async def subject_questions(
     scope: Scope = "all",
     topic_id: UUID | None = None,
     limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
 ):
     subject = await get_visible_subject(session, user, subject_id)
-    return await service.scoped_questions(session, user, subject, scope, topic_id, limit)
+    return await service.scoped_questions(session, user, subject, scope, topic_id, limit, offset)
 
 
 @router.get("/subjects/{subject_id}/attempts", response_model=list[AttemptItem])

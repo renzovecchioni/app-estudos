@@ -280,8 +280,9 @@ async def scoped_questions(
     scope: Scope,
     topic_id: UUID | None,
     limit: int,
+    offset: int = 0,
 ) -> list[ScopedQuestion]:
-    """Questoes da materia para praticar, sem gabarito. Ordem estavel por id."""
+    """Questoes da materia para praticar, sem gabarito. Ordem estavel por id; pagina por offset."""
     attempted = exists().where(Attempt.user_id == user.id, Attempt.question_id == Question.id)
     saved = exists().where(
         SavedQuestion.user_id == user.id, SavedQuestion.question_id == Question.id
@@ -292,6 +293,7 @@ async def scoped_questions(
         .where(Topic.subject_id == subject.id)
         .order_by(Question.id)
         .limit(limit)
+        .offset(offset)
     )
     if topic_id is not None:
         # Assunto de outra materia (ou inexistente) = 404, nao lista vazia.
