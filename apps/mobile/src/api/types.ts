@@ -147,3 +147,24 @@ export type AttemptItem = {
   is_correct: boolean;
   created_at: string;
 };
+
+export type MaterialKind = "note" | "link" | "pdf" | "image";
+
+export type Material = {
+  id: string;
+  subject_id: string;
+  kind: MaterialKind;
+  title: string;
+  body: string | null;
+  url: string | null;
+  file_id: string | null;
+  created_at: string;
+};
+
+export type Flashcard = {
+  id: string;
+  subject_id: string;
+  front: string;
+  back: string;
+  created_at: string;
+};
