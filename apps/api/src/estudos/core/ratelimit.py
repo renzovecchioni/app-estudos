@@ -4,6 +4,7 @@ Limites conhecidos (docs/decisoes/0001): a chave e o IP do socket, entao atras d
 todos parecem o mesmo IP; com mais de uma instancia o limite efetivo multiplica.
 """
 
+import ipaddress
 import time
 from collections import deque
 from collections.abc import Callable
@@ -13,17 +14,28 @@ from fastapi import HTTPException, Request, status
 
 from estudos.core.config import get_settings
 
-_SWEEP_ABOVE = 1024  # chaves; acima disso, limpa as que ja expiraram
+_MAX_KEYS = (
+    10_000  # teto da tabela; passou disso, limpa expiradas e depois descarta as mais antigas
+)
 
 
 class SlidingWindowLimiter:
     def __init__(
-        self, limit: int, window_seconds: float, clock: Callable[[], float] = time.monotonic
+        self,
+        limit: int,
+        window_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+        max_keys: int = _MAX_KEYS,
     ) -> None:
         self._limit = limit
         self._window = window_seconds
         self._clock = clock
+        self._max_keys = max_keys
         self._hits: dict[str, deque[float]] = {}
+        self._last_sweep = clock()
+
+    def __len__(self) -> int:
+        return len(self._hits)
 
     def hit(self, key: str) -> float:
         """0.0 se permitido (e registra a chamada); senao, segundos ate poder tentar de novo."""
@@ -35,16 +47,35 @@ class SlidingWindowLimiter:
         if len(calls) >= self._limit:
             return calls[0] + self._window - now  # tentativas bloqueadas nao entram na contagem
         calls.append(now)
-        if len(self._hits) > _SWEEP_ABOVE:
-            self._sweep(cutoff)
+        if len(self._hits) > self._max_keys:
+            self._shrink(now, cutoff)
         return 0.0
 
-    def _sweep(self, cutoff: float) -> None:
-        for key in [k for k, c in self._hits.items() if not c or c[-1] <= cutoff]:
-            del self._hits[key]
+    def _shrink(self, now: float, cutoff: float) -> None:
+        # Varre no maximo uma vez por janela (evita custo O(n) a cada chamada sob ataque).
+        if now - self._last_sweep >= self._window:
+            self._last_sweep = now
+            for key in [k for k, c in self._hits.items() if not c or c[-1] <= cutoff]:
+                del self._hits[key]
+        while len(self._hits) > self._max_keys:  # dict preserva a ordem de insercao
+            del self._hits[next(iter(self._hits))]
 
     def reset(self) -> None:
         self._hits.clear()
+
+
+def client_key(host: str) -> str:
+    """IPv4 como veio; IPv4 mapeado em IPv6 vira IPv4; IPv6 vira o prefixo /64 (um cliente
+    controla um /64 inteiro, entao limitar por endereco completo seria trivial de contornar)."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 _limiters: list[SlidingWindowLimiter] = []
@@ -59,7 +90,7 @@ def rate_limit(name: str, limit: int, window_seconds: float):
         if not get_settings().rate_limit_enabled:
             return
         host = request.client.host if request.client else "desconhecido"
-        wait = limiter.hit(f"{name}:{host}")
+        wait = limiter.hit(f"{name}:{client_key(host)}")
         if wait > 0:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,

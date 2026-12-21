@@ -103,3 +103,23 @@ async def test_refresh_is_throttled_after_30_attempts(client):
 async def test_other_routes_not_throttled(client):
     for _ in range(20):
         assert (await client.get("/health")).status_code == 200
+
+
+def test_client_key_normalizes_ipv6_to_64_prefix_and_mapped_ipv4():
+    from estudos.core.ratelimit import client_key
+
+    assert client_key("203.0.113.7") == "203.0.113.7"
+    assert client_key("::ffff:203.0.113.7") == "203.0.113.7"
+    a = client_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd")
+    b = client_key("2001:db8:1:2:1111:2222:3333:4444")
+    assert a == b == "2001:db8:1:2::/64"
+    assert client_key("2001:db8:1:3::1") != a
+    assert client_key("testclient") == "testclient"  # nao e IP: usa como veio
+
+
+def test_key_table_is_capped_and_evicts_oldest():
+    limiter = SlidingWindowLimiter(1, 60, clock=FakeClock(), max_keys=3)
+    for i in range(10):
+        limiter.hit(f"k{i}")
+    assert len(limiter) <= 3
+    assert limiter.hit("k9") > 0  # a chave mais recente continua limitada
