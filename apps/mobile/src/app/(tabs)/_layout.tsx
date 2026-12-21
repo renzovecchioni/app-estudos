@@ -1,12 +1,23 @@
-import { BookOpen, User } from "lucide-react-native";
+import { BookOpen, Newspaper, Sparkles, User, Users } from "lucide-react-native";
 import { Redirect, Tabs } from "expo-router";
 
 import { useEnrollments } from "@/api/hooks";
 import { ErrorState } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
+import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
+// Ordem fixa: Rede · Comunidades · Aprender · IA · Você.
+const TABS = [
+  { name: "rede", title: "Rede", Icon: Newspaper },
+  { name: "comunidades", title: "Comunidades", Icon: Users },
+  { name: "aprender", title: "Aprender", Icon: BookOpen },
+  { name: "ia", title: "IA", Icon: Sparkles },
+  { name: "voce", title: "Você", Icon: User },
+] as const;
+
 export default function TabsLayout() {
+  const { colors } = useTheme();
   const enrollments = useEnrollments();
   if (enrollments.isPending) return null;
   if (enrollments.isError)
@@ -21,13 +32,19 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: tokens.colors.ink,
-        tabBarInactiveTintColor: "#8A8A84",
+        tabBarActiveTintColor: colors.ink,
+        tabBarInactiveTintColor: colors.tabInactive,
+        tabBarStyle: { backgroundColor: colors.background, borderTopColor: colors.border },
         tabBarLabelStyle: { fontFamily: tokens.font.bodyMedium, fontSize: 12 },
       }}
     >
-      <Tabs.Screen name="aprender" options={{ title: "Aprender", tabBarIcon: ({ color }) => <BookOpen color={color} size={24} /> }} />
-      <Tabs.Screen name="voce" options={{ title: "Você", tabBarIcon: ({ color }) => <User color={color} size={24} /> }} />
+      {TABS.map(({ name, title, Icon }) => (
+        <Tabs.Screen
+          key={name}
+          name={name}
+          options={{ title, tabBarIcon: ({ color }) => <Icon color={color} size={24} /> }}
+        />
+      ))}
     </Tabs>
   );
 }
