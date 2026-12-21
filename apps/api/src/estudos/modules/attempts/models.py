@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from estudos.core.db import Base, IdMixin
@@ -11,6 +11,7 @@ class Attempt(IdMixin, Base):
     """Tentativa de resposta. Privada ao dono (sempre filtrar por user_id)."""
 
     __tablename__ = "attempts"
+    __table_args__ = (Index("ix_attempts_user_created", "user_id", "created_at"),)
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))

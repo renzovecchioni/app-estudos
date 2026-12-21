@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -20,3 +20,19 @@ class Question(IdMixin, CreatedAtMixin, Base):
     # Origem e licenca sao obrigatorias para rastrear direitos autorais (decisao em aberto #6).
     source: Mapped[str] = mapped_column(String(200))
     license: Mapped[str | None] = mapped_column(String(100))
+    # Questao escrita pelo proprio usuario em materia propria; NULL = banco compartilhado.
+    created_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+
+
+class SavedQuestion(IdMixin, CreatedAtMixin, Base):
+    """Questao guardada pelo usuario para rever depois (privada ao dono)."""
+
+    __tablename__ = "saved_questions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "question_id", name="saved_questions_user_id_question_id_key"),
+    )
+
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[UUID] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"))

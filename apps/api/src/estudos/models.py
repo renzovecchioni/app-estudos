@@ -5,8 +5,9 @@ from estudos.modules.attempts.models import Attempt
 from estudos.modules.auth.models import RefreshToken
 from estudos.modules.files.models import File
 from estudos.modules.mistakes.models import Mistake
-from estudos.modules.questions.models import Question
+from estudos.modules.questions.models import Question, SavedQuestion
 from estudos.modules.reviews.models import Review
+from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
 from estudos.modules.users.models import User
 
@@ -19,6 +20,8 @@ __all__ = [
     "Question",
     "RefreshToken",
     "Review",
+    "SavedQuestion",
+    "StudySession",
     "Subject",
     "Topic",
     "User",
