@@ -1,5 +1,5 @@
 import { subjectColor } from "@/ui/subjectColor";
-import { tokens } from "@/ui/tokens";
+import { darkColors, lightColors, pastelPalette } from "@/ui/theme";
 
 const PASTELS = ["#BFD4FF", "#FFE27A", "#B9EBD3", "#FFC7D6", "#D9CCFF", "#FFD9B8"];
 
@@ -13,8 +13,9 @@ test("a cor sempre é um dos 6 pastéis do design", () => {
   }
 });
 
-test("os tokens trazem exatamente os 6 pastéis", () => {
-  expect(Object.values(tokens.colors.pastel)).toEqual(PASTELS);
+test("o tema traz exatamente os 6 pastéis, iguais no claro e no escuro", () => {
+  expect(Object.values(pastelPalette)).toEqual(PASTELS);
+  expect(lightColors.pastel).toEqual(darkColors.pastel);
 });
 
 test("disciplinas diferentes não caem todas na mesma cor", () => {
