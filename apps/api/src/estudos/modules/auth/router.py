@@ -33,7 +33,7 @@ async def login(body: LoginIn, session: SessionDep):
 
 
 @router.post(
-    "/refresh", response_model=TokenOut, dependencies=[Depends(rate_limit("refresh", 30, 60))]
+    "/refresh", response_model=TokenOut, dependencies=[Depends(rate_limit("refresh", 120, 60))]
 )
 async def refresh(body: RefreshIn, session: SessionDep):
     try:

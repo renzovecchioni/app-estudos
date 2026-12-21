@@ -94,8 +94,8 @@ async def test_register_is_throttled(client):
     assert codes[10] == 429
 
 
-async def test_refresh_is_throttled_after_30_attempts(client):
-    for _ in range(30):
+async def test_refresh_is_throttled_after_120_attempts(client):
+    for _ in range(120):
         assert (await client.post("/auth/refresh", json={"refresh_token": "x"})).status_code == 401
     assert (await client.post("/auth/refresh", json={"refresh_token": "x"})).status_code == 429
 

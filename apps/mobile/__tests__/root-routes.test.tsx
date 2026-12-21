@@ -42,6 +42,7 @@ const routes = {
   },
   "(tabs)/voce/index": Screen("tela voce"),
   onboarding: Screen("tela onboarding"),
+  sessao: Screen("tela sessao"),
 };
 
 test("sem sessão, abrir a raiz mostra o login", async () => {
@@ -62,4 +63,19 @@ test("sair da conta estando na aba Você leva ao login, não a uma tela em branc
   expect(await screen.findByText("tela voce")).toBeTruthy();
   await act(async () => setStatus("out"));
   expect(await screen.findByText("tela de login")).toBeTruthy();
+});
+
+test("sessão de questões aberta some quando a sessão do usuário expira", async () => {
+  mockStatus = "in";
+  await renderRouter(routes, { initialUrl: "/sessao" });
+  expect(await screen.findByText("tela sessao")).toBeTruthy();
+  await act(async () => setStatus("out"));
+  expect(await screen.findByText("tela de login")).toBeTruthy();
+});
+
+test("sem sessão, abrir /sessao por link leva ao login", async () => {
+  mockStatus = "out";
+  await renderRouter(routes, { initialUrl: "/sessao" });
+  expect(await screen.findByText("tela de login")).toBeTruthy();
+  expect(screen.queryByText("tela sessao")).toBeNull();
 });

@@ -65,6 +65,7 @@ describe.each([
     ["muted/background", c.muted, c.background],
     ["muted/surface", c.muted, c.surface],
     ["link/background", c.link, c.background],
+    ["tabInactive/background", c.tabInactive, c.background],
     ["inverse/ink", c.inverse, c.ink],
     ["right.fg/right.bg", c.right.fg, c.right.bg],
     ["wrong.fg/wrong.bg", c.wrong.fg, c.wrong.bg],

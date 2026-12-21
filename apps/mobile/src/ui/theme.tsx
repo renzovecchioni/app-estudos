@@ -27,7 +27,6 @@ export type Colors = {
 const shared = {
   onPastel: "#111111",
   onPastelMuted: "#55554F",
-  tabInactive: "#8A8A84",
   pastel: {
     blue: "#BFD4FF",
     yellow: "#FFE27A",
@@ -43,6 +42,7 @@ const shared = {
 export const lightColors: Colors = {
   ...shared,
   background: "#FFFFFF",
+  tabInactive: "#6B6B65",
   surface: "#F4F3EE",
   ink: "#111111",
   inverse: "#FFFFFF",
@@ -55,6 +55,7 @@ export const lightColors: Colors = {
 export const darkColors: Colors = {
   ...shared,
   background: "#121212",
+  tabInactive: "#8A8A84",
   surface: "#1E1E1C",
   ink: "#F4F3EE",
   inverse: "#111111",

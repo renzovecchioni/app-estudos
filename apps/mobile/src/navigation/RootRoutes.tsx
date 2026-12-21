@@ -21,6 +21,7 @@ export function RootRoutes() {
           <Stack.Screen name="index" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="onboarding" />
+          <Stack.Screen name="sessao" />
         </Stack.Protected>
         <Stack.Protected guard={status === "out"}>
           <Stack.Screen name="(auth)" />

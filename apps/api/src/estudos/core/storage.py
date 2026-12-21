@@ -27,7 +27,7 @@ class Storage(Protocol):
 
 def validate_key(key: str) -> str:
     """Chave relativa e simples: sem `..`, sem `//`, sem barra inicial, sem espacos."""
-    if not _KEY_RE.fullmatch(key) or any(part in ("", "..") for part in key.split("/")):
+    if not _KEY_RE.fullmatch(key) or any(part in ("", "..", ".") for part in key.split("/")):
         raise ValueError(f"chave de storage invalida: {key!r}")
     return key
 
