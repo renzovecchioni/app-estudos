@@ -123,3 +123,24 @@ async def test_birth_date_update_still_works(client):
     tokens = await signup(client, "ana@example.com")
     r = await patch(client, tokens, birth_date="2001-05-05")
     assert r.status_code == 200 and r.json()["birth_date"] == "2001-05-05"
+
+
+async def test_changing_birth_date_to_minor_forces_profile_private(client):
+    tokens = await signup(client, "ana@example.com", ADULT)
+    await patch(client, tokens, profile_visibility="public")
+    r = await patch(client, tokens, birth_date=MINOR)
+    assert r.status_code == 200 and r.json()["profile_visibility"] == "private"
+
+
+async def test_clearing_birth_date_forces_profile_private(client):
+    tokens = await signup(client, "ana@example.com", ADULT)
+    await patch(client, tokens, profile_visibility="followers")
+    r = await patch(client, tokens, birth_date=None)
+    assert r.status_code == 200 and r.json()["profile_visibility"] == "private"
+    assert (await client.get("/me", headers=auth(tokens))).json()["profile_visibility"] == "private"
+
+
+async def test_minor_birth_date_with_public_in_same_patch_is_rejected(client):
+    tokens = await signup(client, "ana@example.com", ADULT)
+    r = await patch(client, tokens, birth_date=MINOR, profile_visibility="public")
+    assert r.status_code == 403

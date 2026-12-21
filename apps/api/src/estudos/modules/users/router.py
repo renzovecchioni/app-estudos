@@ -22,12 +22,15 @@ async def update_me(body: UserUpdate, user: CurrentUser, session: SessionDep):
         if field in changes:
             setattr(user, field, changes[field])
     if "profile_visibility" in changes:
-        # Depois de aplicar birth_date: quem corrige a data no mesmo pedido nao e barrado.
-        if changes["profile_visibility"] != "private" and is_restricted_minor(user.birth_date):
+        user.profile_visibility = changes["profile_visibility"]
+    # Invariante sobre o estado final: menor restrito nunca fica com perfil nao privado,
+    # por pedido explicito (403) ou por trocar/apagar a data de nascimento (volta a privado).
+    if user.profile_visibility != "private" and is_restricted_minor(user.birth_date):
+        if "profile_visibility" in changes:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN, "Perfil de menor de idade permanece privado"
             )
-        user.profile_visibility = changes["profile_visibility"]
+        user.profile_visibility = "private"
     try:
         await session.flush()
     except IntegrityError:
