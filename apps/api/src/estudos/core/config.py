@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 30
     cors_origins: list[str] = []
+    rate_limit_enabled: bool = True
     storage_local_dir: str = ".storage"  # raiz do LocalDiskStorage (dev); fora do git
 
     @field_validator("jwt_secret")

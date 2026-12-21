@@ -12,6 +12,7 @@ from sqlalchemy import text  # noqa: E402
 
 from estudos import models  # noqa: E402
 from estudos.core.db import Base, SessionLocal, engine  # noqa: E402
+from estudos.core.ratelimit import reset_all  # noqa: E402
 from estudos.main import create_app  # noqa: E402
 from estudos.modules.questions.models import Question  # noqa: E402
 from estudos.modules.subjects.models import Subject, Topic  # noqa: E402
@@ -33,6 +34,11 @@ async def _clean(_schema):
     async with engine.begin() as conn:
         tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
         await conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    reset_all()
 
 
 @pytest.fixture
