@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import { api } from "@/api/client";
-import VoceScreen from "@/app/(tabs)/voce";
+import VoceScreen from "@/app/(tabs)/voce/index";
 
 import { renderScreen } from "./helpers/render";
 
@@ -29,8 +29,21 @@ const stat = {
   accuracy: 0.75,
 };
 
+const todayData = {
+  subject_id: "s1",
+  exam_date: "2026-12-25",
+  days_to_exam: 4,
+  daily_minutes: 20,
+  minutes: { review: 5, new: 10, correction: 5 },
+  review: [],
+  new: [],
+  correction: [],
+};
+
 function route(rate: number | null) {
   apiMock.mockImplementation(async (path: string, opts?: { method?: string }) => {
+    if (path.startsWith("/today")) return todayData;
+    if (path === "/subjects") return [{ id: "s1", name: "Matemática", is_catalog: true }];
     if (path === "/stats/first-try-rate") return { total: rate === null ? 0 : 8, correct: 6, rate };
     if (path === "/stats/topics") return [stat];
     if (path === "/enrollments") return [{ subject_id: "s1", exam_date: null, daily_minutes: 20 }];
@@ -64,16 +77,19 @@ describe("tela Você", () => {
     expect(await screen.findByText("20 min por dia")).toBeTruthy();
   });
 
-  test("sequência de dias e lembretes iniciam desligados e não chamam a API", async () => {
+  test("não há interruptores decorativos de sequência de dias nem de lembretes", async () => {
     route(0.75);
     await renderScreen(<VoceScreen />);
-    const streak = await screen.findByLabelText("Sequência de dias");
-    const reminders = screen.getByLabelText("Lembretes");
-    expect(streak.props.value).toBe(false);
-    expect(reminders.props.value).toBe(false);
-    const before = apiMock.mock.calls.length;
-    await fireEvent(streak, "valueChange", true);
-    expect(apiMock.mock.calls.length).toBe(before);
+    await screen.findByText("Probabilidade condicional");
+    expect(screen.queryByLabelText("Sequência de dias")).toBeNull();
+    expect(screen.queryByLabelText("Lembretes")).toBeNull();
+  });
+
+  test("mostra o Hoje e o desempenho na mesma tela", async () => {
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    expect(await screen.findByText("dias para a prova")).toBeTruthy();
+    expect(await screen.findByLabelText("Acerto na primeira tentativa: 75%")).toBeTruthy();
   });
 
   test("Sair chama POST /auth/logout e limpa os tokens", async () => {
@@ -92,6 +108,7 @@ describe("tela Você", () => {
   test("Sair limpa os tokens mesmo se a chamada de logout falhar", async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path === "/auth/logout") throw new Error("sem rede");
+      if (path.startsWith("/today")) return todayData;
       if (path === "/stats/first-try-rate") return { total: 0, correct: 0, rate: null };
       return [];
     });

@@ -1,7 +1,8 @@
 import { fireEvent, screen } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
-import HojeScreen from "@/app/(tabs)/index";
+import { HojeSection } from "@/features/hoje/HojeSection";
 import type { Today } from "@/api/types";
 
 import { renderScreen, router } from "./helpers/render";
@@ -50,20 +51,20 @@ beforeEach(() => {
 });
 
 test("mostra a contagem regressiva até a prova", async () => {
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("5")).toBeTruthy();
   expect(screen.getByText("dias para a prova")).toBeTruthy();
 });
 
 test("um dia restante usa o singular", async () => {
   todayResponse = async () => today({ days_to_exam: 1 });
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("dia para a prova")).toBeTruthy();
 });
 
 test("sem data de prova não há contagem e o cartão pede a data", async () => {
   todayResponse = async () => today({ exam_date: null, days_to_exam: null });
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("Qual é a data da sua prova?")).toBeTruthy();
   expect(screen.queryByText(/dias? para a prova/)).toBeNull();
   await fireEvent.press(screen.getByLabelText("Adicionar data da prova"));
@@ -72,7 +73,7 @@ test("sem data de prova não há contagem e o cartão pede a data", async () => 
 
 test("prova no passado não mostra contagem negativa e pede nova data", async () => {
   todayResponse = async () => today({ exam_date: "2026-12-01", days_to_exam: -19 });
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("Sua prova já passou")).toBeTruthy();
   expect(screen.queryByText("-19")).toBeNull();
   expect(screen.queryByText(/dias? para a prova/)).toBeNull();
@@ -81,14 +82,14 @@ test("prova no passado não mostra contagem negativa e pede nova data", async ()
 });
 
 test("mostra a divisão de minutos entre revisão, novas e correção", async () => {
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("Revisão · 5 min")).toBeTruthy();
   expect(screen.getByText("Novas · 10 min")).toBeTruthy();
   expect(screen.getByText("Correção · 5 min")).toBeTruthy();
 });
 
 test("Começar abre a sessão com a fila na ordem revisão, novas, correção", async () => {
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   await fireEvent.press(await screen.findByLabelText("Começar"));
   const queue = [
     { questionId: "q-r", topicName: "Probabilidade condicional", kind: "review" },
@@ -108,7 +109,7 @@ test("revisão sem questão disponível aparece como concluída e fora da fila",
       new: [],
       correction: [],
     });
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   expect(await screen.findByText("Condicional")).toBeTruthy();
   expect(screen.getByText("Concluído")).toBeTruthy();
   expect(screen.getByText("Tudo em dia por hoje")).toBeTruthy();
@@ -120,7 +121,7 @@ test("falha de rede mostra tentar de novo e recarrega", async () => {
   todayResponse = async () => {
     throw new ApiError(0, "Sem conexão", true);
   };
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   const retry = await screen.findByLabelText("Tentar de novo");
   todayResponse = async () => today();
   await fireEvent.press(retry);
@@ -128,7 +129,7 @@ test("falha de rede mostra tentar de novo e recarrega", async () => {
 });
 
 test("Redistribuir chama a API de redistribuição", async () => {
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   await fireEvent.press(await screen.findByLabelText("Redistribuir"));
   expect(apiMock).toHaveBeenCalledWith("/today/redistribute", { method: "POST" });
 });
@@ -141,7 +142,13 @@ test("com mais de uma matrícula, escolher a disciplina pede o Hoje dela", async
     if (path === "/subjects") return subjects;
     throw new Error(`rota inesperada ${path}`);
   });
-  await renderScreen(<HojeScreen />);
+  await renderScreen(<HojeSection />);
   await fireEvent.press(await screen.findByText("Física"));
   expect(apiMock).toHaveBeenCalledWith("/today?subject_id=s-fis");
+});
+
+test("no tema escuro a contagem sobre o cartão azul continua escura", async () => {
+  await renderScreen(<HojeSection />, { scheme: "dark" });
+  const days = await screen.findByText("5");
+  expect(StyleSheet.flatten(days.props.style).color).toBe("#111111");
 });

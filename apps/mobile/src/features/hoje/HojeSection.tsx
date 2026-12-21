@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import { useEnrollments, useRedistribute, useSubjects, useToday } from "@/api/hooks";
 import { buildQueue } from "@/session/queue";
@@ -8,11 +8,15 @@ import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { Chip } from "@/ui/Chip";
 import { ErrorState } from "@/ui/ErrorState";
-import { Screen } from "@/ui/Screen";
+import { Text } from "@/ui/Text";
+import { useTheme, useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-export default function HojeScreen() {
+/** Plano do dia: dias para a prova, divisão dos minutos e a fila do que estudar agora. */
+export function HojeSection() {
   const router = useRouter();
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [subjectId, setSubjectId] = useState<string | undefined>();
   const today = useToday(subjectId);
   const redistribute = useRedistribute(subjectId);
@@ -23,28 +27,14 @@ export default function HojeScreen() {
   const names = new Map((subjects.data ?? []).map((s) => [s.id, s.name]));
   const choices = enrollments.data ?? [];
 
-  if (today.isError) {
-    return (
-      <Screen>
-        <ErrorState onRetry={() => today.refetch()} />
-      </Screen>
-    );
-  }
-  if (!today.data) {
-    return (
-      <Screen>
-        <Text style={styles.body}>Carregando…</Text>
-      </Screen>
-    );
-  }
+  if (today.isError) return <ErrorState onRetry={() => today.refetch()} />;
+  if (!today.data) return <Text>Carregando…</Text>;
 
   const t = today.data;
   const empty = queue.length === 0;
 
   return (
-    <Screen scroll>
-      <Text style={styles.title}>Hoje</Text>
-
+    <>
       {choices.length > 1 ? (
         <View style={styles.chips}>
           {choices.map((e) => (
@@ -58,10 +48,12 @@ export default function HojeScreen() {
         </View>
       ) : null}
 
-      <Card color={tokens.colors.pastel.blue} style={styles.gap}>
+      <Card color={colors.pastel.blue} style={styles.gap}>
         {t.days_to_exam !== null && t.days_to_exam < 0 ? (
           <>
-            <Text style={styles.label}>Sua prova já passou</Text>
+            <Text tone="onPastel" style={styles.label}>
+              Sua prova já passou
+            </Text>
             <Button
               label="Atualizar data da prova"
               variant="ghost"
@@ -70,14 +62,18 @@ export default function HojeScreen() {
           </>
         ) : t.days_to_exam !== null ? (
           <>
-            <Text style={styles.huge}>{String(t.days_to_exam)}</Text>
-            <Text style={styles.label}>
+            <Text tone="onPastel" style={styles.huge}>
+              {String(t.days_to_exam)}
+            </Text>
+            <Text tone="onPastel" style={styles.label}>
               {t.days_to_exam === 1 ? "dia para a prova" : "dias para a prova"}
             </Text>
           </>
         ) : (
           <>
-            <Text style={styles.label}>Qual é a data da sua prova?</Text>
+            <Text tone="onPastel" style={styles.label}>
+              Qual é a data da sua prova?
+            </Text>
             <Button
               label="Adicionar data da prova"
               variant="ghost"
@@ -94,21 +90,24 @@ export default function HojeScreen() {
         />
       </Card>
 
-      <Card color={tokens.colors.pastel.yellow} style={styles.gap}>
-        <Text style={styles.heading}>{`Seu dia · ${t.daily_minutes} min`}</Text>
-        <Text style={styles.body}>{`Revisão · ${t.minutes.review} min`}</Text>
-        <Text style={styles.body}>{`Novas · ${t.minutes.new} min`}</Text>
-        <Text style={styles.body}>{`Correção · ${t.minutes.correction} min`}</Text>
+      <Card color={colors.pastel.yellow} style={styles.gap}>
+        <Text variant="heading" tone="onPastel">{`Seu dia · ${t.daily_minutes} min`}</Text>
+        <Text tone="onPastel">{`Revisão · ${t.minutes.review} min`}</Text>
+        <Text tone="onPastel">{`Novas · ${t.minutes.new} min`}</Text>
+        <Text tone="onPastel">{`Correção · ${t.minutes.correction} min`}</Text>
       </Card>
 
-      {empty ? <Text style={styles.heading}>Tudo em dia por hoje</Text> : null}
+      {empty ? <Text variant="heading">Tudo em dia por hoje</Text> : null}
 
       <View style={styles.list}>
         {t.review.map((r) => (
           <Row key={`r-${r.topic_id}`} title={r.topic_name} note={r.question_id ? "Revisar" : "Concluído"} />
         ))}
         {t.new.length > 0 ? (
-          <Row title={`${t.new.length} ${t.new.length === 1 ? "questão nova" : "questões novas"}`} note="Novas" />
+          <Row
+            title={`${t.new.length} ${t.new.length === 1 ? "questão nova" : "questões novas"}`}
+            note="Novas"
+          />
         ) : null}
         {t.correction.map((c) => (
           <Row key={`c-${c.mistake_id}`} title={c.topic_name} note="Corrigir" />
@@ -121,37 +120,37 @@ export default function HojeScreen() {
         onPress={() => redistribute.mutate()}
         disabled={redistribute.isPending}
       />
-    </Screen>
+    </>
   );
 }
 
 function Row({ title, note }: { title: string; note: string }) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.row}>
-      <Text style={styles.rowTitle}>{title}</Text>
-      <Text style={styles.rowNote}>{note}</Text>
+      <Text variant="label" style={styles.rowTitle}>
+        {title}
+      </Text>
+      <Text variant="caption">{note}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink },
-  gap: { gap: tokens.space.sm },
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
-  huge: { fontFamily: tokens.font.title, fontSize: 72, lineHeight: 76, color: tokens.colors.ink },
-  label: { fontFamily: tokens.font.titleMedium, fontSize: 18, color: tokens.colors.ink },
-  heading: { fontFamily: tokens.font.title, fontSize: 20, color: tokens.colors.ink },
-  body: { fontFamily: tokens.font.body, fontSize: 16, color: tokens.colors.ink },
-  list: { gap: tokens.space.sm },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: tokens.space.md,
-    minHeight: tokens.touch.min,
-    borderRadius: tokens.radius.option,
-    backgroundColor: tokens.colors.surface,
-  },
-  rowTitle: { flex: 1, fontFamily: tokens.font.bodyMedium, fontSize: 16, color: tokens.colors.ink },
-  rowNote: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: "#55554F" },
-});
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    gap: { gap: tokens.space.sm },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
+    huge: { fontFamily: tokens.font.title, fontSize: 72, lineHeight: 76 },
+    label: { fontFamily: tokens.font.titleMedium, fontSize: 18 },
+    list: { gap: tokens.space.sm },
+    row: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      padding: tokens.space.md,
+      minHeight: tokens.touch.min,
+      borderRadius: tokens.radius.option,
+      backgroundColor: c.surface,
+    },
+    rowTitle: { flex: 1, fontSize: 16 },
+  });

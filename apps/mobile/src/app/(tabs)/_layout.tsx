@@ -1,4 +1,4 @@
-import { BookOpen, CalendarCheck, User } from "lucide-react-native";
+import { BookOpen, User } from "lucide-react-native";
 import { Redirect, Tabs } from "expo-router";
 
 import { useEnrollments } from "@/api/hooks";
@@ -26,7 +26,6 @@ export default function TabsLayout() {
         tabBarLabelStyle: { fontFamily: tokens.font.bodyMedium, fontSize: 12 },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: "Hoje", tabBarIcon: ({ color }) => <CalendarCheck color={color} size={24} /> }} />
       <Tabs.Screen name="aprender" options={{ title: "Aprender", tabBarIcon: ({ color }) => <BookOpen color={color} size={24} /> }} />
       <Tabs.Screen name="voce" options={{ title: "Você", tabBarIcon: ({ color }) => <User color={color} size={24} /> }} />
     </Tabs>
