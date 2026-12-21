@@ -82,7 +82,7 @@ flowchart TD
     Model --> Reply["Explicação com referências"]
 ```
 
-O Supabase é uma opção para reunir autenticação, arquivos e PostgreSQL com a extensão `pgvector`. O backend calculará os indicadores de desempenho a partir das tentativas registradas. A IA poderá usar esses indicadores para sugerir atividades e explicar a recomendação.
+O backend usa PostgreSQL próprio e autenticação própria, sem Supabase; a extensão `pgvector` entra na fase de IA. O backend calculará os indicadores de desempenho a partir das tentativas registradas. A IA poderá usar esses indicadores para sugerir atividades e explicar a recomendação.
 
 ## Como avaliar o produto
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # ESTADO ATUAL DO REPOSITÓRIO
 
-- Fase: **implementação do backend v1** (ciclo erro → tentativa → revisão → tela Hoje). O app mobile (`apps/mobile`) tem a interface v1 (login, onboarding, Hoje, sessão de questões, Praticar, Erros, Você), ainda sem build de loja.
+- Fase: a v1 (ciclo erro → tentativa → revisão → Hoje) está pronta e a **Fase 1 (Fundação) da plataforma** foi implementada: 5 abas, tema claro/escuro, perfil, storage, rate limiting. Próxima: Fase 2 (Aprender). Plano geral em `docs/superpowers/specs/2026-12-21-plataforma-estudos-design.md` (fases, banco, limitações) e mini-plano da Fase 1 em `docs/superpowers/plans/2026-12-21-fase-1-fundacao.md`. Ordem aprovada: Fundação → Aprender → Produtividade → Rede → Comunidades → IA → Validação. Decisões arquiteturais em `docs/decisoes/`. O app (`apps/mobile`) ainda não tem build de loja.
 - Este arquivo é a única fonte de verdade do produto. Mantenha-o atualizado quando uma decisão for tomada (mova itens de "Decisões em aberto" para uma seção de decisões tomadas).
 - Idioma: o usuário escreve em português (pt-BR); responda no mesmo idioma.
 
@@ -15,12 +15,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Monorepo: `apps/api` (backend), `apps/mobile` (Expo SDK 58, Expo Router, TanStack Query), `infra/` (docker-compose do Postgres), `docs/`.
 - Backend modular em `apps/api/src/estudos/modules/<contexto>/` (models, schemas, service, router); núcleo em `core/`. Lógica pura e testada: `reviews/scheduler.py` (Leitner 1/3/7/14 dias) e `today/allocation.py` (25/50/25 minutos).
 - Modelo: `subjects` com `owner_id` NULL = catálogo compartilhado (usuário também cria as próprias); `enrollments` guarda prova e minutos diários por usuário/disciplina. Tentativas e caderno de erros são sempre filtrados por `user_id`.
+- Perfil e privacidade: `users` tem `username` (minúsculo, único), `display_name`, `bio`, `timezone` (padrão `America/Sao_Paulo`) e `profile_visibility` (padrão `private`). `users/policy.py::is_restricted_minor`: menor de 18 **ou sem data de nascimento** é "menor restrito" e nunca fica com perfil não privado (ADR 0005).
+- Infra do backend: `core/storage.py` (interface `Storage` + `LocalDiskStorage` em `.storage/`; tabela `files` só com metadados; S3 pendente) e `core/ratelimit.py` (janela deslizante em memória por IP em login, cadastro e refresh; requisitos de deploy no ADR 0001).
+- Mobile: abas **Rede · Comunidades · Aprender · IA · Você** (`src/app/(tabs)/<aba>/`, uma pilha por aba via `ui/TabStack`). Rede, Comunidades e IA são telas "Em construção" sem botões. Aprender = grade de matérias (antigo Praticar), assuntos e Caderno de erros. Você = Hoje (`features/hoje/HojeSection`) + desempenho (`features/voce/DesempenhoSection`) + Sair. A rota `/` redireciona para `/voce`.
+- Tema: `ui/theme.tsx` (`ThemeProvider`, `useTheme`, `useThemedStyles`), claro e escuro seguindo o sistema. Texto sobre cartão pastel usa sempre `onPastel`/`onPastelMuted` (escuro nos dois temas); `danger` é o texto de erro. Contraste ≥ 4,5:1 é testado em `__tests__/theme.test.tsx`. `ui/tokens.ts` guarda só espaço, raio, toque e fontes. Componentes base: `Text`, `EmptyState`, `Button`, `Card`, `Chip`, `Field`, `ProgressRing`, `ChoiceRow`.
 - Regra: erro cria entrada no caderno e reinicia a revisão do assunto; acerto com dica reinicia a revisão sem criar erro; acerto sem dica sobe de estágio.
 
 ## Comandos (rodar em `apps/api`)
 
 - Instalar: `uv sync`. Testes: `uv run pytest`. Lint/format: `uv run ruff check .` e `uv run ruff format .`.
-- Migrations: `uv run alembic upgrade head` / `uv run alembic revision --autogenerate -m "msg"`.
+- Migrations: `uv run alembic upgrade head` / `uv run alembic revision --autogenerate -m "msg"`. Confira o resultado (constraints sem nome precisam de nome para o `downgrade` funcionar) e rode `uv run alembic check` depois de subir: deve dizer "No new upgrade operations detected".
 - Seed (questões autorais): `.venv/bin/python scripts/seed.py`. Neste ambiente `uv run python ...` falha com exit 120; use `.venv/bin/python`.
 - Importar questões de `.txt`: `.venv/bin/python scripts/import_questions.py <arquivo|pasta> [--solucoes <arq>] [--dry-run]`. Pasta = pares `<nome>.questoes.txt` + `<nome>.solucoes.txt`. O cabeçalho (`Disciplina/Assunto/Origem/Licenca`) vale para o arquivo todo ou se repete antes de cada questão. A solução curta é obrigatória para gravar; o passo a passo é opcional (`questions.step_solution` é nulo até ser escrito; o `--dry-run` valida só as questões). Arquivo com qualquer erro não é importado; formato em `src/estudos/modules/questions/importer.py`. Falta obter autorização das bancas para usar questões originais (ver README).
 - Servidor: `.venv/bin/uvicorn estudos.main:app --reload` (docs em `/docs`).
@@ -33,8 +37,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Rodar: `npx expo start` (`w` abre a web; Expo Go no celular). `EXPO_PUBLIC_API_URL` aponta para a API (padrão `http://localhost:8000`; no celular use o IP da máquina).
 - Depois de editar, reinicie o Metro se ele foi iniciado com `CI=1` (sem file watching serve código antigo).
 - Na web os tokens ficam só em memória: recarregar a página desloga. No celular ficam no `expo-secure-store`.
-- Design e plano: `docs/superpowers/specs/2026-12-20-interface-mobile-design.md` e `docs/superpowers/plans/2026-12-20-interface-mobile.md`.
-- "Ver passo a passo" só aparece quando `step_solution` não é nulo. Não há botão de dica na v1 (`hint_used` é sempre `false`). Sequência de dias e lembretes em "Você" são só interface.
+- Design e plano da v1: `docs/superpowers/specs/2026-12-20-interface-mobile-design.md` e `docs/superpowers/plans/2026-12-20-interface-mobile.md`. A evolução para plataforma está em `docs/superpowers/specs/2026-12-21-plataforma-estudos-design.md`.
+- Ao usar `npx jest` pela primeira vez com cache frio, algumas suítes podem falhar por tempo; rode de novo antes de investigar.
+- "Ver passo a passo" só aparece quando `step_solution` não é nulo. Não há botão de dica na v1 (`hint_used` é sempre `false`). Sequência de dias e lembretes foram removidos da tela Você (eram só interface); voltam na Fase 3 com backend.
 
 # EXTENSÃO CLAUDE CODE (skills e agentes)
 
@@ -48,7 +53,7 @@ Pontos ausentes ou contraditórios que devem ser resolvidos antes de implementar
 
 1. **Escopo vs. MVP**: a descrição quer "o maior app de estudos" com rede social, IA, gravação de aulas, canais de professores, ranking e bloqueio de apps. A seção Benchmarking sugere como prioridade da v1 o ciclo erro → tentativa → trecho da aula → nova questão → reteste. É preciso confirmar esse recorte e o que fica para depois.
 2. ~~**Plataforma e stack indefinidas**~~ **Resolvido** (ver "Stack e estrutura"): React Native + Expo. Pendente apenas: viabilidade do bloqueio de apps/notificações (iOS exige Screen Time/Family Controls com entitlement da Apple e é bem restrito; Android é mais factível).
-3. **Menores de idade (12–25)**: LGPD (art. 14) exige consentimento dos responsáveis para menores de 18; rede social com menores exige moderação, controle de privacidade padrão restritivo e denúncia/bloqueio. Definir idade mínima e fluxo de consentimento.
+3. **Menores de idade (12–25)** — **parcialmente resolvido** (ADR 0005): menor de 18 ou sem data de nascimento tem perfil restrito (privado, sem mensagem direta, só comunidades privadas por convite, sem fotos). **Pendente:** fluxo de consentimento dos responsáveis (LGPD art. 14), verificação real de idade (a data é autodeclarada) e moderação antes de abrir a Rede.
 4. **Gravação de aulas**: exige consentimento do professor e dos presentes, e as gravações permanecem privadas (conforme a jornada). Definir retenção e quem pode ver transcrições/resumos compartilhados.
 5. **Modelo de negócio**: "gratuito para todos" mas IA tem custo variável por uso. Definir limites gratuitos, preço (a jornada diz que o preço e o limite aparecem antes de confirmar) e custo máximo por usuário.
 6. **Origem do conteúdo do banco de questões**: não está definido de onde vêm as questões (licenciadas, geradas por IA, enviadas por usuários/professores) nem como a qualidade e os direitos autorais são tratados. Risco alto com IA gerando gabaritos errados.
