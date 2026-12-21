@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { api } from "./client";
 import type {
   AttemptItem,
+  Topic,
   OverviewPeriod,
   QuestionScope,
   ScopedQuestion,
@@ -77,3 +78,35 @@ export const useAttemptHistory = (subjectId: string) =>
       ),
     getNextPageParam: (last, all) => (last.length === HISTORY_PAGE ? all.length * HISTORY_PAGE : undefined),
   });
+
+/** Invalida o que depende da estrutura da matéria (assuntos, contagens, overview, questões). */
+function invalidateSubjectContent(queryClient: ReturnType<typeof useQueryClient>, subjectId: string) {
+  queryClient.invalidateQueries({ queryKey: ["topics", subjectId] });
+  queryClient.invalidateQueries({ queryKey: ["learn"] });
+}
+
+export function useCreateTopic(subjectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) =>
+      api<Topic>(`/subjects/${subjectId}/topics`, { method: "POST", body: { name } }),
+    onSuccess: () => invalidateSubjectContent(queryClient, subjectId),
+  });
+}
+
+export type OwnQuestionBody = {
+  topic_id: string;
+  statement: string;
+  choices: string[];
+  correct_answer: string;
+  short_solution: string;
+  step_solution?: string | null;
+};
+
+export function useCreateQuestion(subjectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: OwnQuestionBody) => api<unknown>("/questions", { method: "POST", body }),
+    onSuccess: () => invalidateSubjectContent(queryClient, subjectId),
+  });
+}

@@ -3,8 +3,14 @@ import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useTopics } from "@/api/hooks";
-import { useAttemptHistory, useScopedQuestions, useToggleSaved } from "@/api/learn";
+import {
+  useAttemptHistory,
+  useScopedQuestions,
+  useSubjectCards,
+  useToggleSaved,
+} from "@/api/learn";
 import type { QuestionScope } from "@/api/types";
+import { OwnContent } from "@/features/aprender/OwnContent";
 import { formatBrDate } from "@/lib/date";
 import type { QueueItem } from "@/session/queue";
 import { Button } from "@/ui/Button";
@@ -29,6 +35,10 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
   const questions = useScopedQuestions(subjectId, scope, topicId);
   const history = useAttemptHistory(subjectId);
   const toggle = useToggleSaved();
+  const cards = useSubjectCards();
+  const isOwn = cards.data?.find((c) => c.subject_id === subjectId)?.is_catalog === false;
+  // Matéria própria sem assuntos: a orientação de "Meu conteúdo" já explica o vazio.
+  const noTopicsYet = isOwn && topics.data?.length === 0;
   const [message, setMessage] = useState<string | null>(null);
 
   const list = questions.data ?? [];
@@ -69,7 +79,7 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
 
       {questions.isError ? (
         <ErrorState onRetry={() => questions.refetch()} />
-      ) : questions.data && list.length === 0 ? (
+      ) : questions.data && list.length === 0 && !noTopicsYet ? (
         <Text tone="muted">{SCOPES.find((s) => s.value === scope)!.empty}</Text>
       ) : null}
 
@@ -90,6 +100,8 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
           </Card>
         );
       })}
+
+      {isOwn ? <OwnContent subjectId={subjectId} /> : null}
 
       <Button label="Caderno de erros" variant="ghost" onPress={() => router.push("/aprender/erros")} />
 
