@@ -9,9 +9,11 @@ import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/ErrorState";
 import { Field } from "@/ui/Field";
 import { Screen } from "@/ui/Screen";
+import { useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 export default function RegisterScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const register = useRegister();
   const [email, setEmail] = useState("");
@@ -33,6 +35,7 @@ export default function RegisterScreen() {
     } catch (e) {
       if (e instanceof ApiError && e.network) setError("Sem conexão com o servidor. Tente de novo.");
       else if (e instanceof ApiError && e.status === 409) setError("E-mail já cadastrado.");
+      else if (e instanceof ApiError && e.status === 429) setError("Muitas tentativas. Aguarde um pouco e tente de novo.");
       else setError("Não foi possível criar a conta. Tente de novo.");
     }
   }
@@ -53,8 +56,9 @@ export default function RegisterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink, marginTop: tokens.space.xl },
-  hint: { fontFamily: tokens.font.body, fontSize: 15, color: tokens.colors.ink },
-  link: { fontFamily: tokens.font.bodyMedium, color: tokens.colors.link, textAlign: "center", padding: tokens.space.md },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink, marginTop: tokens.space.xl },
+  hint: { fontFamily: tokens.font.body, fontSize: 15, color: c.ink },
+  link: { fontFamily: tokens.font.bodyMedium, color: c.link, textAlign: "center", padding: tokens.space.md },
 });

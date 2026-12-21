@@ -11,6 +11,7 @@ import { Card } from "@/ui/Card";
 import { ChoiceRow, type ChoiceState } from "@/ui/ChoiceRow";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
+import { useTheme, useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 const LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -25,6 +26,7 @@ function parseQueue(raw: string | undefined): QueueItem[] {
 }
 
 export default function SessaoScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const { queue: raw } = useLocalSearchParams<{ queue: string }>();
   const queue = useMemo(() => parseQueue(raw), [raw]);
@@ -74,6 +76,8 @@ type StepProps = {
 };
 
 function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: StepProps) {
+  const styles = useThemedStyles(makeStyles);
+  const { colors } = useTheme();
   const question = useQuestion(item.questionId);
   const answer = useAnswer();
   const [selected, setSelected] = useState<string | null>(null);
@@ -110,7 +114,7 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
   }
 
   const step = solution.data?.step_solution ?? null;
-  const tone = result?.is_correct ? tokens.colors.right : tokens.colors.wrong;
+  const tone = result?.is_correct ? colors.right : colors.wrong;
 
   return (
     <Screen scroll>
@@ -178,16 +182,17 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink, marginTop: tokens.space.xl },
-  big: { fontFamily: tokens.font.title, fontSize: 48, color: tokens.colors.ink },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink, marginTop: tokens.space.xl },
+  big: { fontFamily: tokens.font.title, fontSize: 48, color: c.ink },
   header: { flexDirection: "row", alignItems: "center", gap: tokens.space.md },
   headerText: { flex: 1 },
-  small: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: "#55554F" },
-  statement: { fontFamily: tokens.font.titleMedium, fontSize: 20, lineHeight: 28, color: tokens.colors.ink },
+  small: { fontFamily: tokens.font.bodyMedium, fontSize: 13, color: c.muted },
+  statement: { fontFamily: tokens.font.titleMedium, fontSize: 20, lineHeight: 28, color: c.ink },
   choices: { gap: tokens.space.sm },
   result: { gap: tokens.space.sm },
   resultTitle: { flexDirection: "row", alignItems: "center", gap: tokens.space.sm },
   resultWord: { fontFamily: tokens.font.title, fontSize: 22 },
-  body: { fontFamily: tokens.font.body, fontSize: 16, lineHeight: 24, color: tokens.colors.ink },
+  body: { fontFamily: tokens.font.body, fontSize: 16, lineHeight: 24, color: c.onPastel },
 });

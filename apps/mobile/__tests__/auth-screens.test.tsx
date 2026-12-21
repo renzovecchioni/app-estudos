@@ -89,6 +89,28 @@ describe("login", () => {
   });
 });
 
+describe("limite de tentativas (429)", () => {
+  const MESSAGE = "Muitas tentativas. Aguarde um pouco e tente de novo.";
+
+  test("login mostra a mensagem de limite, não o erro genérico", async () => {
+    apiMock.mockRejectedValue(new ApiError(429, "Muitas tentativas. Aguarde e tente de novo."));
+    await renderScreen(<LoginScreen />);
+    await fill("E-mail", "ana@example.com");
+    await fill("Senha", "qualquer-coisa");
+    await fireEvent.press(screen.getByLabelText("Entrar"));
+    expect(await screen.findByText(MESSAGE)).toBeTruthy();
+  });
+
+  test("cadastro mostra a mensagem de limite", async () => {
+    apiMock.mockRejectedValue(new ApiError(429, "Muitas tentativas. Aguarde e tente de novo."));
+    await renderScreen(<RegisterScreen />);
+    await fill("E-mail", "ana@example.com");
+    await fill("Senha", "senha-forte-123");
+    await fireEvent.press(screen.getByLabelText("Criar conta"));
+    expect(await screen.findByText(MESSAGE)).toBeTruthy();
+  });
+});
+
 describe("onboarding", () => {
   const subjects = [
     { id: "s-fis", name: "Física", is_catalog: true },

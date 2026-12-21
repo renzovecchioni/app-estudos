@@ -9,9 +9,11 @@ import { Chip } from "@/ui/Chip";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Field } from "@/ui/Field";
 import { Screen } from "@/ui/Screen";
+import { useThemedStyles, type Colors } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 export default function OnboardingScreen() {
+  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
   const subjects = useSubjects();
   const save = useSaveEnrollment();
@@ -55,7 +57,8 @@ export default function OnboardingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: tokens.colors.ink, marginTop: tokens.space.xl },
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink, marginTop: tokens.space.xl },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
 });

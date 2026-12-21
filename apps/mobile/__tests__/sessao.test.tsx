@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import SessaoScreen from "@/app/sessao";
@@ -160,4 +161,13 @@ test("fila vazia mostra mensagem e permite voltar", async () => {
   expect(await screen.findByText("Nada para estudar agora")).toBeTruthy();
   await fireEvent.press(screen.getByLabelText("Voltar"));
   expect(router.back).toHaveBeenCalled();
+});
+
+test("no tema escuro o texto do cartão de resultado continua escuro (sobre pastel) e o enunciado fica claro", async () => {
+  await renderScreen(<SessaoScreen />, { scheme: "dark" });
+  const statement = await screen.findByText(/Enunciado q1/);
+  expect(StyleSheet.flatten(statement.props.style).color).toBe("#F4F3EE");
+  await fireEvent.press(screen.getByText("0,48"));
+  const solution = await screen.findByText("P(A|B) = 0,12/0,4 = 0,3.");
+  expect(StyleSheet.flatten(solution.props.style).color).toBe("#111111");
 });
