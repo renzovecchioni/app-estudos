@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -19,16 +19,22 @@ from estudos.modules.subjects.schemas import (
 router = APIRouter(tags=["subjects"])
 
 
-def _subject_out(s: Subject) -> SubjectOut:
-    return SubjectOut(id=s.id, name=s.name, is_catalog=s.owner_id is None)
+def _subject_out(s: Subject, topic_count: int = 0, matched: list[str] | None = None) -> SubjectOut:
+    return SubjectOut(
+        id=s.id,
+        name=s.name,
+        is_catalog=s.owner_id is None,
+        topic_count=topic_count,
+        matched_topics=matched or [],
+    )
 
 
 @router.get("/subjects", response_model=list[SubjectOut])
-async def list_subjects(user: CurrentUser, session: SessionDep):
-    rows = await session.scalars(
-        select(Subject).where(service.visible_subjects(user)).order_by(Subject.name)
-    )
-    return [_subject_out(s) for s in rows]
+async def list_subjects(
+    user: CurrentUser, session: SessionDep, q: str | None = Query(default=None, max_length=100)
+):
+    found = await service.search_subjects(session, user, q)
+    return [_subject_out(s, count, matched) for s, count, matched in found]
 
 
 @router.post("/subjects", response_model=SubjectOut, status_code=status.HTTP_201_CREATED)

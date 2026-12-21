@@ -13,6 +13,9 @@ class SubjectOut(BaseModel):
     id: UUID
     name: str
     is_catalog: bool
+    topic_count: int = 0
+    # Assuntos que casaram com a busca (so quando o casamento foi por assunto).
+    matched_topics: list[str] = []
 
 
 class TopicIn(BaseModel):
