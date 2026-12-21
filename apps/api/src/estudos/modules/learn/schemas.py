@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -18,3 +19,44 @@ class SubjectCard(BaseModel):
     correct: int
     accuracy: float | None
     progress: float | None
+
+
+class FirstTry(BaseModel):
+    total: int
+    correct: int
+    rate: float | None
+
+
+class TopicOverview(BaseModel):
+    topic_id: UUID
+    name: str
+    answered: int
+    correct: int
+    accuracy: float | None
+    progress: float | None
+
+
+class SeriesPoint(BaseModel):
+    date: str  # YYYY-MM-DD (dia local) ou YYYY-MM-01 (mes local)
+    seconds: int
+
+
+class Series(BaseModel):
+    granularity: Literal["day", "month"]
+    points: list[SeriesPoint]
+
+
+Period = Literal["week", "month", "all"]
+
+
+class SubjectOverview(BaseModel):
+    period: Period
+    studied_seconds_total: int
+    studied_seconds_last_7d: int
+    answered: int
+    correct: int
+    incorrect: int
+    accuracy: float | None
+    first_try: FirstTry
+    topics: list[TopicOverview]
+    series: Series

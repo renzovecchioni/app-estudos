@@ -1,12 +1,22 @@
 """Consultas de leitura da aba Aprender. Definicoes das metricas: ADR 0006."""
 
+from datetime import date, datetime, time, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, distinct, func, select
+from sqlalchemy import Date, String, case, cast, distinct, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.attempts.models import Attempt
-from estudos.modules.learn.schemas import SubjectCard
+from estudos.modules.learn.schemas import (
+    FirstTry,
+    Period,
+    Series,
+    SeriesPoint,
+    SubjectCard,
+    SubjectOverview,
+    TopicOverview,
+)
 from estudos.modules.questions.models import Question
 from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
@@ -92,3 +102,168 @@ async def subject_cards(session: AsyncSession, user: User) -> list[SubjectCard]:
             )
         )
     return cards
+
+
+_PERIOD_DAYS = {"week": 7, "month": 30}
+
+
+def _ratio(num: int, den: int) -> float | None:
+    return num / den if den else None
+
+
+async def build_overview(
+    session: AsyncSession, user: User, subject: Subject, period: Period, now: datetime
+) -> SubjectOverview:
+    """Indicadores reais de uma materia. Periodos em dias locais do usuario (ADR 0006)."""
+    tz = ZoneInfo(user.timezone)
+    today = now.astimezone(tz).date()
+    days = _PERIOD_DAYS.get(period)
+    start_date = today - timedelta(days=days - 1) if days else None
+    window_start = datetime.combine(start_date, time.min, tzinfo=tz) if start_date else None
+
+    # --- tentativas -------------------------------------------------------
+    nth = (
+        func.row_number()
+        .over(partition_by=Attempt.question_id, order_by=(Attempt.created_at, Attempt.id))
+        .label("nth")
+    )
+    ranked = (
+        select(
+            Topic.id.label("topic_id"),
+            Attempt.is_correct.label("is_correct"),
+            Attempt.created_at.label("created_at"),
+            nth,
+        )
+        .join(Question, Question.topic_id == Topic.id)
+        .join(Attempt, Attempt.question_id == Question.id)
+        .where(Topic.subject_id == subject.id, Attempt.user_id == user.id)
+        .subquery()
+    )
+    stats_q = select(
+        ranked.c.topic_id,
+        func.count().label("answered"),
+        func.count().filter(ranked.c.is_correct).label("correct"),
+        func.count().filter(ranked.c.nth == 1).label("first_total"),
+        func.count().filter(ranked.c.nth == 1, ranked.c.is_correct).label("first_correct"),
+    ).group_by(ranked.c.topic_id)
+    if window_start is not None:
+        stats_q = stats_q.where(ranked.c.created_at >= window_start)
+    per_topic = {row.topic_id: row for row in (await session.execute(stats_q)).all()}
+
+    # progresso: questoes distintas ja acertadas alguma vez (ignora o periodo)
+    mastered = dict(
+        (
+            await session.execute(
+                select(Topic.id, func.count(distinct(Attempt.question_id)))
+                .join(Question, Question.topic_id == Topic.id)
+                .join(Attempt, Attempt.question_id == Question.id)
+                .where(
+                    Topic.subject_id == subject.id,
+                    Attempt.user_id == user.id,
+                    Attempt.is_correct,
+                )
+                .group_by(Topic.id)
+            )
+        ).all()
+    )
+    question_counts = dict(
+        (
+            await session.execute(
+                select(Topic.id, func.count(Question.id))
+                .join(Question, Question.topic_id == Topic.id)
+                .where(Topic.subject_id == subject.id)
+                .group_by(Topic.id)
+            )
+        ).all()
+    )
+    topics = []
+    for topic in (
+        await session.scalars(
+            select(Topic).where(Topic.subject_id == subject.id).order_by(Topic.name)
+        )
+    ).all():
+        row = per_topic.get(topic.id)
+        answered = row.answered if row else 0
+        correct = row.correct if row else 0
+        topics.append(
+            TopicOverview(
+                topic_id=topic.id,
+                name=topic.name,
+                answered=answered,
+                correct=correct,
+                accuracy=_ratio(correct, answered),
+                progress=_ratio(mastered.get(topic.id, 0), question_counts.get(topic.id, 0)),
+            )
+        )
+    answered = sum(r.answered for r in per_topic.values())
+    correct = sum(r.correct for r in per_topic.values())
+    first_total = sum(r.first_total for r in per_topic.values())
+    first_correct = sum(r.first_correct for r in per_topic.values())
+
+    # --- sessoes de estudo ------------------------------------------------
+    local_ts = func.timezone(literal(user.timezone, String), StudySession.started_at)
+    local_day = cast(local_ts, Date)
+    base = (StudySession.user_id == user.id, StudySession.subject_id == subject.id)
+    total_seconds = await session.scalar(
+        select(func.coalesce(func.sum(StudySession.studied_seconds), 0)).where(*base)
+    )
+    last_7d = await session.scalar(
+        select(func.coalesce(func.sum(StudySession.studied_seconds), 0)).where(
+            *base, local_day >= today - timedelta(days=6)
+        )
+    )
+    if days:
+        by_day = dict(
+            (
+                await session.execute(
+                    select(local_day, func.sum(StudySession.studied_seconds))
+                    .where(*base, local_day >= start_date)
+                    .group_by(local_day)
+                )
+            ).all()
+        )
+        points = [
+            SeriesPoint(date=d.isoformat(), seconds=int(by_day.get(d, 0)))
+            for d in (start_date + timedelta(days=i) for i in range(days))
+        ]
+        series = Series(granularity="day", points=points)
+    else:
+        month_bucket = cast(func.date_trunc("month", local_ts), Date)
+        by_month = dict(
+            (
+                await session.execute(
+                    select(month_bucket, func.sum(StudySession.studied_seconds))
+                    .where(*base)
+                    .group_by(month_bucket)
+                )
+            ).all()
+        )
+        points = []
+        if by_month:
+            cursor = min(by_month)
+            last = today.replace(day=1)
+            while cursor <= last:
+                points.append(
+                    SeriesPoint(date=cursor.isoformat(), seconds=int(by_month.get(cursor, 0)))
+                )
+                cursor = _next_month(cursor)
+        series = Series(granularity="month", points=points)
+
+    return SubjectOverview(
+        period=period,
+        studied_seconds_total=int(total_seconds),
+        studied_seconds_last_7d=int(last_7d),
+        answered=answered,
+        correct=correct,
+        incorrect=answered - correct,
+        accuracy=_ratio(correct, answered),
+        first_try=FirstTry(
+            total=first_total, correct=first_correct, rate=_ratio(first_correct, first_total)
+        ),
+        topics=topics,
+        series=series,
+    )
+
+
+def _next_month(d: date) -> date:
+    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
