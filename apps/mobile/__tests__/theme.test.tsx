@@ -68,7 +68,10 @@ describe.each([
     ["inverse/ink", c.inverse, c.ink],
     ["right.fg/right.bg", c.right.fg, c.right.bg],
     ["wrong.fg/wrong.bg", c.wrong.fg, c.wrong.bg],
+    ["danger/background", c.danger, c.background],
+    ["danger/surface", c.danger, c.surface],
     ...Object.entries(c.pastel).map(([n, bg]) => [`onPastel/${n}`, c.onPastel, bg] as [string, string, string]),
+    ...Object.entries(c.pastel).map(([n, bg]) => [`onPastelMuted/${n}`, c.onPastelMuted, bg] as [string, string, string]),
   ];
   test.each(pairs)("%s tem pelo menos 4,5:1", (_label, fg, bg) => {
     expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);

@@ -1,11 +1,20 @@
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 
+import { useTheme } from "./theme";
 import { tokens } from "./tokens";
 
-type Props = { value: number | null; size?: number };
+type Props = {
+  value: number | null;
+  size?: number;
+  /** `onPastel` (padrão): anel sobre cartão pastel. `onBackground`: sobre o fundo do tema. */
+  tone?: "onPastel" | "onBackground";
+};
 
-export function ProgressRing({ value, size = 44 }: Props) {
+export function ProgressRing({ value, size = 44, tone = "onPastel" }: Props) {
+  const { colors } = useTheme();
+  const ink = tone === "onPastel" ? colors.onPastel : colors.ink;
+  const track = tone === "onPastel" ? "#FFFFFF99" : colors.border;
   const stroke = 4;
   const r = (size - stroke) / 2;
   const circumference = 2 * Math.PI * r;
@@ -18,13 +27,13 @@ export function ProgressRing({ value, size = 44 }: Props) {
       accessibilityLabel={value === null ? "Sem tentativas ainda" : `${label} de acertos`}
     >
       <Svg width={size} height={size}>
-        <Circle cx={size / 2} cy={size / 2} r={r} stroke="#FFFFFF99" strokeWidth={stroke} fill="none" />
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={track} strokeWidth={stroke} fill="none" />
         {value !== null && (
           <Circle
             cx={size / 2}
             cy={size / 2}
             r={r}
-            stroke={tokens.colors.ink}
+            stroke={ink}
             strokeWidth={stroke}
             fill="none"
             strokeLinecap="round"
@@ -34,7 +43,7 @@ export function ProgressRing({ value, size = 44 }: Props) {
         )}
       </Svg>
       <View style={styles.center} pointerEvents="none">
-        <Text style={[styles.label, { fontSize: size * 0.24 }]}>{label}</Text>
+        <Text style={[styles.label, { fontSize: size * 0.24, color: ink }]}>{label}</Text>
       </View>
     </View>
   );
@@ -50,5 +59,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  label: { fontFamily: tokens.font.bodyBold, color: tokens.colors.ink },
+  label: { fontFamily: tokens.font.bodyBold },
 });

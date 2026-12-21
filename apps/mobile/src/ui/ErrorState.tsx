@@ -1,11 +1,13 @@
 import { StyleSheet, Text, View } from "react-native";
 
 import { Button } from "./Button";
+import { useThemedStyles, type Colors } from "./theme";
 import { tokens } from "./tokens";
 
 type Props = { message?: string; onRetry: () => void };
 
 export function ErrorState({ message = "Não foi possível carregar.", onRetry }: Props) {
+  const styles = useThemedStyles(makeStyles);
   return (
     <View style={styles.box} accessibilityRole="alert">
       <Text style={styles.text}>{message}</Text>
@@ -15,6 +17,7 @@ export function ErrorState({ message = "Não foi possível carregar.", onRetry }
 }
 
 export function ErrorText({ children }: { children: string | null }) {
+  const styles = useThemedStyles(makeStyles);
   if (!children) return null;
   return (
     <Text accessibilityRole="alert" style={styles.error}>
@@ -23,8 +26,9 @@ export function ErrorText({ children }: { children: string | null }) {
   );
 }
 
-const styles = StyleSheet.create({
-  box: { gap: tokens.space.md, padding: tokens.space.lg, alignItems: "stretch" },
-  text: { fontFamily: tokens.font.body, fontSize: 16, color: tokens.colors.ink, textAlign: "center" },
-  error: { fontFamily: tokens.font.bodyMedium, fontSize: 14, color: tokens.colors.wrong.fg },
-});
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    box: { gap: tokens.space.md, padding: tokens.space.lg, alignItems: "stretch" },
+    text: { fontFamily: tokens.font.body, fontSize: 16, color: c.ink, textAlign: "center" },
+    error: { fontFamily: tokens.font.bodyMedium, fontSize: 14, color: c.danger },
+  });

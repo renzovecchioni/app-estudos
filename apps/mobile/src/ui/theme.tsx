@@ -13,6 +13,10 @@ export type Colors = {
   link: string;
   /** Texto sobre qualquer cartão pastel: sempre escuro, nos dois temas. */
   onPastel: string;
+  /** Texto secundário sobre cartão pastel. */
+  onPastelMuted: string;
+  /** Texto de erro sobre `background`/`surface`. */
+  danger: string;
   tabInactive: string;
   pastel: { blue: string; yellow: string; mint: string; pink: string; lilac: string; peach: string };
   right: { fg: string; bg: string };
@@ -22,6 +26,7 @@ export type Colors = {
 // Pastéis e pares certo/errado são os mesmos nos dois temas: o texto sobre eles é sempre escuro.
 const shared = {
   onPastel: "#111111",
+  onPastelMuted: "#55554F",
   tabInactive: "#8A8A84",
   pastel: {
     blue: "#BFD4FF",
@@ -44,6 +49,7 @@ export const lightColors: Colors = {
   muted: "#55554F",
   border: "#D9D8D0",
   link: "#2B3FBF",
+  danger: "#9E2A1F",
 };
 
 export const darkColors: Colors = {
@@ -55,7 +61,11 @@ export const darkColors: Colors = {
   muted: "#B5B5AE",
   border: "#3A3A36",
   link: "#9DB0FF",
+  danger: "#FF8A7A",
 };
+
+/** Pastéis iguais nos dois temas (usados também para a cor estável de cada disciplina). */
+export const pastelPalette = shared.pastel;
 
 type Scheme = "light" | "dark";
 type Theme = { colors: Colors; scheme: Scheme };

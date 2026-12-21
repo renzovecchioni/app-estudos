@@ -1,6 +1,7 @@
 import { Check, X } from "lucide-react-native";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { useTheme, useThemedStyles, type Colors } from "./theme";
 import { tokens } from "./tokens";
 
 export type ChoiceState = "idle" | "selected" | "right" | "wrong";
@@ -16,8 +17,10 @@ type Props = {
 const RESULT_WORD = { right: "Certo", wrong: "Errado" } as const;
 
 export function ChoiceRow({ letter, text, state, onPress, disabled }: Props) {
+  const { colors } = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const word = state === "right" || state === "wrong" ? RESULT_WORD[state] : null;
-  const tone = state === "right" ? tokens.colors.right : state === "wrong" ? tokens.colors.wrong : null;
+  const tone = state === "right" ? colors.right : state === "wrong" ? colors.wrong : null;
   const Icon = state === "right" ? Check : X;
   return (
     <Pressable
@@ -44,7 +47,7 @@ export function ChoiceRow({ letter, text, state, onPress, disabled }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (c: Colors) => StyleSheet.create({
   row: {
     minHeight: tokens.touch.button,
     flexDirection: "row",
@@ -52,20 +55,20 @@ const styles = StyleSheet.create({
     gap: tokens.space.md,
     padding: tokens.space.md,
     borderRadius: tokens.radius.option,
-    backgroundColor: tokens.colors.surface,
+    backgroundColor: c.surface,
     borderWidth: 2,
     borderColor: "transparent",
   },
-  selected: { borderColor: tokens.colors.ink },
+  selected: { borderColor: c.ink },
   letter: {
     width: 32,
     height: 32,
     borderRadius: 16,
     borderWidth: 1.5,
-    borderColor: "#B8B8B2",
+    borderColor: c.border,
     alignItems: "center",
     justifyContent: "center",
   },
-  letterText: { fontFamily: tokens.font.bodyBold, fontSize: 14, color: tokens.colors.ink },
-  text: { flex: 1, fontFamily: tokens.font.bodyMedium, fontSize: 16, color: tokens.colors.ink },
+  letterText: { fontFamily: tokens.font.bodyBold, fontSize: 14, color: c.ink },
+  text: { flex: 1, fontFamily: tokens.font.bodyMedium, fontSize: 16, color: c.ink },
 });
