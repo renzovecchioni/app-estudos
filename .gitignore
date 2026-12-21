@@ -17,3 +17,6 @@ dist/
 .DS_Store
 .idea/
 .devdb/
+
+# Arquivos enviados em dev (LocalDiskStorage)
+.storage/
