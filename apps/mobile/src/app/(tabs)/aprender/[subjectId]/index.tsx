@@ -22,6 +22,12 @@ export default function SubjectDashboardScreen() {
     <Screen scroll>
       <Button label="Voltar" variant="ghost" onPress={() => router.back()} />
       <Text variant="title">{name}</Text>
+      <Button
+        label="Começar estudo"
+        onPress={() =>
+          router.push({ pathname: "/aprender/[subjectId]/estudar", params: { subjectId } })
+        }
+      />
       <SegmentedControl
         options={[
           { value: "overview", label: "Visão geral" },

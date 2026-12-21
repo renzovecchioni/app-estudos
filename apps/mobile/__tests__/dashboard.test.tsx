@@ -167,6 +167,15 @@ describe("Visão geral", () => {
     expect(await screen.findByText("2 h 00 min")).toBeTruthy();
   });
 
+  test("o botão Começar estudo abre o cronômetro da matéria", async () => {
+    await renderScreen(<SubjectScreen />);
+    await fireEvent.press(await screen.findByLabelText("Começar estudo"));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/aprender/[subjectId]/estudar",
+      params: { subjectId: "s-fis" },
+    });
+  });
+
   test("Voltar retorna à lista", async () => {
     await renderScreen(<SubjectScreen />);
     await fireEvent.press(await screen.findByLabelText("Voltar"));
