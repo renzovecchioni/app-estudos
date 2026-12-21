@@ -56,6 +56,11 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
             "Tipo de arquivo nao aceito (use PDF, PNG, JPG ou WEBP)",
         )
     mime, ext = kind
+    # Serializa os envios do mesmo usuario ate o commit: sem isto, envios simultaneos leem a
+    # mesma contagem e passam todos da cota. O lock consultivo nao bloqueia outras escritas.
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(str(user.id), 0)))
+    )
     unattached = await session.scalar(
         select(func.count())
         .select_from(File)

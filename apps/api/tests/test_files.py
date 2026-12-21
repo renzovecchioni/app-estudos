@@ -4,7 +4,7 @@ from uuid import UUID
 
 import jwt
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from estudos.core.config import get_settings
 from estudos.core.db import SessionLocal
@@ -185,3 +185,16 @@ async def test_unattached_uploads_are_capped_per_user(client, ana, bia, catalog,
     )
     assert r.status_code == 201, r.text
     assert (await _upload(client, ana)).status_code == 201
+
+
+async def test_concurrent_uploads_cannot_exceed_the_cap(client, ana, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(service, "MAX_UNATTACHED", 2)
+    results = await asyncio.gather(*[_upload(client, ana) for _ in range(6)])
+    codes = sorted(r.status_code for r in results)
+    assert codes == [201, 201, 429, 429, 429, 429], codes
+    async with SessionLocal() as s:
+        owner = await _user_id("ana@example.com")
+        total = await s.scalar(select(func.count()).select_from(File).where(File.owner_id == owner))
+    assert total == 2
