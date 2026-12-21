@@ -29,6 +29,7 @@ const styles = StyleSheet.create({
     borderRadius: tokens.radius.option,
     backgroundColor: tokens.colors.surface,
     paddingHorizontal: tokens.space.md,
+    paddingVertical: tokens.space.sm,
     fontFamily: tokens.font.body,
     fontSize: 16,
     color: tokens.colors.ink,

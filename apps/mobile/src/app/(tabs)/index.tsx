@@ -59,7 +59,16 @@ export default function HojeScreen() {
       ) : null}
 
       <Card color={tokens.colors.pastel.blue} style={styles.gap}>
-        {t.days_to_exam !== null ? (
+        {t.days_to_exam !== null && t.days_to_exam < 0 ? (
+          <>
+            <Text style={styles.label}>Sua prova já passou</Text>
+            <Button
+              label="Atualizar data da prova"
+              variant="ghost"
+              onPress={() => router.push("/onboarding")}
+            />
+          </>
+        ) : t.days_to_exam !== null ? (
           <>
             <Text style={styles.huge}>{String(t.days_to_exam)}</Text>
             <Text style={styles.label}>

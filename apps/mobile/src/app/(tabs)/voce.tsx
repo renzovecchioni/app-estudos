@@ -60,6 +60,9 @@ export default function VoceScreen() {
       </Card>
 
       <Text style={styles.section}>Por assunto</Text>
+      {stats.data && stats.data.length === 0 ? (
+        <Text style={styles.note}>Resolva questões para ver seu acerto por assunto.</Text>
+      ) : null}
       <View style={styles.list}>
         {(stats.data ?? []).map((s) => (
           <View key={s.topic_id} style={styles.row}>

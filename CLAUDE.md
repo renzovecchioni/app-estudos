@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # ESTADO ATUAL DO REPOSITÓRIO
 
-- Fase: **implementação do backend v1** (ciclo erro → tentativa → revisão → tela Hoje). O app mobile (`apps/mobile`) ainda é só um placeholder.
+- Fase: **implementação do backend v1** (ciclo erro → tentativa → revisão → tela Hoje). O app mobile (`apps/mobile`) tem a interface v1 (login, onboarding, Hoje, sessão de questões, Praticar, Erros, Você), ainda sem build de loja.
 - Este arquivo é a única fonte de verdade do produto. Mantenha-o atualizado quando uma decisão for tomada (mova itens de "Decisões em aberto" para uma seção de decisões tomadas).
 - Idioma: o usuário escreve em português (pt-BR); responda no mesmo idioma.
 
@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Plataforma: **mobile-first** com React Native + Expo (TypeScript, Expo Router) para iOS e Android; web é secundário. Bloqueio de apps/notificações exige módulos nativos (iOS: Family Controls) e *development build*; fora da v1.
 - API: FastAPI + SQLAlchemy 2 async + asyncpg + Alembic, Python **3.12** fixado (uv). Postgres puro; **auth próprio** (argon2id, JWT de acesso 15 min, refresh token rotativo com detecção de reuso). Sem Supabase. pgvector só na fase de IA.
-- Monorepo: `apps/api` (backend), `apps/mobile` (placeholder), `infra/` (docker-compose do Postgres), `docs/`.
+- Monorepo: `apps/api` (backend), `apps/mobile` (Expo SDK 58, Expo Router, TanStack Query), `infra/` (docker-compose do Postgres), `docs/`.
 - Backend modular em `apps/api/src/estudos/modules/<contexto>/` (models, schemas, service, router); núcleo em `core/`. Lógica pura e testada: `reviews/scheduler.py` (Leitner 1/3/7/14 dias) e `today/allocation.py` (25/50/25 minutos).
 - Modelo: `subjects` com `owner_id` NULL = catálogo compartilhado (usuário também cria as próprias); `enrollments` guarda prova e minutos diários por usuário/disciplina. Tentativas e caderno de erros são sempre filtrados por `user_id`.
 - Regra: erro cria entrada no caderno e reinicia a revisão do assunto; acerto com dica reinicia a revisão sem criar erro; acerto sem dica sobe de estágio.
@@ -26,6 +26,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Servidor: `.venv/bin/uvicorn estudos.main:app --reload` (docs em `/docs`).
 - Config: copie `.env.example` para `.env` (o `.env` não é versionado; `JWT_SECRET` é obrigatório).
 - Banco de dev: o Docker exige o grupo `docker`; sem ele, há um cluster local em `.devdb/` (ignorado pelo git), porta **5434**, bancos `estudos` e `estudos_test`. Subir: `/usr/lib/postgresql/18/bin/pg_ctl -D .devdb/data -o "-p 5434 -k /tmp -c listen_addresses=127.0.0.1" -l .devdb/pg.log start`. Alternativa: `docker compose -f infra/docker-compose.yml up -d` (porta 5433; ajuste `DATABASE_URL`).
+
+## Comandos do app (rodar em `apps/mobile`)
+
+- Instalar: `npm install`. Testes: `npx jest`. Tipos: `npx tsc --noEmit`.
+- Rodar: `npx expo start` (`w` abre a web; Expo Go no celular). `EXPO_PUBLIC_API_URL` aponta para a API (padrão `http://localhost:8000`; no celular use o IP da máquina).
+- Depois de editar, reinicie o Metro se ele foi iniciado com `CI=1` (sem file watching serve código antigo).
+- Na web os tokens ficam só em memória: recarregar a página desloga. No celular ficam no `expo-secure-store`.
+- Design e plano: `docs/superpowers/specs/2026-12-20-interface-mobile-design.md` e `docs/superpowers/plans/2026-12-20-interface-mobile.md`.
+- "Ver passo a passo" só aparece quando `step_solution` não é nulo. Não há botão de dica na v1 (`hint_used` é sempre `false`). Sequência de dias e lembretes em "Você" são só interface.
 
 # EXTENSÃO CLAUDE CODE (skills e agentes)
 

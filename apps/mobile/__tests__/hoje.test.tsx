@@ -70,6 +70,16 @@ test("sem data de prova não há contagem e o cartão pede a data", async () => 
   expect(router.push).toHaveBeenCalledWith("/onboarding");
 });
 
+test("prova no passado não mostra contagem negativa e pede nova data", async () => {
+  todayResponse = async () => today({ exam_date: "2026-12-01", days_to_exam: -19 });
+  await renderScreen(<HojeScreen />);
+  expect(await screen.findByText("Sua prova já passou")).toBeTruthy();
+  expect(screen.queryByText("-19")).toBeNull();
+  expect(screen.queryByText(/dias? para a prova/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Atualizar data da prova"));
+  expect(router.push).toHaveBeenCalledWith("/onboarding");
+});
+
 test("mostra a divisão de minutos entre revisão, novas e correção", async () => {
   await renderScreen(<HojeScreen />);
   expect(await screen.findByText("Revisão · 5 min")).toBeTruthy();
