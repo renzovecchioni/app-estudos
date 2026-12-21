@@ -3,9 +3,8 @@ import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import PraticarScreen from "@/app/(tabs)/aprender/index";
-import AssuntosScreen from "@/app/(tabs)/aprender/[subjectId]";
-import type { TopicStat } from "@/api/types";
-import { accuracyBySubject } from "@/lib/accuracy";
+import AssuntosScreen from "@/app/(tabs)/aprender/[subjectId]/index";
+import type { SubjectCard, TopicStat } from "@/api/types";
 
 import { renderScreen, router } from "./helpers/render";
 
@@ -35,55 +34,60 @@ const stat = (over: Partial<TopicStat>): TopicStat => ({
   ...over,
 });
 
-describe("accuracyBySubject", () => {
-  test("soma acertos e tentativas de todos os assuntos da disciplina", () => {
-    const result = accuracyBySubject([
-      stat({ topic_id: "a", attempts: 4, correct: 3 }),
-      stat({ topic_id: "b", attempts: 4, correct: 1 }),
-      stat({ topic_id: "c", subject_id: "s-qui", attempts: 2, correct: 2 }),
-    ]);
-    expect(result).toEqual({ "s-fis": 0.5, "s-qui": 1 });
-  });
-
-  test("ignora disciplinas sem tentativas", () => {
-    expect(accuracyBySubject([stat({ attempts: 0, correct: 0 })])).toEqual({});
-  });
-
-  test("lista vazia dá objeto vazio", () => {
-    expect(accuracyBySubject([])).toEqual({});
-  });
+const card = (over: Partial<SubjectCard>): SubjectCard => ({
+  subject_id: "s-fis",
+  name: "Física",
+  is_catalog: true,
+  exam_date: null,
+  daily_minutes: 20,
+  topic_count: 3,
+  studied_seconds: 3720,
+  answered: 4,
+  correct: 2,
+  accuracy: 0.5,
+  progress: 0.25,
+  ...over,
 });
 
-const subjects = [
-  { id: "s-fis", name: "Física", is_catalog: true },
-  { id: "s-qui", name: "Química", is_catalog: true },
-];
-
-describe("grade de disciplinas", () => {
+describe("cartões das matérias", () => {
+  let cards: SubjectCard[];
   beforeEach(() => {
+    cards = [card({}), card({ subject_id: "s-qui", name: "Química", accuracy: null, progress: null, studied_seconds: 0, answered: 0, correct: 0 })];
     apiMock.mockReset();
     router.push.mockReset();
     apiMock.mockImplementation(async (path: string) => {
-      if (path === "/subjects") return subjects;
-      if (path === "/stats/topics") return [stat({ attempts: 4, correct: 3 })];
+      if (path === "/learn/subjects") return cards;
       throw new Error(`rota inesperada ${path}`);
     });
   });
 
-  test("mostra o anel com a porcentagem de quem já tentou", async () => {
+  test("mostra só as matérias devolvidas pela API, com horas e acerto", async () => {
     await renderScreen(<PraticarScreen />);
     expect(await screen.findByText("Física")).toBeTruthy();
-    expect(screen.getByText("75%")).toBeTruthy();
+    expect(screen.getByText("Química")).toBeTruthy();
+    expect(screen.getByText("1 h 02 min estudados")).toBeTruthy();
+    expect(screen.getByText("Acerto 50%")).toBeTruthy();
+    expect(screen.getByText("25%")).toBeTruthy();
   });
 
-  test("disciplina sem tentativas mostra traço, não 0%", async () => {
+  test("sem tentativas mostra o texto e o anel com traço, nunca 0%", async () => {
     await renderScreen(<PraticarScreen />);
     await screen.findByText("Química");
+    expect(screen.getByText("Sem tentativas")).toBeTruthy();
     expect(screen.getByText("—")).toBeTruthy();
     expect(screen.queryByText("0%")).toBeNull();
+    expect(screen.getByText("0 min estudados")).toBeTruthy();
   });
 
-  test("tocar na disciplina abre a lista de assuntos dela", async () => {
+  test("o cartão resume tudo no rótulo de acessibilidade", async () => {
+    await renderScreen(<PraticarScreen />);
+    const label = (await screen.findByLabelText(/^Física/)).props.accessibilityLabel as string;
+    expect(label).toContain("Progresso 25%");
+    expect(label).toContain("1 h 02 min estudados");
+    expect(label).toContain("Acerto 50%");
+  });
+
+  test("tocar no cartão abre os assuntos da matéria", async () => {
     await renderScreen(<PraticarScreen />);
     await fireEvent.press(await screen.findByText("Química"));
     expect(router.push).toHaveBeenCalledWith({
@@ -92,16 +96,31 @@ describe("grade de disciplinas", () => {
     });
   });
 
+  test("o botão + leva à tela de adicionar matéria", async () => {
+    await renderScreen(<PraticarScreen />);
+    await fireEvent.press(await screen.findByLabelText("Adicionar matéria"));
+    expect(router.push).toHaveBeenCalledWith("/aprender/adicionar");
+  });
+
   test("o botão Caderno de erros abre a lista de erros", async () => {
     await renderScreen(<PraticarScreen />);
     await fireEvent.press(await screen.findByLabelText("Caderno de erros"));
     expect(router.push).toHaveBeenCalledWith("/aprender/erros");
   });
 
-  test("no tema escuro o nome da matéria continua escuro sobre o cartão pastel", async () => {
+  test("sem matéria matriculada mostra estado vazio e mantém o botão +", async () => {
+    cards = [];
+    await renderScreen(<PraticarScreen />);
+    expect(await screen.findByText("Nenhuma matéria ainda")).toBeTruthy();
+    expect(screen.getByLabelText("Adicionar matéria")).toBeTruthy();
+  });
+
+  test("no tema escuro o texto sobre o cartão pastel continua escuro", async () => {
     await renderScreen(<PraticarScreen />, { scheme: "dark" });
-    const name = await screen.findByText("Física");
-    expect(StyleSheet.flatten(name.props.style).color).toBe("#111111");
+    for (const text of ["Física", "Acerto 50%", "1 h 02 min estudados"]) {
+      const node = await screen.findByText(text);
+      expect(["#111111", "#55554F"]).toContain(StyleSheet.flatten(node.props.style).color);
+    }
   });
 
   test("falha de rede mostra tentar de novo", async () => {

@@ -1,54 +1,85 @@
 import { useRouter } from "expo-router";
-import { useMemo } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { BookOpen, Plus } from "lucide-react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
-import { useSubjects, useTopicStats } from "@/api/hooks";
-import { accuracyBySubject } from "@/lib/accuracy";
+import { useSubjectCards } from "@/api/learn";
+import type { SubjectCard } from "@/api/types";
+import { formatDuration } from "@/lib/format";
 import { Button } from "@/ui/Button";
+import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState } from "@/ui/ErrorState";
 import { ProgressRing } from "@/ui/ProgressRing";
 import { Screen } from "@/ui/Screen";
+import { Text } from "@/ui/Text";
 import { subjectColor } from "@/ui/subjectColor";
-import { useThemedStyles, type Colors } from "@/ui/theme";
+import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-export default function PraticarScreen() {
-  const styles = useThemedStyles(makeStyles);
-  const router = useRouter();
-  const subjects = useSubjects();
-  const stats = useTopicStats();
-  const accuracy = useMemo(() => accuracyBySubject(stats.data ?? []), [stats.data]);
+const percent = (v: number) => `${Math.round(v * 100)}%`;
 
-  if (subjects.isError || stats.isError) {
+function cardSummary(c: SubjectCard): string {
+  const progress = c.progress === null ? "sem questões" : `Progresso ${percent(c.progress)}`;
+  const accuracy = c.accuracy === null ? "Sem tentativas" : `Acerto ${percent(c.accuracy)}`;
+  return `${c.name}. ${progress}. ${formatDuration(c.studied_seconds)} estudados. ${accuracy}`;
+}
+
+export default function AprenderScreen() {
+  const router = useRouter();
+  const { colors } = useTheme();
+  const cards = useSubjectCards();
+
+  if (cards.isError) {
     return (
       <Screen>
-        <ErrorState
-          onRetry={() => {
-            subjects.refetch();
-            stats.refetch();
-          }}
-        />
+        <ErrorState onRetry={() => cards.refetch()} />
       </Screen>
     );
   }
 
   return (
     <Screen scroll>
-      <Text style={styles.title}>Aprender</Text>
+      <View style={styles.header}>
+        <Text variant="title">Aprender</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Adicionar matéria"
+          onPress={() => router.push("/aprender/adicionar")}
+          style={[styles.add, { backgroundColor: colors.ink }]}
+        >
+          <Plus size={24} color={colors.inverse} />
+        </Pressable>
+      </View>
       <Button label="Caderno de erros" variant="ghost" onPress={() => router.push("/aprender/erros")} />
+      {cards.data && cards.data.length === 0 ? (
+        <EmptyState
+          icon={BookOpen}
+          title="Nenhuma matéria ainda"
+          message="Toque em + para adicionar uma matéria e começar a estudar."
+        />
+      ) : null}
       <View style={styles.grid}>
-        {(subjects.data ?? []).map((s) => (
+        {(cards.data ?? []).map((c) => (
           <Pressable
-            key={s.id}
+            key={c.subject_id}
             accessibilityRole="button"
-            accessibilityLabel={s.name}
+            accessibilityLabel={cardSummary(c)}
             onPress={() =>
-              router.push({ pathname: "/aprender/[subjectId]", params: { subjectId: s.id } })
+              router.push({ pathname: "/aprender/[subjectId]", params: { subjectId: c.subject_id } })
             }
-            style={[styles.tile, { backgroundColor: subjectColor(s.name).bg }]}
+            style={[styles.tile, { backgroundColor: subjectColor(c.name).bg }]}
           >
-            <ProgressRing value={accuracy[s.id] ?? null} />
-            <Text style={styles.name}>{s.name}</Text>
+            <ProgressRing value={c.progress} />
+            <View style={styles.info}>
+              <Text variant="heading" tone="onPastel">
+                {c.name}
+              </Text>
+              <Text variant="caption" tone="onPastelMuted">
+                {`${formatDuration(c.studied_seconds)} estudados`}
+              </Text>
+              <Text variant="caption" tone="onPastelMuted">
+                {c.accuracy === null ? "Sem tentativas" : `Acerto ${percent(c.accuracy)}`}
+              </Text>
+            </View>
           </Pressable>
         ))}
       </View>
@@ -56,16 +87,23 @@ export default function PraticarScreen() {
   );
 }
 
-const makeStyles = (c: Colors) =>
-  StyleSheet.create({
-  title: { fontFamily: tokens.font.title, fontSize: 32, color: c.ink },
+const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  add: {
+    width: tokens.touch.min,
+    height: tokens.touch.min,
+    borderRadius: tokens.radius.pill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.md },
   tile: {
     width: "47%",
-    minHeight: 132,
+    minHeight: 160,
     borderRadius: tokens.radius.card,
     padding: tokens.space.md,
     justifyContent: "space-between",
+    gap: tokens.space.sm,
   },
-  name: { fontFamily: tokens.font.title, fontSize: 18, color: c.onPastel },
+  info: { gap: 2 },
 });

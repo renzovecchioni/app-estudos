@@ -1,0 +1,7 @@
+/** Duração curta para tela: `45 min`, `1 h 02 min`. Menos de 1 minuto conta como `0 min`. */
+export function formatDuration(seconds: number): string {
+  const minutes = Math.floor(Math.max(0, seconds) / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} h ${String(minutes % 60).padStart(2, "0")} min`;
+}

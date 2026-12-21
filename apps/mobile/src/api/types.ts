@@ -79,3 +79,18 @@ export type TopicStat = {
   accuracy: number;
 };
 export type FirstTryRate = { total: number; correct: number; rate: number | null };
+
+/** Resumo de uma matéria matriculada (GET /learn/subjects). `null` = ainda sem dado. */
+export type SubjectCard = {
+  subject_id: string;
+  name: string;
+  is_catalog: boolean;
+  exam_date: string | null;
+  daily_minutes: number;
+  topic_count: number;
+  studied_seconds: number;
+  answered: number;
+  correct: number;
+  accuracy: number | null;
+  progress: number | null;
+};
