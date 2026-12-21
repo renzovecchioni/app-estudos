@@ -146,7 +146,8 @@ def test_decode_file_token_rejects_access_tokens_and_garbage():
     assert decode_file_token(no_typ) is None
 
 
-async def test_upload_is_rate_limited(client, ana):
+async def test_upload_is_rate_limited(client, ana, monkeypatch):
+    monkeypatch.setattr(service, "MAX_UNATTACHED", 1000)  # isola o rate limit da cota
     codes = [(await _upload(client, ana)).status_code for _ in range(31)]
     assert codes[:30] == [201] * 30
     assert codes[30] == 429
@@ -160,3 +161,27 @@ async def test_upload_requires_login(client):
 @pytest.mark.parametrize("path", ["/files/not-a-uuid/link", "/files/not-a-uuid/content"])
 async def test_bad_id_is_422(client, ana, path):
     assert (await client.get(path, headers=auth(ana))).status_code == 422
+
+
+async def test_unattached_uploads_are_capped_per_user(client, ana, bia, catalog, monkeypatch):
+    # Arquivos enviados e nunca anexados a um material nao podem acumular sem limite.
+    monkeypatch.setattr(service, "MAX_UNATTACHED", 2)
+    first = (await _upload(client, ana)).json()["id"]
+    assert (await _upload(client, ana)).status_code == 201
+    over = await _upload(client, ana)
+    assert over.status_code == 429, over.text
+    # o limite e por usuario
+    assert (await _upload(client, bia)).status_code == 201
+    # anexar o arquivo a um material libera espaco
+    r = await client.post(
+        "/materials",
+        json={
+            "subject_id": str(catalog["subject_id"]),
+            "kind": "pdf",
+            "title": "Aula",
+            "file_id": first,
+        },
+        headers=auth(ana),
+    )
+    assert r.status_code == 201, r.text
+    assert (await _upload(client, ana)).status_code == 201

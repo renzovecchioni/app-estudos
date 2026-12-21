@@ -4,13 +4,18 @@ import hashlib
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.storage import Storage
 from estudos.modules.files.models import File
+from estudos.modules.materials.models import Material
 from estudos.modules.users.models import User
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+# Arquivos enviados que ainda nao viraram material. O fluxo normal anexa logo apos o envio;
+# so falhas e abuso acumulam, e nao ha DELETE /files nem varredura (ADR 0006).
+MAX_UNATTACHED = 20
 
 
 def sniff(data: bytes) -> tuple[str, str] | None:
@@ -51,6 +56,19 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
             "Tipo de arquivo nao aceito (use PDF, PNG, JPG ou WEBP)",
         )
     mime, ext = kind
+    unattached = await session.scalar(
+        select(func.count())
+        .select_from(File)
+        .where(
+            File.owner_id == user.id,
+            ~select(Material.id).where(Material.file_id == File.id).exists(),
+        )
+    )
+    if unattached >= MAX_UNATTACHED:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Muitos arquivos enviados e ainda nao usados. Use-os em um material antes.",
+        )
     key = f"{user.id}/{uuid4()}.{ext}"
     await storage.put(key, data)
     record = File(
