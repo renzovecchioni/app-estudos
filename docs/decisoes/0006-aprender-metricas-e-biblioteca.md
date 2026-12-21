@@ -31,7 +31,10 @@ A Fase 2 mostra desempenho por matéria, registra tempo de estudo e guarda mater
 
 ## Consequências / limites conhecidos
 - Fechar o app no meio de uma sessão de estudo **perde** o tempo (a fila local entra na Fase 3).
-- Se o envio do arquivo der certo e a criação do material falhar, o arquivo fica **órfão** (não há `DELETE /files`). Precisa de uma varredura de órfãos.
+- Se o envio do arquivo der certo e a criação do material falhar, o arquivo fica **órfão** (não há `DELETE /files`). Para o abuso não encher o disco, cada usuário pode ter no máximo **20 arquivos enviados e ainda sem material** (`MAX_UNATTACHED`; acima disso, 429). A checagem é serializada por usuário com `pg_advisory_xact_lock`. O que sobrar ainda precisa de uma varredura de órfãos.
+- O link de arquivo leva o token na URL (`?token=`), então ele pode aparecer em logs de proxy; por isso vale só 5 minutos.
+- As listas de questões por escopo paginam por `offset` (20 por página, "Ver mais questões" no app); a ordem é por id, estável.
+- Sessão de estudo acima de 12 h não é enviada pelo app (quase sempre cronômetro esquecido) e uma recusa 4xx definitiva do servidor oferece descartar, em vez de repetir.
 - A busca de matérias ignora acento e caixa **em Python**, sobre as matérias visíveis; com milhares de matérias isso vira `unaccent` no Postgres.
 - Sem `S3Storage` ainda: em produção os arquivos precisam de um storage compartilhado (ADR 0003).
 - O chip "Arquivos" filtra no app (a API aceita um `kind` por vez) e a lista é limitada a 100 itens.

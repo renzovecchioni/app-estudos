@@ -62,7 +62,12 @@ beforeEach(() => {
         { id: "t-lei", subject_id: "s-fis", name: "Leis de Newton" },
       ];
     const m = /^\/learn\/subjects\/s-fis\/questions\?(.*)$/.exec(path);
-    if (m) return byScope[new URLSearchParams(m[1]).get("scope")!] ?? [];
+    if (m) {
+      const p = new URLSearchParams(m[1]);
+      const all = byScope[p.get("scope")!] ?? [];
+      const offset = Number(p.get("offset") ?? 0);
+      return all.slice(offset, offset + Number(p.get("limit") ?? 20));
+    }
     const h = /^\/learn\/subjects\/s-fis\/attempts\?(.*)$/.exec(path);
     if (h) return history[Number(new URLSearchParams(h[1]).get("offset")) / 20] ?? [];
     if (path.endsWith("/saved")) return undefined;
@@ -74,7 +79,7 @@ test("começa em Novas e lista enunciado e assunto", async () => {
   await renderScreen(<QuestionsSection subjectId="s-fis" />);
   expect(await screen.findByText("Enunciado q1")).toBeTruthy();
   expect(screen.getByText("Enunciado q2")).toBeTruthy();
-  expect(urls()).toContain("/learn/subjects/s-fis/questions?scope=new");
+  expect(urls()).toContain("/learn/subjects/s-fis/questions?scope=new&limit=20&offset=0");
 });
 
 test("trocar o escopo refaz a chamada com scope=", async () => {
@@ -82,7 +87,7 @@ test("trocar o escopo refaz a chamada com scope=", async () => {
   await screen.findByText("Enunciado q1");
   await fireEvent.press(screen.getByText("Salvas"));
   expect(await screen.findByText("Enunciado q3")).toBeTruthy();
-  expect(urls()).toContain("/learn/subjects/s-fis/questions?scope=saved");
+  expect(urls()).toContain("/learn/subjects/s-fis/questions?scope=saved&limit=20&offset=0");
   expect(screen.queryByText("Enunciado q1")).toBeNull();
 });
 
@@ -157,10 +162,25 @@ test("Ver mais do histórico pede offset=20", async () => {
   expect(urls()).toContain("/learn/subjects/s-fis/attempts?limit=20&offset=20");
 });
 
+test("Ver mais questões carrega a próxima página e Resolver usa todas as carregadas", async () => {
+  byScope.new = Array.from({ length: 21 }, (_, i) => q(`n${i}`, "Refração"));
+  await renderScreen(<QuestionsSection subjectId="s-fis" />);
+  await screen.findByText("Enunciado n0");
+  expect(screen.queryByText("Enunciado n20")).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Ver mais questões"));
+  expect(await screen.findByText("Enunciado n20")).toBeTruthy();
+  expect(urls()).toContain("/learn/subjects/s-fis/questions?scope=new&limit=20&offset=20");
+  expect(screen.queryByLabelText("Ver mais questões")).toBeNull(); // a segunda página veio incompleta
+  await fireEvent.press(screen.getByLabelText("Resolver"));
+  const queue = JSON.parse(router.push.mock.calls.at(-1)[0].params.queue);
+  expect(queue).toHaveLength(21);
+});
+
 test("com menos de uma página não oferece Ver mais", async () => {
   await renderScreen(<QuestionsSection subjectId="s-fis" />);
   await screen.findByText("Certa");
   expect(screen.queryByLabelText("Ver mais")).toBeNull();
+  expect(screen.queryByLabelText("Ver mais questões")).toBeNull();
 });
 
 test("atalho para o Caderno de erros", async () => {

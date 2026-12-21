@@ -41,7 +41,7 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
   const noTopicsYet = isOwn && topics.data?.length === 0;
   const [message, setMessage] = useState<string | null>(null);
 
-  const list = questions.data ?? [];
+  const list = questions.data?.pages.flat() ?? [];
   const attempts = history.data?.pages.flat() ?? [];
 
   function solve() {
@@ -100,6 +100,15 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
           </Card>
         );
       })}
+
+      {questions.hasNextPage ? (
+        <Button
+          label="Ver mais questões"
+          variant="ghost"
+          disabled={questions.isFetchingNextPage}
+          onPress={() => questions.fetchNextPage()}
+        />
+      ) : null}
 
       {isOwn ? <OwnContent subjectId={subjectId} /> : null}
 

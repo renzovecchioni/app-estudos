@@ -47,13 +47,18 @@ export function useSaveStudySession() {
   });
 }
 
+const QUESTIONS_PAGE = 20;
+
 export const useScopedQuestions = (subjectId: string, scope: QuestionScope, topicId?: string) =>
-  useQuery({
+  useInfiniteQuery({
     queryKey: ["learn", "questions", subjectId, scope, topicId ?? null],
-    queryFn: () =>
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
       api<ScopedQuestion[]>(
-        `/learn/subjects/${subjectId}/questions?scope=${scope}${topicId ? `&topic_id=${topicId}` : ""}`,
+        `/learn/subjects/${subjectId}/questions?scope=${scope}${topicId ? `&topic_id=${topicId}` : ""}&limit=${QUESTIONS_PAGE}&offset=${pageParam}`,
       ),
+    getNextPageParam: (last, all) =>
+      last.length === QUESTIONS_PAGE ? all.length * QUESTIONS_PAGE : undefined,
   });
 
 /** Salva ou remove dos salvos conforme o estado atual e atualiza as listas da aba. */
