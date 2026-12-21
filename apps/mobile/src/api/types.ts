@@ -123,3 +123,27 @@ export type SubjectOverview = {
   }[];
   series: { granularity: "day" | "month"; points: { date: string; seconds: number }[] };
 };
+
+export type QuestionScope = "new" | "wrong" | "saved" | "all";
+
+/** Questão para praticar (GET /learn/subjects/{id}/questions): sem gabarito. */
+export type ScopedQuestion = {
+  id: string;
+  topic_id: string;
+  topic_name: string;
+  statement: string;
+  choices: string[];
+  source: string;
+  license: string | null;
+  saved: boolean;
+};
+
+export type AttemptItem = {
+  id: string;
+  question_id: string;
+  topic_name: string;
+  statement: string;
+  answer: string;
+  is_correct: boolean;
+  created_at: string;
+};

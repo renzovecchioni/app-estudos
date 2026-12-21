@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { useAnswer, useQuestion, useSolution } from "@/api/hooks";
+import { useToggleSaved } from "@/api/learn";
 import type { AttemptOut } from "@/api/types";
 import type { QueueItem } from "@/session/queue";
 import { Button } from "@/ui/Button";
@@ -87,6 +88,20 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
   const sending = useRef(false); // trava o duplo toque: a resposta é enviada uma única vez
   const startedAt = useRef(Date.now());
   const solution = useSolution(item.questionId, result !== null);
+  const toggleSaved = useToggleSaved();
+  // A API não informa se já estava salva; o PUT é idempotente, então partir de "não salva" é seguro.
+  const [saved, setSaved] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  async function toggleSave() {
+    setSaveFailed(false);
+    try {
+      await toggleSaved.mutateAsync({ questionId: item.questionId, saved });
+      setSaved(!saved);
+    } catch {
+      setSaveFailed(true);
+    }
+  }
 
   async function send(choice: string) {
     if (sending.current || result) return;
@@ -176,6 +191,16 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
           ) : null}
         </Card>
       ) : null}
+
+      {result ? (
+        <Button
+          label={saved ? "Remover dos salvos" : "Salvar questão"}
+          variant="ghost"
+          disabled={toggleSaved.isPending}
+          onPress={toggleSave}
+        />
+      ) : null}
+      {saveFailed ? <ErrorText>Não foi possível atualizar as questões salvas.</ErrorText> : null}
 
       {result ? <Button label={isLast ? "Concluir" : "Próxima"} onPress={onNext} /> : null}
     </Screen>

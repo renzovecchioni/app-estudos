@@ -1,7 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 
 import { ApiError, api } from "@/api/client";
-import type { SubjectCard, TopicStat } from "@/api/types";
+import type { SubjectCard } from "@/api/types";
 import SubjectScreen from "@/app/(tabs)/aprender/[subjectId]/index";
 
 import { renderScreen, router } from "./helpers/render";
@@ -69,18 +69,6 @@ const empty = overview({
   series: { granularity: "day", points: Array.from({ length: 7 }, (_, i) => ({ date: `2026-03-0${i + 1}`, seconds: 0 })) },
 });
 
-const stat = (over: Partial<TopicStat>): TopicStat => ({
-  topic_id: "t",
-  topic_name: "T",
-  subject_id: "s-fis",
-  subject_name: "Física",
-  attempts: 0,
-  correct: 0,
-  correct_without_hint: 0,
-  accuracy: 0,
-  ...over,
-});
-
 let overviewBody: unknown;
 function overviewCalls() {
   return apiMock.mock.calls.map(([p]) => String(p)).filter((p) => p.includes("/overview"));
@@ -97,16 +85,9 @@ beforeEach(() => {
       const period = new URL(`http://x${path}`).searchParams.get("period");
       return { ...(overviewBody as object), period };
     }
-    if (path === "/subjects/s-fis/topics")
-      return [
-        { id: "t-cond", subject_id: "s-fis", name: "Refração da luz" },
-        { id: "t-vazio", subject_id: "s-fis", name: "Assunto sem questões" },
-      ];
-    if (path === "/stats/topics")
-      return [stat({ topic_id: "t-cond", topic_name: "Refração da luz", attempts: 4, correct: 3 })];
-    if (path === "/questions?topic_id=t-cond")
-      return ["q1", "q2"].map((id) => ({ id, topic_id: "t-cond", statement: "?", choices: ["a", "b"], source: "x", license: null }));
-    if (path === "/questions?topic_id=t-vazio") return [];
+    if (path === "/subjects/s-fis/topics") return [];
+    if (path.startsWith("/learn/subjects/s-fis/questions")) return [];
+    if (path.startsWith("/learn/subjects/s-fis/attempts")) return [];
     throw new Error(`rota inesperada ${path}`);
   });
 });
@@ -183,36 +164,8 @@ describe("Visão geral", () => {
   });
 });
 
-describe("Questões (assuntos da matéria)", () => {
-  async function openQuestions() {
-    await renderScreen(<SubjectScreen />);
-    await fireEvent.press(await screen.findByText("Questões"));
-  }
-
-  test("tocar num assunto abre a sessão com as questões dele", async () => {
-    await openQuestions();
-    await fireEvent.press(await screen.findByLabelText("Praticar Refração da luz"));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: "/sessao",
-      params: {
-        queue: JSON.stringify([
-          { questionId: "q1", topicName: "Refração da luz", kind: "new" },
-          { questionId: "q2", topicName: "Refração da luz", kind: "new" },
-        ]),
-      },
-    });
-  });
-
-  test("assunto sem questões avisa e não abre a sessão", async () => {
-    await openQuestions();
-    await fireEvent.press(await screen.findByLabelText("Praticar Assunto sem questões"));
-    expect(await screen.findByText("Ainda não há questões neste assunto.")).toBeTruthy();
-    expect(router.push).not.toHaveBeenCalled();
-  });
-
-  test("mostra quantas o aluno já acertou no assunto", async () => {
-    await openQuestions();
-    expect(await screen.findByText("3 de 4 certas")).toBeTruthy();
-  });
+test("a aba Questões mostra a seção de questões da matéria", async () => {
+  await renderScreen(<SubjectScreen />);
+  await fireEvent.press(await screen.findByText("Questões"));
+  expect(await screen.findByText("Nenhuma questão nova.")).toBeTruthy();
 });

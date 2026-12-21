@@ -1,81 +1,125 @@
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
-import { useTopicQuestions, useTopicStats, useTopics } from "@/api/hooks";
+import { useTopics } from "@/api/hooks";
+import { useAttemptHistory, useScopedQuestions, useToggleSaved } from "@/api/learn";
+import type { QuestionScope } from "@/api/types";
+import { formatBrDate } from "@/lib/date";
 import type { QueueItem } from "@/session/queue";
+import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Chip } from "@/ui/Chip";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
-import { useThemedStyles, type Colors } from "@/ui/theme";
+import { Text } from "@/ui/Text";
 import { tokens } from "@/ui/tokens";
 
-/** Assuntos da matéria para praticar. A Task 13 troca isto por escopos, histórico e salvas. */
+const SCOPES: { value: QuestionScope; label: string; empty: string }[] = [
+  { value: "new", label: "Novas", empty: "Nenhuma questão nova." },
+  { value: "wrong", label: "Erradas", empty: "Nenhum erro por revisar." },
+  { value: "saved", label: "Salvas", empty: "Nenhuma questão salva." },
+  { value: "all", label: "Todas", empty: "Esta matéria ainda não tem questões." },
+];
+
 export function QuestionsSection({ subjectId }: { subjectId: string }) {
-  const styles = useThemedStyles(makeStyles);
   const router = useRouter();
+  const [scope, setScope] = useState<QuestionScope>("new");
+  const [topicId, setTopicId] = useState<string | undefined>(undefined);
   const topics = useTopics(subjectId);
-  const stats = useTopicStats();
-  const questions = useTopicQuestions();
+  const questions = useScopedQuestions(subjectId, scope, topicId);
+  const history = useAttemptHistory(subjectId);
+  const toggle = useToggleSaved();
   const [message, setMessage] = useState<string | null>(null);
 
-  const statOf = new Map((stats.data ?? []).map((s) => [s.topic_id, s]));
+  const list = questions.data ?? [];
+  const attempts = history.data?.pages.flat() ?? [];
 
-  async function practice(topicId: string, topicName: string) {
+  function solve() {
+    const queue: QueueItem[] = list.map((q) => ({
+      questionId: q.id,
+      topicName: q.topic_name,
+      kind: "new",
+    }));
+    router.push({ pathname: "/sessao", params: { queue: JSON.stringify(queue) } });
+  }
+
+  async function toggleSaved(id: string, saved: boolean) {
     setMessage(null);
     try {
-      const list = await questions.mutateAsync(topicId);
-      if (list.length === 0) return setMessage("Ainda não há questões neste assunto.");
-      const queue: QueueItem[] = list.map((q) => ({
-        questionId: q.id,
-        topicName,
-        kind: "new",
-      }));
-      router.push({ pathname: "/sessao", params: { queue: JSON.stringify(queue) } });
+      await toggle.mutateAsync({ questionId: id, saved });
     } catch {
-      setMessage("Não foi possível carregar as questões. Tente de novo.");
+      setMessage("Não foi possível atualizar as questões salvas. Tente de novo.");
     }
   }
 
-  if (topics.isError) return <ErrorState onRetry={() => topics.refetch()} />;
-
   return (
     <View style={styles.wrap}>
-      <ErrorText>{message}</ErrorText>
-      {topics.data && topics.data.length === 0 ? (
-        <Text style={styles.note}>Esta disciplina ainda não tem assuntos.</Text>
-      ) : null}
-      <View style={styles.list}>
-        {(topics.data ?? []).map((t) => {
-          const s = statOf.get(t.id);
-          return (
-            <Pressable
-              key={t.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Praticar ${t.name}`}
-              disabled={questions.isPending}
-              onPress={() => practice(t.id, t.name)}
-              style={styles.row}
-            >
-              <Text style={styles.name}>{t.name}</Text>
-              {s ? <Text style={styles.note}>{`${s.correct} de ${s.attempts} certas`}</Text> : null}
-            </Pressable>
-          );
-        })}
+      <View style={styles.chips}>
+        {SCOPES.map((s) => (
+          <Chip key={s.value} label={s.label} active={s.value === scope} onPress={() => setScope(s.value)} />
+        ))}
       </View>
+      <View style={styles.chips}>
+        <Chip label="Todos" active={topicId === undefined} onPress={() => setTopicId(undefined)} />
+        {(topics.data ?? []).map((t) => (
+          <Chip key={t.id} label={t.name} active={t.id === topicId} onPress={() => setTopicId(t.id)} />
+        ))}
+      </View>
+      <ErrorText>{message}</ErrorText>
+
+      {questions.isError ? (
+        <ErrorState onRetry={() => questions.refetch()} />
+      ) : questions.data && list.length === 0 ? (
+        <Text tone="muted">{SCOPES.find((s) => s.value === scope)!.empty}</Text>
+      ) : null}
+
+      {list.length > 0 ? <Button label="Resolver" onPress={solve} /> : null}
+      {list.map((q, i) => {
+        const action = q.saved ? "Remover dos salvos" : "Salvar";
+        return (
+          <Card key={q.id} style={styles.item}>
+            <Text numberOfLines={3}>{q.statement}</Text>
+            <Text variant="caption">{q.topic_name}</Text>
+            <Button
+              label={action}
+              variant="ghost"
+              disabled={toggle.isPending}
+              onPress={() => toggleSaved(q.id, q.saved)}
+              accessibilityLabel={`${action} questão ${i + 1}`}
+            />
+          </Card>
+        );
+      })}
+
+      <Button label="Caderno de erros" variant="ghost" onPress={() => router.push("/aprender/erros")} />
+
+      <Text variant="heading">Histórico de tentativas</Text>
+      {history.isError && !history.data ? (
+        <ErrorState onRetry={() => history.refetch()} />
+      ) : history.data && attempts.length === 0 ? (
+        <Text tone="muted">Nenhuma tentativa ainda.</Text>
+      ) : null}
+      {attempts.map((a) => (
+        <Card key={a.id} style={styles.item}>
+          <Text variant="label">{a.is_correct ? "Certa" : "Errada"}</Text>
+          <Text numberOfLines={2}>{a.statement}</Text>
+          <Text variant="caption">{`${a.topic_name} · ${formatBrDate(a.created_at)}`}</Text>
+        </Card>
+      ))}
+      {history.hasNextPage ? (
+        <Button
+          label="Ver mais"
+          variant="ghost"
+          disabled={history.isFetchingNextPage}
+          onPress={() => history.fetchNextPage()}
+        />
+      ) : null}
     </View>
   );
 }
 
-const makeStyles = (c: Colors) =>
-  StyleSheet.create({
-    wrap: { gap: tokens.space.sm },
-    list: { gap: tokens.space.sm },
-    row: {
-      minHeight: tokens.touch.button,
-      padding: tokens.space.md,
-      borderRadius: tokens.radius.option,
-      backgroundColor: c.surface,
-      gap: tokens.space.xs,
-    },
-    name: { fontFamily: tokens.font.bodyMedium, fontSize: 16, color: c.ink },
-    note: { fontFamily: tokens.font.body, fontSize: 13, color: c.muted },
-  });
+const styles = StyleSheet.create({
+  wrap: { gap: tokens.space.md },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
+  item: { gap: tokens.space.xs },
+});

@@ -57,6 +57,7 @@ beforeEach(() => {
   setQueue([{ questionId: "q1", topicName: "Condicional", kind: "review" }]);
   apiMock.mockImplementation(async (path: string) => {
     if (path === "/attempts") return attemptResult();
+    if (path.endsWith("/saved")) return undefined;
     if (path.endsWith("/solution"))
       return {
         question_id: "q1",
@@ -170,4 +171,18 @@ test("no tema escuro o texto do cartão de resultado continua escuro (sobre past
   await fireEvent.press(screen.getByText("0,48"));
   const solution = await screen.findByText("P(A|B) = 0,12/0,4 = 0,3.");
   expect(StyleSheet.flatten(solution.props.style).color).toBe("#111111");
+});
+
+test("depois de responder, Salvar questão chama PUT e alterna para Remover dos salvos", async () => {
+  await renderScreen(<SessaoScreen />);
+  expect(screen.queryByLabelText("Salvar questão")).toBeNull();
+  await fireEvent.press(await screen.findByText("0,48"));
+  await fireEvent.press(await screen.findByLabelText("Salvar questão"));
+  expect(await screen.findByLabelText("Remover dos salvos")).toBeTruthy();
+  const saved = apiMock.mock.calls.filter(([p]) => p === "/questions/q1/saved");
+  expect(saved.map(([, i]) => i?.method)).toEqual(["PUT"]);
+  await fireEvent.press(screen.getByLabelText("Remover dos salvos"));
+  await screen.findByLabelText("Salvar questão");
+  const after = apiMock.mock.calls.filter(([p]) => p === "/questions/q1/saved");
+  expect(after.map(([, i]) => i?.method)).toEqual(["PUT", "DELETE"]);
 });

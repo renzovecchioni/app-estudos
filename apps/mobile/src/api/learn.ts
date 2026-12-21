@@ -1,7 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { OverviewPeriod, SubjectCard, SubjectOverview } from "./types";
+import type {
+  AttemptItem,
+  OverviewPeriod,
+  QuestionScope,
+  ScopedQuestion,
+  SubjectCard,
+  SubjectOverview,
+} from "./types";
 
 export const learnKeys = {
   cards: ["learn", "subjects"] as const,
@@ -38,3 +45,35 @@ export function useSaveStudySession() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["learn"] }),
   });
 }
+
+export const useScopedQuestions = (subjectId: string, scope: QuestionScope, topicId?: string) =>
+  useQuery({
+    queryKey: ["learn", "questions", subjectId, scope, topicId ?? null],
+    queryFn: () =>
+      api<ScopedQuestion[]>(
+        `/learn/subjects/${subjectId}/questions?scope=${scope}${topicId ? `&topic_id=${topicId}` : ""}`,
+      ),
+  });
+
+/** Salva ou remove dos salvos conforme o estado atual e atualiza as listas da aba. */
+export function useToggleSaved() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { questionId: string; saved: boolean }) =>
+      api<void>(`/questions/${v.questionId}/saved`, { method: v.saved ? "DELETE" : "PUT" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["learn", "questions"] }),
+  });
+}
+
+const HISTORY_PAGE = 20;
+
+export const useAttemptHistory = (subjectId: string) =>
+  useInfiniteQuery({
+    queryKey: ["learn", "attempts", subjectId],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      api<AttemptItem[]>(
+        `/learn/subjects/${subjectId}/attempts?limit=${HISTORY_PAGE}&offset=${pageParam}`,
+      ),
+    getNextPageParam: (last, all) => (last.length === HISTORY_PAGE ? all.length * HISTORY_PAGE : undefined),
+  });
