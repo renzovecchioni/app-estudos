@@ -101,3 +101,25 @@ export type SubjectCard = {
   accuracy: number | null;
   progress: number | null;
 };
+
+export type OverviewPeriod = "week" | "month" | "all";
+
+export type SubjectOverview = {
+  period: OverviewPeriod;
+  studied_seconds_total: number;
+  studied_seconds_last_7d: number;
+  answered: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number | null;
+  first_try: { total: number; correct: number; rate: number | null };
+  topics: {
+    topic_id: string;
+    name: string;
+    answered: number;
+    correct: number;
+    accuracy: number | null;
+    progress: number | null;
+  }[];
+  series: { granularity: "day" | "month"; points: { date: string; seconds: number }[] };
+};

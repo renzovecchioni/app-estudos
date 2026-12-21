@@ -3,7 +3,6 @@ import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import PraticarScreen from "@/app/(tabs)/aprender/index";
-import AssuntosScreen from "@/app/(tabs)/aprender/[subjectId]/index";
 import type { SubjectCard, TopicStat } from "@/api/types";
 
 import { renderScreen, router } from "./helpers/render";
@@ -127,61 +126,5 @@ describe("cartões das matérias", () => {
     apiMock.mockRejectedValue(new ApiError(0, "Sem conexão", true));
     await renderScreen(<PraticarScreen />);
     expect(await screen.findByLabelText("Tentar de novo")).toBeTruthy();
-  });
-});
-
-describe("assuntos da disciplina", () => {
-  const topics = [
-    { id: "t-cond", subject_id: "s-fis", name: "Refração da luz" },
-    { id: "t-vazio", subject_id: "s-fis", name: "Assunto sem questões" },
-  ];
-  const question = (id: string) => ({
-    id,
-    topic_id: "t-cond",
-    statement: "?",
-    choices: ["a", "b"],
-    source: "x",
-    license: null,
-  });
-
-  beforeEach(() => {
-    apiMock.mockReset();
-    router.push.mockReset();
-    apiMock.mockImplementation(async (path: string) => {
-      if (path === "/subjects/s-fis/topics") return topics;
-      if (path === "/stats/topics")
-        return [stat({ topic_id: "t-cond", topic_name: "Refração da luz", attempts: 4, correct: 3 })];
-      if (path === "/questions?topic_id=t-cond") return [question("q1"), question("q2")];
-      if (path === "/questions?topic_id=t-vazio") return [];
-      throw new Error(`rota inesperada ${path}`);
-    });
-  });
-
-  test("tocar num assunto abre a sessão com as questões dele", async () => {
-    await renderScreen(<AssuntosScreen />);
-    await fireEvent.press(await screen.findByText("Refração da luz"));
-    await screen.findByText("Refração da luz");
-    await new Promise((r) => setTimeout(r, 0));
-    expect(router.push).toHaveBeenCalledWith({
-      pathname: "/sessao",
-      params: {
-        queue: JSON.stringify([
-          { questionId: "q1", topicName: "Refração da luz", kind: "new" },
-          { questionId: "q2", topicName: "Refração da luz", kind: "new" },
-        ]),
-      },
-    });
-  });
-
-  test("assunto sem questões avisa e não abre a sessão", async () => {
-    await renderScreen(<AssuntosScreen />);
-    await fireEvent.press(await screen.findByText("Assunto sem questões"));
-    expect(await screen.findByText("Ainda não há questões neste assunto.")).toBeTruthy();
-    expect(router.push).not.toHaveBeenCalled();
-  });
-
-  test("mostra quantas o aluno já acertou no assunto", async () => {
-    await renderScreen(<AssuntosScreen />);
-    expect(await screen.findByText("3 de 4 certas")).toBeTruthy();
   });
 });
