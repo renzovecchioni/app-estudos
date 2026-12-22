@@ -29,7 +29,7 @@ function Content({ data }: { data: GlobalOverview }) {
   const { points, granularity } = data.series;
   const hard = hardest(data);
   const goalText =
-    data.goal.rate === null ? "Ainda sem dados" : `${data.goal.days_met} de ${data.goal.days_in_period} dias`;
+    data.goal.rate === null ? "Ainda sem dados" : `${data.goal.days_met} de ${data.goal.days_in_period} ${data.goal.days_in_period === 1 ? "dia" : "dias"}`;
   return (
     <>
       <View style={styles.row}>

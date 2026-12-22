@@ -124,6 +124,15 @@ test("cumprimento das metas mostra dias cumpridos de dias do período", async ()
   expect(await screen.findByLabelText("Cumprimento das metas: 2 de 7 dias")).toBeTruthy();
 });
 
+test("um único dia no período fica no singular", async () => {
+  overview = (period) => ({
+    ...empty(period),
+    goal: { goal_minutes: 5, days_in_period: 1, days_met: 0, rate: 0 },
+  });
+  await renderScreen(<EstatisticasScreen />);
+  expect(await screen.findByLabelText("Cumprimento das metas: 0 de 1 dia")).toBeTruthy();
+});
+
 test("trocar o período chama a API com o novo period", async () => {
   await renderScreen(<EstatisticasScreen />);
   await screen.findByText("Resolva questões para ver seu desempenho.");

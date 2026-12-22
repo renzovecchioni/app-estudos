@@ -65,7 +65,8 @@ export default function FocoScreen() {
     const clean = goal.trim();
     if (clean) plan.goal = clean;
     setError(null);
-    router.push({ pathname: "/aprender/[subjectId]/estudar", params: { subjectId, ...plan } });
+    // replace: ao encerrar a sessão o "voltar" leva a quem abriu o foco, não a esta tela de ajustes.
+    router.replace({ pathname: "/aprender/[subjectId]/estudar", params: { subjectId, ...plan } });
   }
 
   return (

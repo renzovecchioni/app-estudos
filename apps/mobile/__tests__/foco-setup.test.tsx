@@ -62,7 +62,7 @@ test("a matéria vinda do parâmetro já está escolhida", async () => {
   mockParams = { subjectId: "s-mat" };
   await renderScreen(<FocoScreen />);
   await start();
-  expect(router.push).toHaveBeenCalledWith({
+  expect(router.replace).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-mat", method: "free" },
   });
@@ -73,7 +73,7 @@ test("sem parâmetro é preciso escolher a matéria antes de iniciar", async () 
   expect((await screen.findByRole("button", { name: "Iniciar" })).props.accessibilityState.disabled).toBe(true);
   await fireEvent.press(await screen.findByRole("button", { name: "Física" }));
   await start();
-  expect(router.push).toHaveBeenCalledWith({
+  expect(router.replace).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-fis", method: "free" },
   });
@@ -84,7 +84,7 @@ test("pomodoro inicia sem minutos", async () => {
   await renderScreen(<FocoScreen />);
   await fireEvent.press(await screen.findByRole("button", { name: /Pomodoro/ }));
   await start();
-  expect(router.push).toHaveBeenCalledWith({
+  expect(router.replace).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-fis", method: "pomodoro" },
   });
@@ -97,7 +97,7 @@ test("personalizado com 4 minutos mostra erro e não navega", async () => {
   await fireEvent.changeText(screen.getByLabelText("Duração em minutos"), "4");
   await start();
   expect(await screen.findByText("Use de 5 a 240 minutos.")).toBeTruthy();
-  expect(router.push).not.toHaveBeenCalled();
+  expect(router.replace).not.toHaveBeenCalled();
 });
 
 test("personalizado com 50 minutos navega com minutes", async () => {
@@ -106,7 +106,7 @@ test("personalizado com 50 minutos navega com minutes", async () => {
   await fireEvent.press(await screen.findByRole("button", { name: "Personalizado" }));
   await fireEvent.changeText(screen.getByLabelText("Duração em minutos"), "50");
   await start();
-  expect(router.push).toHaveBeenCalledWith({
+  expect(router.replace).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-fis", method: "custom", minutes: "50" },
   });
@@ -117,13 +117,13 @@ test("a meta vai sem espaços nas pontas e vazia some", async () => {
   await renderScreen(<FocoScreen />);
   await fireEvent.changeText(await screen.findByLabelText("Meta da sessão (opcional)"), "  Lista 3  ");
   await start();
-  expect(router.push).toHaveBeenLastCalledWith({
+  expect(router.replace).toHaveBeenLastCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-fis", method: "free", goal: "Lista 3" },
   });
   await fireEvent.changeText(screen.getByLabelText("Meta da sessão (opcional)"), "   ");
   await start();
-  expect(router.push).toHaveBeenLastCalledWith({
+  expect(router.replace).toHaveBeenLastCalledWith({
     pathname: "/aprender/[subjectId]/estudar",
     params: { subjectId: "s-fis", method: "free" },
   });
