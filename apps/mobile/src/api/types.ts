@@ -197,3 +197,29 @@ export type Exam = {
 };
 
 export type ExamScope = "upcoming" | "past" | "all";
+
+export type Settings = {
+  daily_goal_minutes: number;
+  streak_enabled: boolean;
+  reminders_enabled: boolean;
+  reminder_time: string;
+};
+
+export type DayOut = {
+  date: string;
+  studied_seconds: number;
+  questions_answered: number;
+  /** cumpriu a regra de dia ativo (estudo ou questões) */
+  active: boolean;
+  goal_met: boolean;
+};
+
+export type Streak = {
+  current: number;
+  longest: number;
+  active_days_total: number;
+  today: DayOut;
+  goal_minutes: number;
+  min_seconds: number;
+  min_questions: number;
+};

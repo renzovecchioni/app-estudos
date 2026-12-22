@@ -43,7 +43,12 @@ export function useSaveStudySession() {
   return useMutation({
     mutationFn: (body: StudySessionBody) =>
       api<unknown>("/study-sessions", { method: "POST", body }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["learn"] }),
+    // Estudar muda também a meta do dia, a sequência e o calendário.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["learn"] }),
+        queryClient.invalidateQueries({ queryKey: ["activity"] }),
+      ]),
   });
 }
 

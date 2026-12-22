@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { Exam, ExamScope, Me, ProfilePatch } from "./types";
+import type { DayOut, Exam, ExamScope, Me, ProfilePatch, Settings, Streak } from "./types";
 
 export const productivityKeys = {
   me: ["me"] as const,
   exams: ["exams"] as const,
+  settings: ["settings"] as const,
+  streak: ["activity", "streak"] as const,
+  calendar: (month: string) => ["activity", "calendar", month] as const,
 };
 
 export const useMe = () =>
@@ -52,3 +55,23 @@ export const useUpdateExam = () =>
 
 export const useDeleteExam = () =>
   useExamMutation((id: string) => api<void>(`/exams/${id}`, { method: "DELETE" }));
+
+export const useSettings = () =>
+  useQuery({ queryKey: productivityKeys.settings, queryFn: () => api<Settings>("/settings") });
+
+/** `enabled=false` não faz a chamada (a sequência desligada não consulta a API). */
+export const useStreak = (enabled = true) =>
+  useQuery({
+    queryKey: productivityKeys.streak,
+    queryFn: () => api<Streak>("/activity/streak"),
+    enabled,
+  });
+
+/** `month` no formato YYYY-MM. */
+export const useCalendar = (month: string, enabled = true) =>
+  useQuery({
+    queryKey: productivityKeys.calendar(month),
+    queryFn: () => api<DayOut[]>(`/activity/calendar?month=${month}`),
+    enabled,
+    placeholderData: (previous) => previous,
+  });

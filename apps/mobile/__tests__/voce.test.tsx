@@ -53,10 +53,23 @@ const meData = {
   is_restricted_minor: true,
 };
 
+let settingsData: Record<string, unknown>;
+const streakData = {
+  current: 4,
+  longest: 9,
+  active_days_total: 15,
+  today: { date: "2026-12-21", studied_seconds: 600, questions_answered: 2, active: true, goal_met: false },
+  goal_minutes: 20,
+  min_seconds: 300,
+  min_questions: 5,
+};
+
 function route(rate: number | null) {
   apiMock.mockImplementation(async (path: string, opts?: { method?: string }) => {
     if (path.startsWith("/today")) return todayData;
     if (path === "/me") return meData;
+    if (path === "/settings") return settingsData;
+    if (path === "/activity/streak") return streakData;
     if (path === "/subjects") return [{ id: "s1", name: "Matemática", is_catalog: true }];
     if (path === "/stats/first-try-rate") return { total: rate === null ? 0 : 8, correct: 6, rate };
     if (path === "/stats/topics") return [stat];
@@ -67,6 +80,7 @@ function route(rate: number | null) {
 }
 
 beforeEach(() => {
+  settingsData = { daily_goal_minutes: 20, streak_enabled: false, reminders_enabled: false, reminder_time: "19:00" };
   apiMock.mockReset();
   mockDelete.mockClear();
 });
@@ -113,6 +127,20 @@ describe("tela Você", () => {
     expect(screen.getByText("@ana_s")).toBeTruthy();
   });
 
+  test("mostra a meta de hoje e, com a sequência desligada, nada de sequência", async () => {
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    expect(await screen.findByText("10 de 20 min")).toBeTruthy();
+    expect(screen.queryByText(/Sequência atual/)).toBeNull();
+  });
+
+  test("com a sequência ligada mostra o cartão de sequência", async () => {
+    settingsData = { ...settingsData, streak_enabled: true };
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    expect(await screen.findByText("Sequência atual 4 dias")).toBeTruthy();
+  });
+
   test("Sair chama POST /auth/logout e limpa os tokens", async () => {
     route(0.75);
     await renderScreen(<VoceScreen />);
@@ -130,6 +158,8 @@ describe("tela Você", () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path === "/auth/logout") throw new Error("sem rede");
       if (path === "/me") return meData;
+      if (path === "/settings") return settingsData;
+      if (path === "/activity/streak") return streakData;
       if (path.startsWith("/today")) return todayData;
       if (path === "/stats/first-try-rate") return { total: 0, correct: 0, rate: null };
       return [];
