@@ -5,6 +5,7 @@ const base: Today = {
   subject_id: "s",
   exam_date: null,
   days_to_exam: null,
+  exam_title: null,
   daily_minutes: 20,
   minutes: { review: 5, new: 10, correction: 5 },
   review: [],

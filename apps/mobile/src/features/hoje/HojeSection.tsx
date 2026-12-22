@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { useEnrollments, useRedistribute, useSubjects, useToday } from "@/api/hooks";
+import { isoToBr } from "@/lib/date";
 import { buildQueue } from "@/session/queue";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -49,18 +50,7 @@ export function HojeSection() {
       ) : null}
 
       <Card color={colors.pastel.blue} style={styles.gap}>
-        {t.days_to_exam !== null && t.days_to_exam < 0 ? (
-          <>
-            <Text tone="onPastel" style={styles.label}>
-              Sua prova já passou
-            </Text>
-            <Button
-              label="Atualizar data da prova"
-              variant="ghost"
-              onPress={() => router.push("/onboarding")}
-            />
-          </>
-        ) : t.days_to_exam !== null ? (
+        {t.days_to_exam !== null ? (
           <>
             <Text tone="onPastel" style={styles.huge}>
               {String(t.days_to_exam)}
@@ -68,6 +58,9 @@ export function HojeSection() {
             <Text tone="onPastel" style={styles.label}>
               {t.days_to_exam === 1 ? "dia para a prova" : "dias para a prova"}
             </Text>
+            {t.exam_title && t.exam_date ? (
+              <Text tone="onPastelMuted">{`${t.exam_title} · ${isoToBr(t.exam_date)}`}</Text>
+            ) : null}
           </>
         ) : (
           <>
@@ -75,9 +68,9 @@ export function HojeSection() {
               Qual é a data da sua prova?
             </Text>
             <Button
-              label="Adicionar data da prova"
+              label="Adicionar prova"
               variant="ghost"
-              onPress={() => router.push("/onboarding")}
+              onPress={() => router.push("/voce/provas")}
             />
           </>
         )}

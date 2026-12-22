@@ -19,7 +19,7 @@ const apiMock = api as jest.Mock;
 
 const fis = { id: "s-fis", name: "Física", is_catalog: true, topic_count: 5, matched_topics: [] };
 const qui = { id: "s-qui", name: "Química", is_catalog: true, topic_count: 3, matched_topics: [] };
-const enrollment = { subject_id: "s-fis", exam_date: null, daily_minutes: 20 };
+const enrollment = { subject_id: "s-fis", daily_minutes: 20 };
 
 function calls(method: string, prefix: string) {
   return apiMock.mock.calls.filter(
@@ -66,7 +66,7 @@ test("tocar numa matéria nova matricula e abre a matéria", async () => {
   await act(async () => {});
   const put = calls("PUT", "/enrollments/s-qui");
   expect(put).toHaveLength(1);
-  expect(put[0][1].body).toEqual({ exam_date: null, daily_minutes: 20 });
+  expect(put[0][1].body).toEqual({ daily_minutes: 20 });
   expect(router.replace).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]",
     params: { subjectId: "s-qui" },

@@ -33,6 +33,7 @@ const todayData = {
   subject_id: "s1",
   exam_date: "2026-12-25",
   days_to_exam: 4,
+  exam_title: "P1",
   daily_minutes: 20,
   minutes: { review: 5, new: 10, correction: 5 },
   review: [],
@@ -59,7 +60,7 @@ function route(rate: number | null) {
     if (path === "/subjects") return [{ id: "s1", name: "Matemática", is_catalog: true }];
     if (path === "/stats/first-try-rate") return { total: rate === null ? 0 : 8, correct: 6, rate };
     if (path === "/stats/topics") return [stat];
-    if (path === "/enrollments") return [{ subject_id: "s1", exam_date: null, daily_minutes: 20 }];
+    if (path === "/enrollments") return [{ subject_id: "s1", daily_minutes: 20 }];
     if (path === "/auth/logout" && opts?.method === "POST") return undefined;
     throw new Error(`rota inesperada ${path}`);
   });

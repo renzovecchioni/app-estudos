@@ -23,6 +23,7 @@ const today = (over: Partial<Today> = {}): Today => ({
   subject_id: "s-prob",
   exam_date: "2026-12-25",
   days_to_exam: 5,
+  exam_title: "P1",
   daily_minutes: 20,
   minutes: { review: 5, new: 10, correction: 5 },
   review: [{ topic_id: "t1", topic_name: "Probabilidade condicional", due_at: "2026-12-20", question_id: "q-r" }],
@@ -32,7 +33,7 @@ const today = (over: Partial<Today> = {}): Today => ({
 });
 
 let todayResponse: () => Promise<unknown>;
-const enrollments = [{ subject_id: "s-prob", exam_date: "2026-12-25", daily_minutes: 20 }];
+const enrollments = [{ subject_id: "s-prob", daily_minutes: 20 }];
 const subjects = [
   { id: "s-prob", name: "Probabilidade", is_catalog: true },
   { id: "s-fis", name: "Física", is_catalog: true },
@@ -62,23 +63,25 @@ test("um dia restante usa o singular", async () => {
   expect(await screen.findByText("dia para a prova")).toBeTruthy();
 });
 
-test("sem data de prova não há contagem e o cartão pede a data", async () => {
-  todayResponse = async () => today({ exam_date: null, days_to_exam: null });
+test("mostra o título da próxima prova junto da contagem", async () => {
+  await renderScreen(<HojeSection />);
+  expect(await screen.findByText("P1 · 25/12/2026")).toBeTruthy();
+});
+
+test("sem prova futura não há contagem e o cartão leva a Provas", async () => {
+  todayResponse = async () => today({ exam_date: null, days_to_exam: null, exam_title: null });
   await renderScreen(<HojeSection />);
   expect(await screen.findByText("Qual é a data da sua prova?")).toBeTruthy();
   expect(screen.queryByText(/dias? para a prova/)).toBeNull();
-  await fireEvent.press(screen.getByLabelText("Adicionar data da prova"));
-  expect(router.push).toHaveBeenCalledWith("/onboarding");
+  expect(screen.queryByText("Sua prova já passou")).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Adicionar prova"));
+  expect(router.push).toHaveBeenCalledWith("/voce/provas");
 });
 
-test("prova no passado não mostra contagem negativa e pede nova data", async () => {
-  todayResponse = async () => today({ exam_date: "2026-12-01", days_to_exam: -19 });
+test("prova hoje mostra zero dias, sem contagem negativa", async () => {
+  todayResponse = async () => today({ days_to_exam: 0 });
   await renderScreen(<HojeSection />);
-  expect(await screen.findByText("Sua prova já passou")).toBeTruthy();
-  expect(screen.queryByText("-19")).toBeNull();
-  expect(screen.queryByText(/dias? para a prova/)).toBeNull();
-  await fireEvent.press(screen.getByLabelText("Atualizar data da prova"));
-  expect(router.push).toHaveBeenCalledWith("/onboarding");
+  expect(await screen.findByText("0")).toBeTruthy();
 });
 
 test("mostra a divisão de minutos entre revisão, novas e correção", async () => {
@@ -138,7 +141,7 @@ test("com mais de uma matrícula, escolher a disciplina pede o Hoje dela", async
   apiMock.mockImplementation(async (path: string) => {
     if (path.startsWith("/today")) return todayResponse();
     if (path === "/enrollments")
-      return [...enrollments, { subject_id: "s-fis", exam_date: null, daily_minutes: 20 }];
+      return [...enrollments, { subject_id: "s-fis", daily_minutes: 20 }];
     if (path === "/subjects") return subjects;
     throw new Error(`rota inesperada ${path}`);
   });

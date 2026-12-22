@@ -59,10 +59,10 @@ export const useEnrollments = () =>
 export function useSaveEnrollment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (v: { subjectId: string; exam_date: string | null; daily_minutes: number }) =>
+    mutationFn: (v: { subjectId: string; daily_minutes: number }) =>
       api<Enrollment>(`/enrollments/${v.subjectId}`, {
         method: "PUT",
-        body: { exam_date: v.exam_date, daily_minutes: v.daily_minutes },
+        body: { daily_minutes: v.daily_minutes },
       }),
     onSuccess: (saved) => {
       // As abas podem ter guardado a lista vazia; sem isto elas redirecionariam de volta

@@ -120,11 +120,13 @@ describe("onboarding", () => {
   beforeEach(() => {
     apiMock.mockImplementation(async (path: string) => {
       if (path === "/subjects") return subjects;
-      return { subject_id: "s-fis", exam_date: null, daily_minutes: 20 };
+      if (path === "/exams") return { id: "e1" };
+      return { subject_id: "s-fis", daily_minutes: 20 };
     });
   });
 
   const puts = () => apiMock.mock.calls.filter(([p]) => String(p).startsWith("/enrollments"));
+  const examPosts = () => apiMock.mock.calls.filter(([p]) => p === "/exams");
 
   test("sem disciplina escolhida, Continuar não envia nada", async () => {
     await renderScreen(<OnboardingScreen />);
@@ -133,16 +135,17 @@ describe("onboarding", () => {
     expect(puts()).toHaveLength(0);
   });
 
-  test("com disciplina, envia exam_date nulo e 20 minutos por padrão", async () => {
+  test("sem data, envia só a matrícula com 20 minutos por padrão e nenhuma prova", async () => {
     await renderScreen(<OnboardingScreen />);
     await fireEvent.press(await screen.findByText("Física"));
     await fireEvent.press(screen.getByLabelText("Continuar"));
     await waitFor(() => expect(puts()).toHaveLength(1));
     expect(puts()[0]).toEqual([
       "/enrollments/s-fis",
-      { method: "PUT", body: { exam_date: null, daily_minutes: 20 } },
+      { method: "PUT", body: { daily_minutes: 20 } },
     ]);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
+    expect(examPosts()).toHaveLength(0);
   });
 
   test("ao salvar, a matrícula já fica no cache para as abas não voltarem ao onboarding", async () => {
@@ -152,17 +155,38 @@ describe("onboarding", () => {
     await fireEvent.press(screen.getByLabelText("Continuar"));
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
     expect(client.getQueryData(["enrollments"])).toEqual([
-      { subject_id: "s-fis", exam_date: null, daily_minutes: 20 },
+      { subject_id: "s-fis", daily_minutes: 20 },
     ]);
   });
 
-  test("data da prova em dd/mm/aaaa vira ISO", async () => {
+  test("com data, grava a matrícula e depois cria a prova com a data em ISO", async () => {
     await renderScreen(<OnboardingScreen />);
     await fireEvent.press(await screen.findByText("Física"));
     await fill("Data da prova (dd/mm/aaaa)", "25/12/2026");
     await fireEvent.press(screen.getByLabelText("Continuar"));
-    await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0][1].body).toEqual({ exam_date: "2026-12-25", daily_minutes: 20 });
+    await waitFor(() => expect(examPosts()).toHaveLength(1));
+    expect(puts()[0][1].body).toEqual({ daily_minutes: 20 });
+    expect(examPosts()[0][1]).toEqual({
+      method: "POST",
+      body: { subject_id: "s-fis", title: "Prova", exam_date: "2026-12-25" },
+    });
+    const order = apiMock.mock.calls.map(([p]) => String(p));
+    expect(order.indexOf("/enrollments/s-fis")).toBeLessThan(order.indexOf("/exams"));
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/"));
+  });
+
+  test("se a prova falhar, avisa e não segue (a matrícula já ficou salva)", async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/subjects") return subjects;
+      if (path === "/exams") throw new ApiError(422, "Erro 422");
+      return { subject_id: "s-fis", daily_minutes: 20 };
+    });
+    await renderScreen(<OnboardingScreen />);
+    await fireEvent.press(await screen.findByText("Física"));
+    await fill("Data da prova (dd/mm/aaaa)", "25/12/1999");
+    await fireEvent.press(screen.getByLabelText("Continuar"));
+    expect(await screen.findByText("Não foi possível salvar a data da prova. Confira e tente de novo.")).toBeTruthy();
+    expect(router.replace).not.toHaveBeenCalled();
   });
 
   test("menos de 5 minutos por dia mostra erro e não envia", async () => {

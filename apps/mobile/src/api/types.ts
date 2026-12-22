@@ -11,7 +11,7 @@ export type Subject = {
   matched_topics: string[];
 };
 export type Topic = { id: string; subject_id: string; name: string };
-export type Enrollment = { subject_id: string; exam_date: string | null; daily_minutes: number };
+export type Enrollment = { subject_id: string; daily_minutes: number };
 
 export type Question = {
   id: string;
@@ -57,6 +57,7 @@ export type Today = {
   subject_id: string;
   exam_date: string | null;
   days_to_exam: number | null;
+  exam_title: string | null;
   daily_minutes: number;
   minutes: Minutes;
   review: ReviewItem[];
@@ -184,3 +185,15 @@ export type Me = {
 export type ProfilePatch = Partial<
   Pick<Me, "username" | "display_name" | "bio" | "birth_date">
 >;
+
+export type Exam = {
+  id: string;
+  subject_id: string;
+  subject_name: string;
+  title: string;
+  exam_date: string;
+  /** data - hoje local; negativo = já passou */
+  days_left: number;
+};
+
+export type ExamScope = "upcoming" | "past" | "all";

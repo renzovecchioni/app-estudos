@@ -16,3 +16,18 @@ export function formatBrDate(iso: string): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
 }
+
+/** "2001-03-09" -> "09/03/2001" (sem Date: nada de fuso). Vazio -> "". */
+export function isoToBr(iso: string | null): string {
+  if (!iso) return "";
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+/** Dias até uma data, por extenso: "faltam 5 dias", "é hoje", "há 3 dias". */
+export function daysLeftText(daysLeft: number): string {
+  if (daysLeft === 0) return "é hoje";
+  if (daysLeft === 1) return "falta 1 dia";
+  if (daysLeft > 1) return `faltam ${daysLeft} dias`;
+  return daysLeft === -1 ? "há 1 dia" : `há ${-daysLeft} dias`;
+}

@@ -37,7 +37,7 @@ export default function AdicionarScreen() {
   async function add(subject: Subject) {
     setError(null);
     try {
-      await save.mutateAsync({ subjectId: subject.id, exam_date: null, daily_minutes: DEFAULT_MINUTES });
+      await save.mutateAsync({ subjectId: subject.id, daily_minutes: DEFAULT_MINUTES });
       open(subject.id);
     } catch {
       setError("Não foi possível adicionar a matéria. Tente de novo.");
@@ -50,7 +50,7 @@ export default function AdicionarScreen() {
     if (!clean) return setNameError("Digite o nome da matéria.");
     try {
       const subject = await create.mutateAsync(clean);
-      await save.mutateAsync({ subjectId: subject.id, exam_date: null, daily_minutes: DEFAULT_MINUTES });
+      await save.mutateAsync({ subjectId: subject.id, daily_minutes: DEFAULT_MINUTES });
       open(subject.id);
     } catch {
       setNameError("Não foi possível criar a matéria. Tente de novo.");

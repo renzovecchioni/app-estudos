@@ -4,7 +4,7 @@ import { useState } from "react";
 import { ApiError } from "@/api/client";
 import { useMe, useUpdateProfile } from "@/api/productivity";
 import type { Me, ProfilePatch } from "@/api/types";
-import { parseBrDate } from "@/lib/date";
+import { isoToBr, parseBrDate } from "@/lib/date";
 import { Button } from "@/ui/Button";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Field } from "@/ui/Field";
@@ -12,13 +12,6 @@ import { Screen } from "@/ui/Screen";
 import { Text } from "@/ui/Text";
 
 const USERNAME_RE = /^[a-z0-9_]{3,30}$/;
-
-/** "2001-03-09" -> "09/03/2001" (sem Date: nada de fuso). */
-function isoToBr(iso: string | null): string {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
-}
 
 export default function EditarPerfilScreen() {
   const me = useMe();

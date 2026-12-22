@@ -3,6 +3,7 @@ import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { useSaveEnrollment, useSubjects } from "@/api/hooks";
+import { useCreateExam } from "@/api/productivity";
 import { parseBrDate } from "@/lib/date";
 import { Button } from "@/ui/Button";
 import { Chip } from "@/ui/Chip";
@@ -17,6 +18,7 @@ export default function OnboardingScreen() {
   const router = useRouter();
   const subjects = useSubjects();
   const save = useSaveEnrollment();
+  const createExam = useCreateExam();
   const [subjectId, setSubjectId] = useState<string | null>(null);
   const [date, setDate] = useState("");
   const [minutes, setMinutes] = useState("20");
@@ -30,11 +32,19 @@ export default function OnboardingScreen() {
     const daily = Number(minutes);
     if (!Number.isInteger(daily) || daily < 5) return setError("Use pelo menos 5 minutos por dia.");
     try {
-      await save.mutateAsync({ subjectId, exam_date: examDate, daily_minutes: daily });
-      router.replace("/");
+      await save.mutateAsync({ subjectId, daily_minutes: daily });
     } catch {
-      setError("Não foi possível salvar. Tente de novo.");
+      return setError("Não foi possível salvar. Tente de novo.");
     }
+    if (examDate) {
+      // A matrícula já está salva; repetir é seguro (PUT idempotente).
+      try {
+        await createExam.mutateAsync({ subject_id: subjectId, title: "Prova", exam_date: examDate });
+      } catch {
+        return setError("Não foi possível salvar a data da prova. Confira e tente de novo.");
+      }
+    }
+    router.replace("/");
   }
 
   return (
@@ -52,7 +62,7 @@ export default function OnboardingScreen() {
       <Field label="Data da prova (dd/mm/aaaa)" value={date} onChangeText={setDate} placeholder="Opcional" />
       <Field label="Minutos por dia" value={minutes} onChangeText={setMinutes} keyboardType="number-pad" />
       <ErrorText>{error}</ErrorText>
-      <Button label="Continuar" onPress={submit} disabled={!subjectId || save.isPending} />
+      <Button label="Continuar" onPress={submit} disabled={!subjectId || save.isPending || createExam.isPending} />
     </Screen>
   );
 }

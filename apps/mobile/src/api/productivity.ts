@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { Me, ProfilePatch } from "./types";
+import type { Exam, ExamScope, Me, ProfilePatch } from "./types";
 
 export const productivityKeys = {
   me: ["me"] as const,
+  exams: ["exams"] as const,
 };
 
 export const useMe = () =>
@@ -18,3 +19,36 @@ export function useUpdateProfile() {
     onSuccess: (me) => queryClient.setQueryData(productivityKeys.me, me),
   });
 }
+
+export const useExams = (scope: ExamScope) =>
+  useQuery({
+    queryKey: [...productivityKeys.exams, scope],
+    queryFn: () => api<Exam[]>(`/exams?scope=${scope}`),
+  });
+
+/** Mudar uma prova muda a contagem do Hoje e a data nos cartões das matérias. */
+function useExamMutation<V>(fn: (v: V) => Promise<unknown>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () =>
+      Promise.all(
+        [productivityKeys.exams, ["today"], ["learn"]].map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey }),
+        ),
+      ),
+  });
+}
+
+export type ExamInput = { subject_id: string; title: string; exam_date: string };
+
+export const useCreateExam = () =>
+  useExamMutation((body: ExamInput) => api<Exam>("/exams", { method: "POST", body }));
+
+export const useUpdateExam = () =>
+  useExamMutation((v: { id: string; title?: string; exam_date?: string }) =>
+    api<Exam>(`/exams/${v.id}`, { method: "PATCH", body: { title: v.title, exam_date: v.exam_date } }),
+  );
+
+export const useDeleteExam = () =>
+  useExamMutation((id: string) => api<void>(`/exams/${id}`, { method: "DELETE" }));

@@ -36,7 +36,7 @@ test("sem matrícula o usuário é levado ao onboarding", async () => {
 });
 
 test("com matrícula registra as cinco abas na ordem Rede, Comunidades, Aprender, IA, Você", async () => {
-  apiMock.mockResolvedValue([{ subject_id: "s1", exam_date: null, daily_minutes: 20 }]);
+  apiMock.mockResolvedValue([{ subject_id: "s1", daily_minutes: 20 }]);
   await renderScreen(<TabsLayout />);
   await screen.findByText("Você", {}, { timeout: 100 }).catch(() => undefined);
   await new Promise((r) => setTimeout(r, 50));
