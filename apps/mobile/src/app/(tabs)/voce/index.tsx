@@ -22,6 +22,7 @@ export default function VoceScreen() {
       <HojeSection />
       <Button label="Provas" variant="ghost" onPress={() => router.push("/voce/provas")} />
       <Button label="Estatísticas" variant="ghost" onPress={() => router.push("/voce/estatisticas")} />
+      <Button label="Configurações" variant="ghost" onPress={() => router.push("/voce/configuracoes")} />
       <Button label="Sair" variant="ghost" disabled={logout.isPending} onPress={() => logout.mutate()} />
     </Screen>
   );

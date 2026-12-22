@@ -25,7 +25,7 @@ export default function SequenciaScreen() {
           title="Ative a sequência em Configurações"
           message="Seus estudos já são registrados. A sequência só aparece quando você a liga."
         />
-        <Button label="Abrir configurações" onPress={() => router.push("/voce/configuracoes" as never)} />
+        <Button label="Abrir configurações" onPress={() => router.push("/voce/configuracoes")} />
       </Screen>
     );
   }

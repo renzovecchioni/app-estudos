@@ -1,4 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+
+import { remindersSupported, syncReminder } from "@/lib/reminders";
 
 import { api } from "./client";
 import type {
@@ -10,6 +13,7 @@ import type {
   OverviewPeriod,
   ProfilePatch,
   Settings,
+  SettingsPatch,
   Streak,
 } from "./types";
 
@@ -93,3 +97,29 @@ export const useGlobalOverview = (period: OverviewPeriod) =>
     queryFn: () => api<GlobalOverview>(`/learn/overview?period=${period}`),
     placeholderData: (previous) => previous,
   });
+
+/** A meta muda o cartão do dia, o calendário e o cumprimento das metas: tudo isso é recarregado. */
+export function useUpdateSettings() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: SettingsPatch) =>
+      api<Settings>("/settings", { method: "PATCH", body: patch }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(productivityKeys.settings, saved);
+      queryClient.invalidateQueries({ queryKey: ["activity"] });
+      queryClient.invalidateQueries({ queryKey: ["learn", "overview", "global"] });
+    },
+  });
+}
+
+/** Reagenda o lembrete com o que o servidor guarda (cobre reinstalar e trocar de aparelho). */
+export function useReminderSync(): void {
+  const settings = useSettings();
+  const data = settings.data;
+  useEffect(() => {
+    if (!remindersSupported || !data) return;
+    syncReminder(data.reminders_enabled, data.reminder_time, data.daily_goal_minutes).catch(() => {
+      // Sem permissão ou sem suporte: o lembrete só não toca; a tela de configurações explica.
+    });
+  }, [data?.reminders_enabled, data?.reminder_time, data?.daily_goal_minutes]); // eslint-disable-line react-hooks/exhaustive-deps
+}

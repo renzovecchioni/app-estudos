@@ -34,7 +34,7 @@ export function GoalCard() {
       </View>
       <Text tone="onPastel">{`${minutes} de ${goal_minutes} min`}</Text>
       {today.goal_met ? <Text tone="onPastel" style={styles.done}>Meta cumprida</Text> : null}
-      <Button label="Configurar meta" variant="ghost" onPress={() => router.push("/voce/configuracoes" as never)} />
+      <Button label="Configurar meta" variant="ghost" onPress={() => router.push("/voce/configuracoes")} />
     </Card>
   );
 }

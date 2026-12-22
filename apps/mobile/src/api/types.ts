@@ -183,7 +183,7 @@ export type Me = {
 };
 
 export type ProfilePatch = Partial<
-  Pick<Me, "username" | "display_name" | "bio" | "birth_date">
+  Pick<Me, "username" | "display_name" | "bio" | "birth_date" | "timezone">
 >;
 
 export type Exam = {
@@ -247,3 +247,5 @@ export type GlobalOverview = {
   /** rate nulo = nenhum registro de atividade no período */
   goal: { goal_minutes: number; days_in_period: number; days_met: number; rate: number | null };
 };
+
+export type SettingsPatch = Partial<Settings>;

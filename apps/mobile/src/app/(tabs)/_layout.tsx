@@ -2,6 +2,7 @@ import { BookOpen, Newspaper, Sparkles, User, Users } from "lucide-react-native"
 import { Redirect, Tabs } from "expo-router";
 
 import { useEnrollments } from "@/api/hooks";
+import { useReminderSync } from "@/api/productivity";
 import { ErrorState } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
 import { useTheme } from "@/ui/theme";
@@ -19,6 +20,7 @@ const TABS = [
 export default function TabsLayout() {
   const { colors } = useTheme();
   const enrollments = useEnrollments();
+  useReminderSync();
   if (enrollments.isPending) return null;
   if (enrollments.isError)
     return (
