@@ -1,21 +1,26 @@
 """Registro de todos os modelos (usado pelo Alembic e pelos testes)."""
 
 from estudos.core.db import Base
+from estudos.modules.activity.models import ActivityDay
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.auth.models import RefreshToken
+from estudos.modules.exams.models import Exam
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Flashcard, Material
 from estudos.modules.mistakes.models import Mistake
 from estudos.modules.questions.models import Question, SavedQuestion
 from estudos.modules.reviews.models import Review
+from estudos.modules.settings.models import UserSettings
 from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
 from estudos.modules.users.models import User
 
 __all__ = [
+    "ActivityDay",
     "Attempt",
     "Base",
     "Enrollment",
+    "Exam",
     "File",
     "Flashcard",
     "Material",
@@ -28,4 +33,5 @@ __all__ = [
     "Subject",
     "Topic",
     "User",
+    "UserSettings",
 ]
