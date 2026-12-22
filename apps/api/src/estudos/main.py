@@ -5,6 +5,7 @@ from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
+from estudos.modules.exams.router import router as exams_router
 from estudos.modules.files import service as files_service
 from estudos.modules.files.router import router as files_router
 from estudos.modules.learn.router import router as learn_router
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
         files_router,
         materials_router,
         settings_router,
+        exams_router,
     ):
         app.include_router(router)
     return app
