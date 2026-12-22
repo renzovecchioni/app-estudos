@@ -4,6 +4,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
+from estudos.modules.activity.service import record_study
 from estudos.modules.study.models import StudySession
 from estudos.modules.study.schemas import StudySessionIn, StudySessionOut
 from estudos.modules.subjects.service import get_visible_subject
@@ -37,6 +38,8 @@ async def create_study_session(
     )
     if created_id is None:
         response.status_code = status.HTTP_200_OK
+    else:  # reenvio (200) nao soma de novo
+        await record_study(session, user, body.started_at, body.studied_seconds)
     return await session.scalar(
         select(StudySession).where(
             StudySession.user_id == user.id, StudySession.client_id == body.client_id

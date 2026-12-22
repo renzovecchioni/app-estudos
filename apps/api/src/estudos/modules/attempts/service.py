@@ -1,9 +1,8 @@
-from datetime import UTC, datetime
-
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from estudos.modules.activity.service import record_question
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.attempts.schemas import AttemptIn, AttemptOut
 from estudos.modules.mistakes.models import Mistake
@@ -12,6 +11,7 @@ from estudos.modules.reviews.models import Review
 from estudos.modules.reviews.scheduler import next_review
 from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.subjects.service import visible_subjects
+from estudos.modules.users import clock
 from estudos.modules.users.models import User
 
 
@@ -29,7 +29,7 @@ async def record_attempt(session: AsyncSession, user: User, data: AttemptIn) -> 
     if question is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Questao nao encontrada")
 
-    now = datetime.now(UTC)
+    now = clock.utcnow()
     is_correct = _normalize(data.answer) == _normalize(question.correct_answer)
     attempt = Attempt(
         user_id=user.id,
@@ -42,6 +42,7 @@ async def record_attempt(session: AsyncSession, user: User, data: AttemptIn) -> 
     )
     session.add(attempt)
     await session.flush()
+    await record_question(session, user, now)
 
     mistake_id = None
     if not is_correct:

@@ -9,7 +9,7 @@ from tests.conftest import auth
 @pytest.fixture(autouse=True)
 def fixed_now(monkeypatch):
     # 12:00 de 21/12/2026 em Sao Paulo (15:00 UTC)
-    monkeypatch.setattr(clock, "_now", lambda: datetime(2026, 12, 21, 15, 0, tzinfo=UTC))
+    monkeypatch.setattr(clock, "utcnow", lambda: datetime(2026, 12, 21, 15, 0, tzinfo=UTC))
 
 
 async def _enroll(client, tokens, subject_id, **body):
@@ -74,7 +74,7 @@ async def test_deleted_exam_removes_countdown(client, ana, catalog):
 async def test_exam_today_local_counts_zero_days(client, ana, catalog, monkeypatch):
     await client.patch("/me", json={"timezone": "Asia/Tokyo"}, headers=auth(ana))
     # 23h UTC de 21/12 = 08h de 22/12 em Toquio
-    monkeypatch.setattr(clock, "_now", lambda: datetime(2026, 12, 21, 23, 0, tzinfo=UTC))
+    monkeypatch.setattr(clock, "utcnow", lambda: datetime(2026, 12, 21, 23, 0, tzinfo=UTC))
     sid = catalog["subject_id"]
     await _enroll(client, ana, sid)
     await _exam(client, ana, sid, "Hoje", "2026-12-22")

@@ -69,7 +69,7 @@ async def test_days_left_negative_for_past(client, ana, catalog):
 async def test_scope_filters_use_local_today(client, ana, catalog, monkeypatch):
     await client.patch("/me", json={"timezone": "Asia/Tokyo"}, headers=auth(ana))
     # 23h UTC de 21/12 = 22/12 em Toquio: "hoje" local e 22/12, nao 21/12.
-    monkeypatch.setattr(clock, "_now", lambda: datetime(2026, 12, 21, 23, 0, tzinfo=UTC))
+    monkeypatch.setattr(clock, "utcnow", lambda: datetime(2026, 12, 21, 23, 0, tzinfo=UTC))
     sid = catalog["subject_id"]
     await _create(client, ana, sid, "hoje", "2026-12-22")
     await _create(client, ana, sid, "ontem", "2026-12-21")
