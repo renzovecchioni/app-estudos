@@ -90,6 +90,27 @@ test("um item enfileirado durante o envio não é perdido", async () => {
   expect((await loadPending()).map((b) => b.client_id)).toEqual([body(2).client_id]);
 });
 
+test("trocar de conta no meio do envio interrompe a passada: o resto não vai para a conta nova", async () => {
+  await enqueue(body(1));
+  await enqueue(body(2));
+  const sent: string[] = [];
+  await flushPending(async (b) => {
+    sent.push(b.client_id);
+    await clearPending(); // logout/login enquanto o primeiro envio está no ar
+  });
+  expect(sent).toEqual([body(1).client_id]);
+  expect(await loadPending()).toEqual([]);
+});
+
+test("limpar a fila antes de uma passada já iniciada também a cancela", async () => {
+  await enqueue(body(1));
+  const post = jest.fn(async () => {});
+  const running = flushPending(post);
+  await clearPending();
+  await running;
+  expect(post).not.toHaveBeenCalled();
+});
+
 test("clearPending esvazia a fila", async () => {
   await enqueue(body(1));
   await clearPending();

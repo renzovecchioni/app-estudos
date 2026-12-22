@@ -35,8 +35,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    await tokens.clear();
+    // Primeiro a fila, depois as credenciais: nenhum envio em curso segue sem dono.
     await forgetStudyState();
+    await tokens.clear();
     queryClient.clear();
     setStatus("out");
   }, [queryClient]);
