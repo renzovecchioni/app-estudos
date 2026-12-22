@@ -1,7 +1,10 @@
 import { BookOpen, Newspaper, Sparkles, User, Users } from "lucide-react-native";
 import { Redirect, Tabs } from "expo-router";
+import { useEffect } from "react";
+import { AppState } from "react-native";
 
 import { useEnrollments } from "@/api/hooks";
+import { useFlushPendingSessions } from "@/api/learn";
 import { useReminderSync } from "@/api/productivity";
 import { ErrorState } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
@@ -21,6 +24,15 @@ export default function TabsLayout() {
   const { colors } = useTheme();
   const enrollments = useEnrollments();
   useReminderSync();
+  const flushPendingSessions = useFlushPendingSessions();
+  // Sessões guardadas sem rede seguem para o servidor ao abrir o app e ao voltar a ele.
+  useEffect(() => {
+    void flushPendingSessions();
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") void flushPendingSessions();
+    });
+    return () => sub.remove();
+  }, [flushPendingSessions]);
   if (enrollments.isPending) return null;
   if (enrollments.isError)
     return (

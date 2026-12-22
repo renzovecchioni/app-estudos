@@ -1,7 +1,11 @@
-import { fireEvent, screen } from "@testing-library/react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { AppState } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import TabsLayout from "@/app/(tabs)/_layout";
+
+import { enqueue, loadPending } from "@/lib/pendingSessions";
 
 import { renderScreen } from "./helpers/render";
 
@@ -51,4 +55,56 @@ test("falha ao carregar as matrículas oferece tentar de novo", async () => {
   apiMock.mockResolvedValue([]);
   await fireEvent.press(retry);
   expect(await screen.findByText("redirect:/onboarding")).toBeTruthy();
+});
+
+const pendingBody = (n: number) => ({
+  client_id: `00000000-0000-4000-8000-00000000000${n}`,
+  subject_id: "s1",
+  started_at: "2026-12-21T10:00:00.000Z",
+  ended_at: "2026-12-21T10:30:00.000Z",
+  studied_seconds: 1800,
+  method: "free" as const,
+  interruptions: 0,
+});
+
+describe("sessões pendentes", () => {
+  let handlers: ((s: string) => void)[];
+  beforeEach(async () => {
+    await AsyncStorage.clear();
+    handlers = [];
+    jest.spyOn(AppState, "addEventListener").mockImplementation(((_: string, h: (s: string) => void) => {
+      handlers.push(h);
+      return { remove: jest.fn() };
+    }) as never);
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === "/enrollments") return [{ subject_id: "s1", daily_minutes: 20 }];
+      if (path === "/study-sessions") return {};
+      throw new Error(`rota inesperada ${path}`);
+    });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const sessionPosts = () => apiMock.mock.calls.filter(([p]) => p === "/study-sessions");
+
+  test("ao abrir envia a fila guardada e a esvazia", async () => {
+    await enqueue(pendingBody(1));
+    await renderScreen(<TabsLayout />);
+    await waitFor(() => expect(sessionPosts()).toHaveLength(1));
+    expect(sessionPosts()[0][1].body.client_id).toBe(pendingBody(1).client_id);
+    await waitFor(async () => expect(await loadPending()).toEqual([]));
+  });
+
+  test("ao voltar ao primeiro plano tenta de novo o que ficou", async () => {
+    await renderScreen(<TabsLayout />);
+    await waitFor(() => expect(handlers.length).toBeGreaterThan(0));
+    await enqueue(pendingBody(2));
+    await act(async () => handlers.forEach((h) => h("active")));
+    await waitFor(() => expect(sessionPosts()).toHaveLength(1));
+  });
+
+  test("sem fila não chama a API de sessões", async () => {
+    await renderScreen(<TabsLayout />);
+    await waitFor(() => expect(handlers.length).toBeGreaterThan(0));
+    expect(sessionPosts()).toHaveLength(0);
+  });
 });

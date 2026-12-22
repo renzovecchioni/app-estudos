@@ -1,6 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { clearActive } from "@/lib/activeSession";
+import { clearPending } from "@/lib/pendingSessions";
+
 import { onSessionExpired } from "./client";
 import { tokens, type Tokens } from "./tokens";
 
@@ -9,6 +12,9 @@ type Session = { status: Status; signIn: (t: Tokens) => Promise<void>; signOut: 
 
 const SessionContext = createContext<Session | null>(null);
 
+/** Sessão de estudo e fila pendente são da conta que as criou: nunca podem ir para outra. */
+const forgetStudyState = () => Promise.all([clearActive(), clearPending()]);
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");
   const queryClient = useQueryClient();
@@ -16,18 +22,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     tokens.get().then((t) => setStatus(t ? "in" : "out"));
     onSessionExpired(() => {
+      void forgetStudyState();
       queryClient.clear();
       setStatus("out");
     });
   }, [queryClient]);
 
   const signIn = useCallback(async (t: Tokens) => {
+    await forgetStudyState();
     await tokens.set(t);
     setStatus("in");
   }, []);
 
   const signOut = useCallback(async () => {
     await tokens.clear();
+    await forgetStudyState();
     queryClient.clear();
     setStatus("out");
   }, [queryClient]);

@@ -1,4 +1,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
+
+import { loadActive } from "@/lib/activeSession";
+import { flushPending } from "@/lib/pendingSessions";
 
 import { api } from "./client";
 import type {
@@ -41,6 +45,30 @@ export type StudySessionBody = {
   planned_seconds?: number;
   interruptions: number;
 };
+
+export const activeSessionKey = ["activeSession"] as const;
+
+/** Sessão de estudo que ficou aberta (app fechado ou tela abandonada), ou `null`. */
+export const useActiveSession = () =>
+  useQuery({ queryKey: activeSessionKey, queryFn: loadActive, staleTime: 0 });
+
+/** Envia as sessões guardadas por falta de rede; devolve uma função segura para chamar a qualquer hora. */
+export function useFlushPendingSessions() {
+  const queryClient = useQueryClient();
+  return useCallback(async () => {
+    let sent = false;
+    await flushPending(async (body) => {
+      await api<unknown>("/study-sessions", { method: "POST", body });
+      sent = true;
+    });
+    if (sent) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["learn"] }),
+        queryClient.invalidateQueries({ queryKey: ["activity"] }),
+      ]);
+    }
+  }, [queryClient]);
+}
 
 /** Reenviar o mesmo `client_id` não duplica as horas (o servidor ignora o repetido). */
 export function useSaveStudySession() {

@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { useSubjectCards } from "@/api/learn";
 import type { SubjectCard } from "@/api/types";
+import { ResumeBanner } from "@/features/aprender/ResumeBanner";
 import { formatDuration } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
@@ -49,6 +50,7 @@ export default function AprenderScreen() {
           <Plus size={24} color={colors.inverse} />
         </Pressable>
       </View>
+      <ResumeBanner />
       <Button label="Começar estudo" onPress={() => router.push("/aprender/foco")} />
       <Button label="Caderno de erros" variant="ghost" onPress={() => router.push("/aprender/erros")} />
       {cards.data && cards.data.length === 0 ? (

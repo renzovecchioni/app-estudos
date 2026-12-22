@@ -1,11 +1,13 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { AppState, StyleSheet, Vibration, View } from "react-native";
 
-import { ApiError } from "@/api/client";
-import { useSaveStudySession, type StudySessionBody } from "@/api/learn";
+import { activeSessionKey, useSaveStudySession, type StudySessionBody } from "@/api/learn";
+import { clearActive, loadActive, pauseAtSave, saveActive, type ActiveSnapshot } from "@/lib/activeSession";
 import { focusProgress, validateCustomMinutes, type FocusConfig } from "@/lib/focus";
+import { enqueue, isPermanentRejection } from "@/lib/pendingSessions";
 import { setFocusActive } from "@/lib/reminders";
 import {
   elapsedSeconds,
@@ -27,17 +29,6 @@ export const MIN_SAVE_SECONDS = 60;
 /** Acima disto o servidor recusa (422): quase sempre o cronômetro ficou ligado por esquecimento. */
 export const MAX_SAVE_SECONDS = 12 * 3600;
 
-/** 4xx permanente: repetir o mesmo corpo nunca vai dar certo (401, 408 e 429 voltam a tentar). */
-function isPermanentRejection(e: unknown): boolean {
-  return (
-    e instanceof ApiError &&
-    !e.network &&
-    e.status >= 400 &&
-    e.status < 500 &&
-    ![401, 408, 429].includes(e.status)
-  );
-}
-
 function clock(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);
   const m = Math.floor((totalSeconds % 3600) / 60);
@@ -50,6 +41,8 @@ function clock(totalSeconds: number): string {
 const KEEP_AWAKE_TAG = "modo-foco";
 const MAX_INTERRUPTIONS = 1000;
 const MAX_GOAL = 140;
+/** Intervalo entre gravações do snapshot enquanto o relógio corre. */
+const SNAPSHOT_EVERY_MS = 15_000;
 
 /** Lê o plano dos parâmetros da rota; método desconhecido ou minutos inválidos viram modo livre. */
 function readConfig(params: { method?: string; minutes?: string; goal?: string }): FocusConfig {
@@ -69,9 +62,11 @@ export default function EstudarScreen() {
     method?: string;
     minutes?: string;
     goal?: string;
+    resume?: string;
   }>();
   const { subjectId } = params;
-  const config = useRef(readConfig(params)).current;
+  const queryClient = useQueryClient();
+  const [config, setConfig] = useState(() => readConfig(params));
   const save = useSaveStudySession();
   const [watch, setWatch] = useState<Stopwatch>(initial);
   const [, setTick] = useState(0);
@@ -82,9 +77,13 @@ export default function EstudarScreen() {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [interruptions, setInterruptions] = useState(0);
+  const [canDefer, setCanDefer] = useState(false);
+  const [restoring, setRestoring] = useState(params.resume === "1");
   // Mesmo id em todas as tentativas de salvar: o servidor não duplica as horas.
   const clientId = useRef<string | null>(null);
   const payload = useRef<StudySessionBody | null>(null);
+  // Verdadeiro quando a sessão já foi salva, enfileirada ou descartada: o snapshot não volta.
+  const closed = useRef(false);
 
   const running = watch.runningSince !== null;
   useEffect(() => {
@@ -99,8 +98,66 @@ export default function EstudarScreen() {
   const sessionOn = started && !finished;
 
   // O que os ouvintes do AppState leem: o valor de agora, não o do render que os criou.
-  const live = useRef({ watch, config });
-  live.current = { watch, config };
+  const live = useRef({ watch, config, interruptions });
+  live.current = { watch, config, interruptions };
+
+  function snapshotNow(): ActiveSnapshot {
+    const l = live.current;
+    return {
+      subjectId,
+      config: l.config,
+      watch: l.watch,
+      clientId: clientId.current!,
+      interruptions: l.interruptions,
+      savedAt: Date.now(),
+    };
+  }
+
+  // Restaura a sessão que ficou aberta (pausada: o tempo com o app fechado não conta).
+  useEffect(() => {
+    if (params.resume !== "1") return;
+    let cancelled = false;
+    loadActive().then((snap) => {
+      if (cancelled) return;
+      if (snap && snap.subjectId === subjectId) {
+        const paused = pauseAtSave(snap);
+        clientId.current = paused.clientId;
+        setConfig(paused.config);
+        setWatch(paused.watch);
+        setInterruptions(paused.interruptions);
+      }
+      setRestoring(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // só na abertura da tela
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Grava a cada mudança de estado e a cada 15 s com o relógio correndo; ao sair da tela
+  // com a sessão aberta grava de novo, para o banner da aba Aprender mostrar o que foi feito.
+  useEffect(() => {
+    if (started && !closed.current) void saveActive(snapshotNow());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watch, interruptions, started, finished]);
+  useEffect(() => {
+    if (!running) return;
+    const id = setInterval(() => {
+      if (!closed.current) void saveActive(snapshotNow());
+    }, SNAPSHOT_EVERY_MS);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [running]);
+  useEffect(
+    () => () => {
+      const open = live.current.watch.startedAt !== null && !closed.current;
+      const done = open ? saveActive(snapshotNow()) : Promise.resolve();
+      void done.then(() => queryClient.invalidateQueries({ queryKey: activeSessionKey }));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // Tela ligada só enquanto o relógio corre.
   useEffect(() => {
@@ -160,8 +217,10 @@ export default function EstudarScreen() {
       setWatch(stopped);
       setFinished(true);
       setConfirming(false);
-      if (studied < MIN_SAVE_SECONDS) return setTooShort(true);
-      if (studied > MAX_SAVE_SECONDS) return setTooLong(true);
+      if (studied < MIN_SAVE_SECONDS || studied > MAX_SAVE_SECONDS) {
+        void discard(false);
+        return studied < MIN_SAVE_SECONDS ? setTooShort(true) : setTooLong(true);
+      }
       payload.current = {
         client_id: clientId.current!,
         subject_id: subjectId,
@@ -176,11 +235,29 @@ export default function EstudarScreen() {
     }
     try {
       await save.mutateAsync(payload.current);
-      router.back();
+      await discard(true);
     } catch (e) {
-      if (isPermanentRejection(e)) return setRejected(true);
+      if (isPermanentRejection(e)) {
+        void discard(false);
+        return setRejected(true);
+      }
+      setCanDefer(true);
       setError("Não foi possível salvar. Tente de novo.");
     }
+  }
+
+  /** Encerra a sessão para sempre: o snapshot some e não é regravado. */
+  async function discard(leave: boolean) {
+    closed.current = true;
+    await clearActive();
+    if (leave) router.back();
+  }
+
+  /** Sem rede: guarda a sessão já fechada para o envio automático e sai. */
+  async function saveLater() {
+    if (!payload.current) return;
+    await enqueue(payload.current);
+    await discard(true);
   }
 
   const clockValue = config.method === "free" ? seconds : (progress.remainingSeconds ?? 0);
@@ -207,6 +284,14 @@ export default function EstudarScreen() {
         ? "Salvar sessão"
         : "Encerrar";
 
+  if (restoring) {
+    return (
+      <Screen>
+        <Text>Carregando…</Text>
+      </Screen>
+    );
+  }
+
   return (
     <Screen scroll>
       {!started ? <Button label="Voltar" variant="ghost" onPress={() => router.back()} /> : null}
@@ -229,7 +314,7 @@ export default function EstudarScreen() {
                 ? "Sessões acima de 12 horas não são salvas. Provavelmente o cronômetro ficou ligado."
                 : "Esta sessão foi recusada pelo servidor e não pode ser salva."}
           </Text>
-          <Button label="Descartar" variant="ghost" onPress={() => router.back()} />
+          <Button label="Descartar" variant="ghost" onPress={() => discard(true)} />
         </>
       ) : confirming ? (
         <View style={styles.actions}>
@@ -257,8 +342,9 @@ export default function EstudarScreen() {
         </View>
       )}
       <ErrorText>{error}</ErrorText>
+      {canDefer && error ? <Button label="Salvar depois" variant="ghost" onPress={saveLater} /> : null}
       <Text variant="caption">Este modo não bloqueia outros aplicativos neste aparelho.</Text>
-      <Text variant="caption">Fechar o app durante a sessão perde o tempo registrado.</Text>
+      <Text variant="caption">Se o app fechar, você poderá retomar de onde parou.</Text>
     </Screen>
   );
 }
