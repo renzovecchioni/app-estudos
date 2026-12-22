@@ -62,6 +62,38 @@ class SubjectOverview(BaseModel):
     series: Series
 
 
+class SubjectLine(BaseModel):
+    """Uma materia matriculada na visao global; numeros do periodo."""
+
+    subject_id: UUID
+    name: str
+    studied_seconds: int
+    answered: int
+    correct: int
+    accuracy: float | None
+
+
+class GoalCompliance(BaseModel):
+    goal_minutes: int
+    days_in_period: int
+    days_met: int
+    rate: float | None  # nulo = sem nenhum registro de atividade no periodo
+
+
+class GlobalOverview(BaseModel):
+    period: Period
+    studied_seconds_total: int
+    studied_seconds_last_7d: int
+    answered: int
+    correct: int
+    incorrect: int
+    accuracy: float | None
+    first_try: FirstTry
+    series: Series
+    subjects: list[SubjectLine]
+    goal: GoalCompliance
+
+
 Scope = Literal["all", "new", "wrong", "saved"]
 
 
