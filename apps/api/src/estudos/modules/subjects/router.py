@@ -70,7 +70,7 @@ async def create_topic(subject_id: UUID, body: TopicIn, user: CurrentUser, sessi
 @router.get("/enrollments", response_model=list[EnrollmentOut])
 async def list_enrollments(user: CurrentUser, session: SessionDep):
     rows = await session.scalars(
-        select(Enrollment).where(Enrollment.user_id == user.id).order_by(Enrollment.exam_date)
+        select(Enrollment).where(Enrollment.user_id == user.id).order_by(Enrollment.created_at)
     )
     return list(rows)
 
@@ -85,12 +85,11 @@ async def upsert_enrollment(
         .values(
             user_id=user.id,
             subject_id=subject_id,
-            exam_date=body.exam_date,
             daily_minutes=body.daily_minutes,
         )
         .on_conflict_do_update(
             index_elements=["user_id", "subject_id"],
-            set_={"exam_date": body.exam_date, "daily_minutes": body.daily_minutes},
+            set_={"daily_minutes": body.daily_minutes},
         )
         .returning(Enrollment)
     )

@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.attempts.models import Attempt
+from estudos.modules.exams.service import next_exam, next_exams_subquery
 from estudos.modules.mistakes.models import Mistake
 from estudos.modules.questions.models import Question
 from estudos.modules.reviews.models import Review
@@ -18,6 +19,7 @@ from estudos.modules.today.schemas import (
     ReviewItem,
     TodayOut,
 )
+from estudos.modules.users.clock import local_today
 from estudos.modules.users.models import User
 
 
@@ -27,8 +29,11 @@ async def _pick_enrollment(
     stmt = select(Enrollment).where(Enrollment.user_id == user.id)
     if subject_id is not None:
         stmt = stmt.where(Enrollment.subject_id == subject_id)
-    else:  # prova mais proxima primeiro; sem data vai para o fim
-        stmt = stmt.order_by(Enrollment.exam_date.asc().nulls_last(), Enrollment.created_at)
+    else:  # proxima prova mais proxima primeiro; sem prova futura vai para o fim
+        nxt = next_exams_subquery(user.id, local_today(user))
+        stmt = stmt.outerjoin(nxt, nxt.c.subject_id == Enrollment.subject_id).order_by(
+            nxt.c.exam_date.asc().nulls_last(), Enrollment.created_at
+        )
     enrollment = await session.scalar(stmt.limit(1))
     if enrollment is None:
         raise HTTPException(
@@ -104,11 +109,13 @@ async def build_today(
         for m, name, qid in mistake_rows[: count["correction"]]
     ]
 
-    days_to_exam = (enrollment.exam_date - date.today()).days if enrollment.exam_date else None
+    today = local_today(user)
+    exam = await next_exam(session, user.id, sid, today)
     return TodayOut(
         subject_id=sid,
-        exam_date=enrollment.exam_date,
-        days_to_exam=days_to_exam,
+        exam_date=exam[0] if exam else None,
+        days_to_exam=(exam[0] - today).days if exam else None,
+        exam_title=exam[1] if exam else None,
         daily_minutes=enrollment.daily_minutes,
         minutes=Minutes(**minutes),
         review=review_items,

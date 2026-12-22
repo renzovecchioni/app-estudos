@@ -1,4 +1,3 @@
-from datetime import date
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,12 +29,11 @@ class TopicOut(BaseModel):
 
 
 class EnrollmentIn(BaseModel):
-    exam_date: date | None = None
+    # Campos desconhecidos (ex.: o antigo exam_date) sao ignorados.
     daily_minutes: int = Field(default=20, ge=5, le=480)
 
 
 class EnrollmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     subject_id: UUID
-    exam_date: date | None
     daily_minutes: int

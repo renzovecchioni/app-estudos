@@ -9,6 +9,7 @@ from sqlalchemy import Date, String, case, cast, distinct, exists, func, literal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.attempts.models import Attempt
+from estudos.modules.exams.service import next_exams_subquery
 from estudos.modules.learn.schemas import (
     AttemptItem,
     FirstTry,
@@ -24,6 +25,7 @@ from estudos.modules.learn.schemas import (
 from estudos.modules.questions.models import Question, SavedQuestion
 from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
+from estudos.modules.users.clock import local_today
 from estudos.modules.users.models import User
 
 
@@ -86,6 +88,9 @@ async def subject_cards(session: AsyncSession, user: User) -> list[SubjectCard]:
         ).all()
     )
 
+    nxt = next_exams_subquery(user.id, local_today(user))
+    next_exam_dates = dict((await session.execute(select(nxt.c.subject_id, nxt.c.exam_date))).all())
+
     cards = []
     for enrollment, subject in rows:
         answered, correct, mastered = attempts.get(subject.id, (0, 0, 0))
@@ -95,7 +100,7 @@ async def subject_cards(session: AsyncSession, user: User) -> list[SubjectCard]:
                 subject_id=subject.id,
                 name=subject.name,
                 is_catalog=subject.owner_id is None,
-                exam_date=enrollment.exam_date,
+                exam_date=next_exam_dates.get(subject.id),
                 daily_minutes=enrollment.daily_minutes,
                 topic_count=topic_counts.get(subject.id, 0),
                 studied_seconds=int(seconds.get(subject.id, 0)),

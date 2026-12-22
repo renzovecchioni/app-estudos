@@ -34,6 +34,7 @@ class TodayOut(BaseModel):
     subject_id: UUID
     exam_date: date | None
     days_to_exam: int | None
+    exam_title: str | None
     daily_minutes: int
     minutes: Minutes
     review: list[ReviewItem]
