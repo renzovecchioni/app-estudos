@@ -32,6 +32,10 @@ async def create_study_session(
             ended_at=body.ended_at,
             studied_seconds=body.studied_seconds,
             client_id=body.client_id,
+            method=body.method,
+            goal=body.goal,
+            planned_seconds=body.planned_seconds,
+            interruptions=body.interruptions,
         )
         .on_conflict_do_nothing(constraint="study_sessions_user_id_client_id_key")
         .returning(StudySession.id)
