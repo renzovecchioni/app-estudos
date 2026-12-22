@@ -35,6 +35,11 @@ export type StudySessionBody = {
   started_at: string;
   ended_at: string;
   studied_seconds: number;
+  method: "free" | "pomodoro" | "custom";
+  goal?: string;
+  /** Só no método personalizado. */
+  planned_seconds?: number;
+  interruptions: number;
 };
 
 /** Reenviar o mesmo `client_id` não duplica as horas (o servidor ignora o repetido). */
