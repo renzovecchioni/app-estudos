@@ -223,3 +223,27 @@ export type Streak = {
   min_seconds: number;
   min_questions: number;
 };
+
+export type SubjectLine = {
+  subject_id: string;
+  name: string;
+  studied_seconds: number;
+  answered: number;
+  correct: number;
+  accuracy: number | null;
+};
+
+export type GlobalOverview = {
+  period: OverviewPeriod;
+  studied_seconds_total: number;
+  studied_seconds_last_7d: number;
+  answered: number;
+  correct: number;
+  incorrect: number;
+  accuracy: number | null;
+  first_try: { total: number; correct: number; rate: number | null };
+  series: SubjectOverview["series"];
+  subjects: SubjectLine[];
+  /** rate nulo = nenhum registro de atividade no período */
+  goal: { goal_minutes: number; days_in_period: number; days_met: number; rate: number | null };
+};

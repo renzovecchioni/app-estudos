@@ -1,6 +1,7 @@
+import { useRouter } from "expo-router";
+
 import { useLogout } from "@/api/hooks";
 import { HojeSection } from "@/features/hoje/HojeSection";
-import { DesempenhoSection } from "@/features/voce/DesempenhoSection";
 import { GoalCard } from "@/features/voce/GoalCard";
 import { ProfileHeader } from "@/features/voce/ProfileHeader";
 import { StreakCard } from "@/features/voce/StreakCard";
@@ -9,6 +10,7 @@ import { Screen } from "@/ui/Screen";
 import { Text } from "@/ui/Text";
 
 export default function VoceScreen() {
+  const router = useRouter();
   const logout = useLogout();
   return (
     <Screen scroll>
@@ -18,7 +20,8 @@ export default function VoceScreen() {
       <StreakCard />
       <Text variant="heading">Hoje</Text>
       <HojeSection />
-      <DesempenhoSection />
+      <Button label="Provas" variant="ghost" onPress={() => router.push("/voce/provas")} />
+      <Button label="Estatísticas" variant="ghost" onPress={() => router.push("/voce/estatisticas")} />
       <Button label="Sair" variant="ghost" disabled={logout.isPending} onPress={() => logout.mutate()} />
     </Screen>
   );

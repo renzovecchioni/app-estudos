@@ -1,7 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "./client";
-import type { DayOut, Exam, ExamScope, Me, ProfilePatch, Settings, Streak } from "./types";
+import type {
+  DayOut,
+  Exam,
+  ExamScope,
+  GlobalOverview,
+  Me,
+  OverviewPeriod,
+  ProfilePatch,
+  Settings,
+  Streak,
+} from "./types";
 
 export const productivityKeys = {
   me: ["me"] as const,
@@ -73,5 +83,13 @@ export const useCalendar = (month: string, enabled = true) =>
     queryKey: productivityKeys.calendar(month),
     queryFn: () => api<DayOut[]>(`/activity/calendar?month=${month}`),
     enabled,
+    placeholderData: (previous) => previous,
+  });
+
+/** Todas as matérias matriculadas, no período escolhido. */
+export const useGlobalOverview = (period: OverviewPeriod) =>
+  useQuery({
+    queryKey: ["learn", "overview", "global", period],
+    queryFn: () => api<GlobalOverview>(`/learn/overview?period=${period}`),
     placeholderData: (previous) => previous,
   });

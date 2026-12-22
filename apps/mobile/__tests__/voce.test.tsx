@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { api } from "@/api/client";
 import VoceScreen from "@/app/(tabs)/voce/index";
 
-import { renderScreen } from "./helpers/render";
+import { renderScreen, router } from "./helpers/render";
 
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
@@ -86,38 +86,29 @@ beforeEach(() => {
 });
 
 describe("tela Você", () => {
-  test("sem dados mostra Ainda sem dados", async () => {
-    route(null);
-    await renderScreen(<VoceScreen />);
-    expect(await screen.findByText("Ainda sem dados")).toBeTruthy();
-  });
-
-  test("mostra a taxa de primeira tentativa em porcentagem", async () => {
-    route(0.75);
-    await renderScreen(<VoceScreen />);
-    expect(await screen.findByLabelText("Acerto na primeira tentativa: 75%")).toBeTruthy();
-  });
-
-  test("lista o acerto por assunto e os minutos diários", async () => {
-    route(0.75);
-    await renderScreen(<VoceScreen />);
-    expect(await screen.findByText("Probabilidade condicional")).toBeTruthy();
-    expect(await screen.findByText("20 min por dia")).toBeTruthy();
-  });
-
   test("não há interruptores decorativos de sequência de dias nem de lembretes", async () => {
     route(0.75);
     await renderScreen(<VoceScreen />);
-    await screen.findByText("Probabilidade condicional");
+    await screen.findByText("dias para a prova");
     expect(screen.queryByLabelText("Sequência de dias")).toBeNull();
     expect(screen.queryByLabelText("Lembretes")).toBeNull();
   });
 
-  test("mostra o Hoje e o desempenho na mesma tela", async () => {
+  test("mostra o Hoje e os atalhos para Provas e Estatísticas", async () => {
     route(0.75);
     await renderScreen(<VoceScreen />);
     expect(await screen.findByText("dias para a prova")).toBeTruthy();
-    expect(await screen.findByLabelText("Acerto na primeira tentativa: 75%")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Provas" }));
+    expect(router.push).toHaveBeenCalledWith("/voce/provas");
+    await fireEvent.press(screen.getByRole("button", { name: "Estatísticas" }));
+    expect(router.push).toHaveBeenCalledWith("/voce/estatisticas");
+  });
+
+  test("o desempenho por assunto saiu da tela principal", async () => {
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    await screen.findByText("dias para a prova");
+    expect(screen.queryByText("Probabilidade condicional")).toBeNull();
   });
 
   test("mostra o perfil no topo", async () => {

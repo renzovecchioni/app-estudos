@@ -13,24 +13,24 @@ import { ErrorState } from "@/ui/ErrorState";
 import { Text } from "@/ui/Text";
 import { tokens } from "@/ui/tokens";
 
-const PERIODS: { value: OverviewPeriod; label: string }[] = [
+export const PERIODS: { value: OverviewPeriod; label: string }[] = [
   { value: "week", label: "Semana" },
   { value: "month", label: "Mês" },
   { value: "all", label: "Tudo" },
 ];
 
 const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
+export const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}%`);
 
 /** Rótulo do eixo: dia da semana (7 dias), `dd/MM` (30 dias) ou `MM/AA` (meses). */
-function pointLabel(date: string, granularity: "day" | "month", total: number): string {
+export function pointLabel(date: string, granularity: "day" | "month", total: number): string {
   const [y, m, d] = date.split("-").map(Number);
   if (granularity === "month") return `${String(m).padStart(2, "0")}/${String(y % 100).padStart(2, "0")}`;
   if (total <= 7) return WEEKDAYS[new Date(y, m - 1, d).getDay()];
   return `${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+export function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.stat} accessible accessibilityLabel={`${label}: ${value}`}>
       <Text variant="heading">{value}</Text>
