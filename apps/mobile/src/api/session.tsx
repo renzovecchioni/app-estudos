@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 
 import { clearActive } from "@/lib/activeSession";
 import { clearPending } from "@/lib/pendingSessions";
+import { cancelReminder } from "@/lib/reminders";
 
 import { onSessionExpired } from "./client";
 import { tokens, type Tokens } from "./tokens";
@@ -12,8 +13,9 @@ type Session = { status: Status; signIn: (t: Tokens) => Promise<void>; signOut: 
 
 const SessionContext = createContext<Session | null>(null);
 
-/** Sessão de estudo e fila pendente são da conta que as criou: nunca podem ir para outra. */
-const forgetStudyState = () => Promise.all([clearActive(), clearPending()]);
+/** Sessão de estudo, fila pendente e lembrete são da conta que os criou: nunca podem ir para outra. */
+const forgetStudyState = () =>
+  Promise.all([clearActive(), clearPending(), cancelReminder().catch(() => {})]);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");

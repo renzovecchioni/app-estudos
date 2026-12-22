@@ -1,10 +1,13 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { BookOpen } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
-import { useSubjectCards } from "@/api/learn";
-import { validateCustomMinutes, type FocusMethod } from "@/lib/focus";
+import { activeSessionKey, useActiveSession, useSubjectCards } from "@/api/learn";
+import { clearActive, pauseAtSave } from "@/lib/activeSession";
+import { elapsedSeconds } from "@/lib/stopwatch";
+import { focusProgress, validateCustomMinutes, type FocusMethod } from "@/lib/focus";
 import { Button } from "@/ui/Button";
 import { Chip } from "@/ui/Chip";
 import { EmptyState } from "@/ui/EmptyState";
@@ -25,6 +28,8 @@ export default function FocoScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ subjectId?: string }>();
   const cards = useSubjectCards();
+  const active = useActiveSession();
+  const queryClient = useQueryClient();
   const [picked, setPicked] = useState<string | null>(null);
   const [method, setMethod] = useState<FocusMethod>("free");
   const [minutes, setMinutes] = useState("");
@@ -39,7 +44,7 @@ export default function FocoScreen() {
     );
   }
 
-  if (!cards.data) {
+  if (!cards.data || active.isPending) {
     return (
       <Screen>
         <Text>Carregando…</Text>
@@ -48,6 +53,38 @@ export default function FocoScreen() {
   }
 
   const list = cards.data;
+
+  // Uma sessão por vez: iniciar outra por cima apagaria ou duplicaria o tempo da aberta.
+  if (active.data) {
+    const snap = pauseAtSave(active.data);
+    const name = list.find((c) => c.subject_id === snap.subjectId)?.name ?? "Matéria";
+    const studied = focusProgress(snap.config, elapsedSeconds(snap.watch, snap.savedAt)).studiedSeconds;
+    return (
+      <Screen scroll>
+        <Button label="Voltar" variant="ghost" onPress={() => router.back()} />
+        <Text variant="title">Começar estudo</Text>
+        <Text variant="heading">{`Você tem uma sessão aberta · ${name} · ${Math.floor(studied / 60)} min`}</Text>
+        <Text tone="muted">Retome para continuar de onde parou, ou descarte para começar outra. O tempo descartado não é salvo.</Text>
+        <Button
+          label="Retomar sessão"
+          onPress={() =>
+            router.replace({
+              pathname: "/aprender/[subjectId]/estudar",
+              params: { subjectId: snap.subjectId, resume: "1" },
+            })
+          }
+        />
+        <Button
+          label="Descartar e começar outra"
+          variant="ghost"
+          onPress={async () => {
+            await clearActive();
+            queryClient.setQueryData(activeSessionKey, null);
+          }}
+        />
+      </Screen>
+    );
+  }
   const fromParam = list.some((c) => c.subject_id === params.subjectId) ? params.subjectId : null;
   const subjectId = picked ?? fromParam ?? null;
 

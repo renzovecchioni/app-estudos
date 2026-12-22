@@ -84,6 +84,9 @@ export default function EstudarScreen() {
   const payload = useRef<StudySessionBody | null>(null);
   // Verdadeiro quando a sessão já foi salva, enfileirada ou descartada: o snapshot não volta.
   const closed = useRef(false);
+  // Já gravei este snapshot? Daí em diante, se ele sumir ou for de outra sessão, alguém assumiu.
+  const wrote = useRef(false);
+  const [blocked, setBlocked] = useState(false);
 
   const running = watch.runningSince !== null;
   useEffect(() => {
@@ -113,6 +116,20 @@ export default function EstudarScreen() {
     };
   }
 
+  /** Grava o snapshot, a não ser que a sessão tenha sido descartada ou substituída em outro lugar. */
+  async function persist() {
+    if (closed.current) return;
+    if (wrote.current) {
+      const current = await loadActive();
+      if (!current || current.clientId !== clientId.current) {
+        closed.current = true;
+        return;
+      }
+    }
+    await saveActive(snapshotNow());
+    wrote.current = true;
+  }
+
   // Restaura a sessão que ficou aberta (pausada: o tempo com o app fechado não conta).
   useEffect(() => {
     if (params.resume !== "1") return;
@@ -122,6 +139,7 @@ export default function EstudarScreen() {
       if (snap && snap.subjectId === subjectId) {
         const paused = pauseAtSave(snap);
         clientId.current = paused.clientId;
+        wrote.current = true;
         setConfig(paused.config);
         setWatch(paused.watch);
         setInterruptions(paused.interruptions);
@@ -138,21 +156,19 @@ export default function EstudarScreen() {
   // Grava a cada mudança de estado e a cada 15 s com o relógio correndo; ao sair da tela
   // com a sessão aberta grava de novo, para o banner da aba Aprender mostrar o que foi feito.
   useEffect(() => {
-    if (started && !closed.current) void saveActive(snapshotNow());
+    if (started) void persist();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watch, interruptions, started, finished]);
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => {
-      if (!closed.current) void saveActive(snapshotNow());
-    }, SNAPSHOT_EVERY_MS);
+    const id = setInterval(() => void persist(), SNAPSHOT_EVERY_MS);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running]);
   useEffect(
     () => () => {
-      const open = live.current.watch.startedAt !== null && !closed.current;
-      const done = open ? saveActive(snapshotNow()) : Promise.resolve();
+      const open = live.current.watch.startedAt !== null;
+      const done = open ? persist() : Promise.resolve();
       void done.then(() => queryClient.invalidateQueries({ queryKey: activeSessionKey }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -203,7 +219,13 @@ export default function EstudarScreen() {
     if (running && progress.phase === "done") setWatch((w) => pause(w, Date.now()));
   }, [running, progress.phase]);
 
-  function begin() {
+  async function begin() {
+    // Outra sessão aberta (de outra tela ou de antes de fechar o app) não pode ser sobrescrita.
+    const other = await loadActive();
+    if (other) {
+      setBlocked(true);
+      return;
+    }
     clientId.current = newClientId();
     setWatch((w) => start(w, Date.now()));
   }
@@ -342,6 +364,9 @@ export default function EstudarScreen() {
         </View>
       )}
       <ErrorText>{error}</ErrorText>
+      <ErrorText>
+        {blocked && !started ? "Você tem outra sessão aberta. Retome ou descarte pela aba Aprender." : null}
+      </ErrorText>
       {canDefer && error ? <Button label="Salvar depois" variant="ghost" onPress={saveLater} /> : null}
       <Text variant="caption">Este modo não bloqueia outros aplicativos neste aparelho.</Text>
       <Text variant="caption">Se o app fechar, você poderá retomar de onde parou.</Text>

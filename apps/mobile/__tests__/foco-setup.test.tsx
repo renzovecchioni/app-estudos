@@ -1,6 +1,9 @@
 import { fireEvent, screen } from "@testing-library/react-native";
 
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
 import { api } from "@/api/client";
+import { loadActive, saveActive, type ActiveSnapshot } from "@/lib/activeSession";
 import type { SubjectCard } from "@/api/types";
 import FocoScreen from "@/app/(tabs)/aprender/foco";
 import AprenderScreen from "@/app/(tabs)/aprender/index";
@@ -37,7 +40,8 @@ const card = (id: string, name: string): SubjectCard => ({
 
 let cards: SubjectCard[];
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear();
   jest.clearAllMocks();
   mockParams = {};
   cards = [card("s-fis", "Física"), card("s-mat", "Matemática")];
@@ -138,4 +142,34 @@ test("o botão Começar estudo da aba Aprender abre a configuração", async () 
   await renderScreen(<AprenderScreen />);
   await fireEvent.press(await screen.findByRole("button", { name: "Começar estudo" }));
   expect(router.push).toHaveBeenCalledWith("/aprender/foco");
+});
+
+const open: ActiveSnapshot = {
+  subjectId: "s-fis",
+  config: { method: "free", plannedSeconds: null, goal: "" },
+  watch: { startedAt: 1_000, runningSince: null, accumulatedMs: 2_400_000 },
+  clientId: "33333333-3333-4333-8333-333333333333",
+  interruptions: 0,
+  savedAt: 5_000,
+};
+
+test("com uma sessão aberta não deixa iniciar outra: oferece retomar ou descartar", async () => {
+  await saveActive(open);
+  await renderScreen(<FocoScreen />);
+  expect(await screen.findByText("Você tem uma sessão aberta · Física · 40 min")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Iniciar" })).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Retomar sessão" }));
+  expect(router.replace).toHaveBeenCalledWith({
+    pathname: "/aprender/[subjectId]/estudar",
+    params: { subjectId: "s-fis", resume: "1" },
+  });
+  expect(await loadActive()).not.toBeNull();
+});
+
+test("Descartar e começar outra apaga a aberta e libera o formulário", async () => {
+  await saveActive(open);
+  await renderScreen(<FocoScreen />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Descartar e começar outra" }));
+  expect(await screen.findByRole("button", { name: "Iniciar" })).toBeTruthy();
+  expect(await loadActive()).toBeNull();
 });

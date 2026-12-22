@@ -33,7 +33,13 @@ export function useUpdateProfile() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (patch: ProfilePatch) => api<Me>("/me", { method: "PATCH", body: patch }),
-    onSuccess: (me) => queryClient.setQueryData(productivityKeys.me, me),
+    onSuccess: (me, patch) => {
+      queryClient.setQueryData(productivityKeys.me, me);
+      // O fuso define o dia local: Hoje, meta, sequência e estatísticas precisam ser refeitos.
+      if (patch.timezone !== undefined) {
+        for (const key of ["today", "activity", "learn"]) queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    },
   });
 }
 

@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 
 import { ApiError, api } from "@/api/client";
@@ -29,7 +30,8 @@ async function elapse(ms: number) {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear(); // sem snapshot de outro teste
   jest.useFakeTimers();
   apiMock.mockReset();
   router.back.mockReset();

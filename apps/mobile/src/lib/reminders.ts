@@ -55,3 +55,6 @@ export async function syncReminder(enabled: boolean, time: string, goalMinutes: 
     },
   });
 }
+
+/** Troca ou saída da conta: o lembrete (e a meta citada nele) é da conta anterior e não pode seguir tocando. */
+export const cancelReminder = (): Promise<void> => syncReminder(false, "", 0);

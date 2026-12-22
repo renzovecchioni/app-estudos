@@ -7,7 +7,8 @@ import { useSession } from "@/api/session";
 import type { SubjectCard } from "@/api/types";
 import EstudarScreen from "@/app/(tabs)/aprender/[subjectId]/estudar";
 import AprenderScreen from "@/app/(tabs)/aprender/index";
-import { loadActive, saveActive, type ActiveSnapshot } from "@/lib/activeSession";
+import { clearActive, loadActive, saveActive, type ActiveSnapshot } from "@/lib/activeSession";
+import { cancelReminder } from "@/lib/reminders";
 import { enqueue, loadPending } from "@/lib/pendingSessions";
 
 import { renderScreen, router } from "./helpers/render";
@@ -23,7 +24,7 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: async () => {},
 }));
 jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
-jest.mock("@/lib/reminders", () => ({ setFocusActive: jest.fn() }));
+jest.mock("@/lib/reminders", () => ({ setFocusActive: jest.fn(), cancelReminder: jest.fn(async () => {}) }));
 jest.mock("expo-keep-awake", () => ({
   activateKeepAwakeAsync: jest.fn(async () => {}),
   deactivateKeepAwake: jest.fn(async () => {}),
@@ -136,6 +137,26 @@ describe("tela de estudo", () => {
     expect(screen.getByText("00:00")).toBeTruthy();
   });
 
+  test("não inicia quando já existe outra sessão aberta (outro client_id)", async () => {
+    await saveActive(snapshot({ clientId: "44444444-4444-4444-8444-444444444444" }));
+    await renderScreen(<EstudarScreen />);
+    await press("Iniciar");
+    await act(async () => {});
+    expect(screen.getByText("Você tem outra sessão aberta. Retome ou descarte pela aba Aprender.")).toBeTruthy();
+    expect(screen.queryByLabelText("Pausar")).toBeNull();
+    expect((await loadActive())?.clientId).toBe("44444444-4444-4444-8444-444444444444");
+  });
+
+  test("se a sessão foi descartada em outro lugar, esta tela para de regravar o snapshot", async () => {
+    await renderScreen(<EstudarScreen />);
+    await press("Iniciar");
+    await elapse(16_000);
+    expect(await loadActive()).not.toBeNull();
+    await clearActive(); // descartada pelo banner ou pela tela de foco
+    await elapse(31_000);
+    expect(await loadActive()).toBeNull();
+  });
+
   test("avisa que dá para retomar se o app fechar", async () => {
     await renderScreen(<EstudarScreen />);
     expect(screen.getByText("Se o app fechar, você poderá retomar de onde parou.")).toBeTruthy();
@@ -214,5 +235,12 @@ describe("troca de conta", () => {
     await act(async () => {});
     expect(await loadActive()).toBeNull();
     expect(await loadPending()).toEqual([]);
+  });
+
+  test.each([["sair"], ["entrar"]])("%s cancela o lembrete diário agendado da conta anterior", async (button) => {
+    await renderScreen(<Probe tokens={tokens} />);
+    await fireEvent.press(screen.getByText(button));
+    await act(async () => {});
+    expect(cancelReminder).toHaveBeenCalled();
   });
 });

@@ -155,6 +155,22 @@ test("Usar o fuso deste aparelho envia o fuso do Intl", async () => {
   spy.mockRestore();
 });
 
+test("trocar o fuso refaz o que depende do dia local (Hoje, atividade, estatísticas)", async () => {
+  const spy = jest.spyOn(Intl, "DateTimeFormat").mockImplementation(
+    () => ({ resolvedOptions: () => ({ timeZone: "Europe/Lisbon" }) }) as Intl.DateTimeFormat,
+  );
+  const { client } = await renderScreen(<ConfiguracoesScreen />);
+  const invalidate = jest.spyOn(client, "invalidateQueries");
+  await screen.findByText("Fuso atual: America/Sao_Paulo");
+  await fireEvent.press(screen.getByRole("button", { name: "Usar o fuso deste aparelho" }));
+  await waitFor(() => expect(patches("/me")).toHaveLength(1));
+  await waitFor(() => {
+    const keys = invalidate.mock.calls.map(([f]) => JSON.stringify((f as { queryKey: unknown }).queryKey));
+    expect(keys).toEqual(expect.arrayContaining(['["today"]', '["activity"]', '["learn"]']));
+  });
+  spy.mockRestore();
+});
+
 test("falha ao carregar oferece tentar de novo", async () => {
   apiMock.mockRejectedValue(new ApiError(0, "Sem conexão", true));
   await renderScreen(<ConfiguracoesScreen />);

@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, screen } from "@testing-library/react-native";
 import { AppState, Vibration } from "react-native";
 
@@ -48,7 +49,8 @@ async function appState(...states: string[]) {
 }
 const press = (label: string) => fireEvent.press(screen.getByLabelText(label));
 
-beforeEach(() => {
+beforeEach(async () => {
+  await AsyncStorage.clear(); // sem snapshot de outro teste
   jest.useFakeTimers();
   jest.clearAllMocks();
   mockParams = { subjectId: "s-fis" };
