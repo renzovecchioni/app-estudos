@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
+from estudos.modules.activity.router import router as activity_router
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
 from estudos.modules.exams.router import router as exams_router
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
         materials_router,
         settings_router,
         exams_router,
+        activity_router,
     ):
         app.include_router(router)
     return app
