@@ -11,6 +11,7 @@ from estudos.modules.learn.router import router as learn_router
 from estudos.modules.materials.router import router as materials_router
 from estudos.modules.mistakes.router import router as mistakes_router
 from estudos.modules.questions.router import router as questions_router
+from estudos.modules.settings.router import router as settings_router
 from estudos.modules.stats.router import router as stats_router
 from estudos.modules.study.router import router as study_router
 from estudos.modules.subjects.router import router as subjects_router
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
         learn_router,
         files_router,
         materials_router,
+        settings_router,
     ):
         app.include_router(router)
     return app
