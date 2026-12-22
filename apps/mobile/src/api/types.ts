@@ -168,3 +168,19 @@ export type Flashcard = {
   back: string;
   created_at: string;
 };
+
+export type Me = {
+  id: string;
+  email: string;
+  birth_date: string | null;
+  username: string | null;
+  display_name: string | null;
+  bio: string | null;
+  timezone: string;
+  profile_visibility: "private" | "followers" | "public";
+  is_restricted_minor: boolean;
+};
+
+export type ProfilePatch = Partial<
+  Pick<Me, "username" | "display_name" | "bio" | "birth_date">
+>;

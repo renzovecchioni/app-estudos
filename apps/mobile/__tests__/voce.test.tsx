@@ -40,9 +40,22 @@ const todayData = {
   correction: [],
 };
 
+const meData = {
+  id: "u1",
+  email: "ana@example.com",
+  birth_date: null,
+  username: "ana_s",
+  display_name: "Ana Souza",
+  bio: null,
+  timezone: "America/Sao_Paulo",
+  profile_visibility: "private",
+  is_restricted_minor: true,
+};
+
 function route(rate: number | null) {
   apiMock.mockImplementation(async (path: string, opts?: { method?: string }) => {
     if (path.startsWith("/today")) return todayData;
+    if (path === "/me") return meData;
     if (path === "/subjects") return [{ id: "s1", name: "Matemática", is_catalog: true }];
     if (path === "/stats/first-try-rate") return { total: rate === null ? 0 : 8, correct: 6, rate };
     if (path === "/stats/topics") return [stat];
@@ -92,6 +105,13 @@ describe("tela Você", () => {
     expect(await screen.findByLabelText("Acerto na primeira tentativa: 75%")).toBeTruthy();
   });
 
+  test("mostra o perfil no topo", async () => {
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    expect(await screen.findByText("Ana Souza")).toBeTruthy();
+    expect(screen.getByText("@ana_s")).toBeTruthy();
+  });
+
   test("Sair chama POST /auth/logout e limpa os tokens", async () => {
     route(0.75);
     await renderScreen(<VoceScreen />);
@@ -108,6 +128,7 @@ describe("tela Você", () => {
   test("Sair limpa os tokens mesmo se a chamada de logout falhar", async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path === "/auth/logout") throw new Error("sem rede");
+      if (path === "/me") return meData;
       if (path.startsWith("/today")) return todayData;
       if (path === "/stats/first-try-rate") return { total: 0, correct: 0, rate: null };
       return [];
