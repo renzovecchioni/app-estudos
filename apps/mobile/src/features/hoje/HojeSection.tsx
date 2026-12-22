@@ -108,6 +108,11 @@ export function HojeSection() {
       </View>
 
       <Button
+        label="Estudar com cronômetro"
+        variant="ghost"
+        onPress={() => router.push({ pathname: "/aprender/foco", params: { subjectId: t.subject_id } })}
+      />
+      <Button
         label="Redistribuir"
         variant="ghost"
         onPress={() => redistribute.mutate()}

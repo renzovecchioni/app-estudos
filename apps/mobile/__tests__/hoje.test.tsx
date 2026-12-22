@@ -155,3 +155,12 @@ test("no tema escuro a contagem sobre o cartão azul continua escura", async () 
   const days = await screen.findByText("5");
   expect(StyleSheet.flatten(days.props.style).color).toBe("#111111");
 });
+
+test("Estudar com cronômetro abre a configuração com a matéria do dia", async () => {
+  await renderScreen(<HojeSection />);
+  await fireEvent.press(await screen.findByRole("button", { name: "Estudar com cronômetro" }));
+  expect(router.push).toHaveBeenCalledWith({
+    pathname: "/aprender/foco",
+    params: { subjectId: "s-prob" },
+  });
+});

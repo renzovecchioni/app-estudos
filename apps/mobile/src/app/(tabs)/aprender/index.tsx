@@ -49,6 +49,7 @@ export default function AprenderScreen() {
           <Plus size={24} color={colors.inverse} />
         </Pressable>
       </View>
+      <Button label="Começar estudo" onPress={() => router.push("/aprender/foco")} />
       <Button label="Caderno de erros" variant="ghost" onPress={() => router.push("/aprender/erros")} />
       {cards.data && cards.data.length === 0 ? (
         <EmptyState

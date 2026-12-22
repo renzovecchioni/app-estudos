@@ -26,7 +26,7 @@ export default function SubjectDashboardScreen() {
       <Button
         label="Começar estudo"
         onPress={() =>
-          router.push({ pathname: "/aprender/[subjectId]/estudar", params: { subjectId } })
+          router.push({ pathname: "/aprender/foco", params: { subjectId } })
         }
       />
       <SegmentedControl
