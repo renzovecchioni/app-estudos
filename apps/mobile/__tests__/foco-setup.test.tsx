@@ -71,7 +71,7 @@ test("a matéria vinda do parâmetro já está escolhida", async () => {
 test("sem parâmetro é preciso escolher a matéria antes de iniciar", async () => {
   await renderScreen(<FocoScreen />);
   expect((await screen.findByRole("button", { name: "Iniciar" })).props.accessibilityState.disabled).toBe(true);
-  await fireEvent.press(screen.getByRole("button", { name: "Física" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Física" }));
   await start();
   expect(router.push).toHaveBeenCalledWith({
     pathname: "/aprender/[subjectId]/estudar",

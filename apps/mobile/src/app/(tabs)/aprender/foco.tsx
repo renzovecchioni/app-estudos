@@ -39,7 +39,15 @@ export default function FocoScreen() {
     );
   }
 
-  const list = cards.data ?? [];
+  if (!cards.data) {
+    return (
+      <Screen>
+        <Text>Carregando…</Text>
+      </Screen>
+    );
+  }
+
+  const list = cards.data;
   const fromParam = list.some((c) => c.subject_id === params.subjectId) ? params.subjectId : null;
   const subjectId = picked ?? fromParam ?? null;
 
@@ -65,7 +73,7 @@ export default function FocoScreen() {
       <Button label="Voltar" variant="ghost" onPress={() => router.back()} />
       <Text variant="title">Começar estudo</Text>
 
-      {cards.data && list.length === 0 ? (
+      {list.length === 0 ? (
         <>
           <EmptyState
             icon={BookOpen}
@@ -131,7 +139,7 @@ export default function FocoScreen() {
           </Text>
 
           <ErrorText>{error}</ErrorText>
-          <Button label="Iniciar" disabled={!subjectId || cards.isPending} onPress={begin} />
+          <Button label="Iniciar" disabled={!subjectId} onPress={begin} />
         </>
       )}
     </Screen>
