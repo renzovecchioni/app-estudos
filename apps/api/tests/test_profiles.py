@@ -225,6 +225,60 @@ async def test_counts_match_the_lists(client):
     assert (await get_profile(client, bia, "bia")).json()["followers_count"] == 3  # + shy, blocked
 
 
+async def counts(client, viewer: dict, username: str) -> tuple[int, int]:
+    body = (await get_profile(client, viewer, username)).json()
+    return body["followers_count"], body["following_count"]
+
+
+@pytest.mark.parametrize("viewer_kind", ["stranger", "pending"])
+async def test_counts_do_not_reveal_links_to_who_cannot_see_the_lists(client, viewer_kind):
+    """Quem nao ve as listas nao pode descobrir vinculos bloqueando e relendo o contador."""
+    t = await make_user(client, "tee", "followers")
+    viewer = await make_user(client, "viewer", "public")
+    fan = await make_user(client, "fan", "public")  # segue `tt`
+    idol = await make_user(client, "idol", "public")  # `tt` segue
+    await follow(client, fan, "tee")
+    await accept(client, t, fan)
+    await follow(client, t, "idol")
+    if viewer_kind == "pending":
+        await follow(client, viewer, "tee")  # pedido pendente: ainda nao ve as listas
+    assert (await client.get("/profiles/tee/followers", headers=auth(viewer))).status_code == 404
+    before = await counts(client, viewer, "tee")
+    assert before == (1, 1)
+    for other in (fan, idol):
+        r = await client.put(f"/blocks/{other['id']}", headers=auth(viewer))
+        assert r.status_code == 204
+    assert await counts(client, viewer, "tee") == before
+    # Quem e bloqueado PELO alvo do contador tambem nao muda nada para o visitante.
+    assert (await client.put(f"/blocks/{viewer['id']}", headers=auth(idol))).status_code == 204
+    assert await counts(client, viewer, "tee") == before
+
+
+async def test_accepted_follower_counts_match_lists_after_block(client):
+    t = await make_user(client, "tee", "followers")
+    viewer = await make_user(client, "viewer", "public")
+    fan = await make_user(client, "fan", "public")
+    idol = await make_user(client, "idol", "public")
+    for who in (viewer, fan):
+        await follow(client, who, "tee")
+        await accept(client, t, who)
+    await follow(client, t, "idol")
+    assert await counts(client, viewer, "tee") == (2, 1)
+    for other in (fan, idol):
+        assert (await client.put(f"/blocks/{other['id']}", headers=auth(viewer))).status_code == 204
+    followers = (await client.get("/profiles/tee/followers", headers=auth(viewer))).json()
+    following = (await client.get("/profiles/tee/following", headers=auth(viewer))).json()
+    assert await counts(client, viewer, "tee") == (len(followers["items"]), len(following["items"]))
+    assert await counts(client, viewer, "tee") == (1, 0)
+    # O dono continua vendo o total das proprias listas.
+    own_followers = (await client.get("/profiles/tee/followers", headers=auth(t))).json()
+    own_following = (await client.get("/profiles/tee/following", headers=auth(t))).json()
+    assert await counts(client, t, "tee") == (
+        len(own_followers["items"]),
+        len(own_following["items"]),
+    )
+
+
 # --- interesses -----------------------------------------------------------------------------
 
 
@@ -345,11 +399,16 @@ async def test_avatar_of_other_users_file_is_404(client):
 
 @pytest.mark.parametrize("birth_date", [MINOR, None])
 async def test_avatar_cleared_when_birth_date_makes_user_minor(client, birth_date):
-    ana, _ = await with_avatar(client, "ana")
+    ana, file_id = await with_avatar(client, "ana")
     r = await client.patch("/me", json={"birth_date": birth_date}, headers=auth(ana))
     assert r.status_code == 200, r.text
     assert r.json()["avatar_file_id"] is None
     assert r.json()["profile_visibility"] == "private"
+    # Outra requisicao: a limpeza foi gravada, e a foto antiga nao e legivel por terceiros.
+    me = (await client.get("/me", headers=auth(ana))).json()
+    assert me["avatar_file_id"] is None
+    viewer = await make_user(client, "viewer")
+    assert_not_found(await link(client, viewer, file_id), FILE_NOT_FOUND)
 
 
 async def test_avatar_kept_when_adult_edits_profile(client):

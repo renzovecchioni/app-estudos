@@ -230,13 +230,34 @@ async def _visible_target(session: AsyncSession, viewer: User, username: str) ->
     return target
 
 
+async def _lists_visible(session: AsyncSession, viewer: User, target: User) -> bool:
+    """Se o visitante ve as listas de seguidores/seguindo de um perfil cujo cabecalho ele ve:
+    o dono, perfil publico, ou seguidor aceito de perfil `followers`."""
+    if target.id == viewer.id or target.profile_visibility == "public":
+        return True
+    accepted = await session.scalar(
+        select(Follow.follower_id).where(
+            Follow.follower_id == viewer.id,
+            Follow.followee_id == target.id,
+            Follow.status == "accepted",
+        )
+    )
+    return accepted is not None
+
+
 async def _connections_query(
     session: AsyncSession,
     viewer: User,
     target: User,
     direction: Literal["followers", "following"],
+    *,
+    apply_viewer_blocks: bool = True,
 ):
-    """Vinculos aceitos de `target` que o visitante pode ver. Base das listas e dos contadores."""
+    """Vinculos aceitos de `target` que o visitante pode ver. Base das listas e dos contadores.
+
+    Sem `apply_viewer_blocks` a contagem nao depende de quem ve: quem nao ve as listas nao pode
+    descobrir vinculos bloqueando alguem e comparando o contador.
+    """
     if direction == "followers":
         owner_col, other_col = Follow.followee_id, Follow.follower_id
     else:
@@ -250,9 +271,10 @@ async def _connections_query(
         # Perfil privado nao aparece nas listas dos outros; o dono ve todos os seus vinculos
         # (senao nao poderia ver nem bloquear quem o segue e ficou privado depois).
         query = query.where(User.profile_visibility != "private")
-    hidden = await blocked_ids(session, viewer.id)
-    if hidden:
-        query = query.where(User.id.not_in(hidden))
+    if apply_viewer_blocks:
+        hidden = await blocked_ids(session, viewer.id)
+        if hidden:
+            query = query.where(User.id.not_in(hidden))
     return query
 
 
@@ -261,8 +283,13 @@ async def _count_connections(
     viewer: User,
     target: User,
     direction: Literal["followers", "following"],
+    *,
+    lists_visible: bool,
 ) -> int:
-    query = await _connections_query(session, viewer, target, direction)
+    """Quem ve as listas recebe o tamanho delas; os outros, um total igual para todo visitante."""
+    query = await _connections_query(
+        session, viewer, target, direction, apply_viewer_blocks=lists_visible
+    )
     return await session.scalar(select(func.count()).select_from(query.subquery()))
 
 
@@ -276,16 +303,8 @@ async def list_connections(
 ) -> tuple[list[User], str | None]:
     """Seguidores ou seguindo de um perfil visivel ao visitante, so vinculos aceitos."""
     target = await _visible_target(session, viewer, username)
-    if target.profile_visibility == "followers" and target.id != viewer.id:
-        accepted = await session.scalar(
-            select(Follow.follower_id).where(
-                Follow.follower_id == viewer.id,
-                Follow.followee_id == target.id,
-                Follow.status == "accepted",
-            )
-        )
-        if accepted is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
+    if not await _lists_visible(session, viewer, target):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
 
     query = await _connections_query(session, viewer, target, direction)
     if cursor is not None:
@@ -326,6 +345,7 @@ async def public_profile(session: AsyncSession, viewer: User, username: str) -> 
             )
             is not None
         )
+    lists_visible = await _lists_visible(session, viewer, target)
     return {
         "id": target.id,
         "username": target.username,
@@ -333,8 +353,12 @@ async def public_profile(session: AsyncSession, viewer: User, username: str) -> 
         "bio": target.bio,
         "avatar_file_id": target.avatar_file_id,
         "interests": target.interests,
-        "followers_count": await _count_connections(session, viewer, target, "followers"),
-        "following_count": await _count_connections(session, viewer, target, "following"),
+        "followers_count": await _count_connections(
+            session, viewer, target, "followers", lists_visible=lists_visible
+        ),
+        "following_count": await _count_connections(
+            session, viewer, target, "following", lists_visible=lists_visible
+        ),
         "relationship": {
             "following": following,
             "follows_me": follows_me,
