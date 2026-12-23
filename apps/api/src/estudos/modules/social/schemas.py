@@ -177,3 +177,11 @@ class PostOut(BaseModel):
 class PostPage(BaseModel):
     items: list[PostOut]
     next_cursor: str | None
+
+
+class FeedPage(BaseModel):
+    """Pagina do feed: `following` usa `next_cursor`; `for_you` usa `next_page` (0 a 4)."""
+
+    items: list[PostOut]
+    next_cursor: str | None = None
+    next_page: int | None = None

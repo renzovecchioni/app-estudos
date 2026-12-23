@@ -169,7 +169,8 @@ async def delete_post(session: AsyncSession, user: User, post_id: UUID) -> None:
 # --- leitura ------------------------------------------------------------------------------
 
 
-def _count(model, *conditions):
+def post_counter(model, *conditions):
+    """Subconsulta escalar: quantas linhas de `model` apontam para o `Post` da consulta externa."""
     return (
         select(func.count())
         .select_from(model)
@@ -232,11 +233,11 @@ async def build_post_outs(
             Subject.name.label("subject_name"),
             Topic.id.label("topic_id"),
             Topic.name.label("topic_name"),
-            _count(PostSupport).label("support_count"),
-            _count(Comment, Comment.deleted_at.is_(None), Comment.hidden_at.is_(None)).label(
+            post_counter(PostSupport).label("support_count"),
+            post_counter(Comment, Comment.deleted_at.is_(None), Comment.hidden_at.is_(None)).label(
                 "comment_count"
             ),
-            _count(PostAnswer).label("answer_count"),
+            post_counter(PostAnswer).label("answer_count"),
             _mine(PostSupport, viewer).label("supported_by_me"),
             _mine(SavedPost, viewer).label("saved_by_me"),
             my_answer.label("my_answer"),

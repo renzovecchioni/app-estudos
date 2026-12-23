@@ -4,9 +4,9 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import event, insert, update
+from sqlalchemy import insert, update
 
-from estudos.core.db import SessionLocal, engine
+from estudos.core.db import SessionLocal
 from estudos.modules.files.models import File
 from estudos.modules.profiles.models import Follow
 from estudos.modules.social.models import (
@@ -20,6 +20,7 @@ from estudos.modules.social.models import (
 from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.users.models import User
 from tests.conftest import auth
+from tests.queries import count_queries
 from tests.test_follows import MINOR, make_user
 from tests.test_posts_create import POST_OUT_KEYS, QUESTION, publish, upload
 
@@ -461,20 +462,6 @@ async def seed_rich_posts(author_id: str, n: int, viewer_id: str, offset: int = 
         ):
             await s.execute(insert(model), rows)
         await s.commit()
-
-
-async def count_queries(coro) -> tuple[int, object]:
-    statements: list[str] = []
-
-    def on_execute(conn, cursor, statement, *args):
-        statements.append(statement)
-
-    event.listen(engine.sync_engine, "before_cursor_execute", on_execute)
-    try:
-        result = await coro
-    finally:
-        event.remove(engine.sync_engine, "before_cursor_execute", on_execute)
-    return len(statements), result
 
 
 async def _measured_listing(client, viewer) -> tuple[int, int]:
