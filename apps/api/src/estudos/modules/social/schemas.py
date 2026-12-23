@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictInt,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -202,3 +203,55 @@ class FeedPage(BaseModel):
     items: list[PostOut]
     next_cursor: str | None = None
     next_page: int | None = None
+
+
+# --- comentarios ----------------------------------------------------------------------------
+
+MAX_COMMENT = 2000
+CommentMark = Literal["helpful", "accepted"]
+# `removido`: apagado (so aparece se tiver respostas visiveis; sem autor nem texto);
+# `em_analise`: oculto pela moderacao, visto so pelo proprio autor.
+CommentStatus = Literal["visible", "removido", "em_analise"]
+
+
+class CommentIn(BaseModel):
+    """Corpo de 1 a 2000 caracteres DEPOIS de tirar os espacos das pontas; texto puro."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_COMMENT),
+        AfterValidator(_no_nul),
+    ]
+    parent_id: UUID | None = None
+
+
+class MarkIn(BaseModel):
+    """`null` limpa a marca."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mark: CommentMark | None
+
+
+class CommentOut(BaseModel):
+    id: UUID
+    post_id: UUID
+    parent_id: UUID | None
+    author: AuthorOut | None  # None quando o comentario foi removido
+    body: str | None  # None quando o comentario foi removido
+    mark: CommentMark | None
+    status: CommentStatus
+    created_at: datetime
+
+
+class CommentThread(CommentOut):
+    """Comentario de topo com as respostas (um nivel so), da mais antiga a mais nova."""
+
+    replies: list[CommentOut]
+
+
+class CommentPage(BaseModel):
+    items: list[CommentThread]
+    next_cursor: str | None

@@ -111,15 +111,23 @@ async def _target_by_username(session: AsyncSession, username: str) -> User | No
     return await session.scalar(select(User).where(User.username == username.strip().lower()))
 
 
+def require_participation(user: User, action: str) -> None:
+    """403 se o PROPRIO usuario nao participa da rede (menor restrito ou sem username).
+
+    Fonte unica da mensagem de seguir e de comentar; `action` e o verbo ("seguir", "comentar").
+    """
+    if not policy.can_participate(user.birth_date, user.username):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"Informe seu nome de usuario e sua data de nascimento (18 anos ou mais) para {action}",
+        )
+
+
 async def follow(
     session: AsyncSession, follower: User, username: str
 ) -> Literal["accepted", "pending"]:
     """Segue (idempotente: repetir devolve o estado atual). Recusas viram 404, sem revelar nada."""
-    if not policy.can_participate(follower.birth_date, follower.username):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Informe seu nome de usuario e sua data de nascimento (18 anos ou mais) para seguir",
-        )
+    require_participation(follower, "seguir")
     not_found = HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
     target = await _target_by_username(session, username)
     if target is None:

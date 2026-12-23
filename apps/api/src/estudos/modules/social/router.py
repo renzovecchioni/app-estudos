@@ -6,11 +6,15 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.modules.profiles.service import visible_profile
-from estudos.modules.social import feed, service
+from estudos.modules.social import comments, feed, service
 from estudos.modules.social.schemas import (
     AnswerIn,
     AnswerOut,
+    CommentIn,
+    CommentOut,
+    CommentPage,
     FeedPage,
+    MarkIn,
     PostIn,
     PostOut,
     PostPage,
@@ -21,6 +25,7 @@ posts_router = APIRouter(prefix="/posts", tags=["posts"])
 profile_posts_router = APIRouter(prefix="/profiles", tags=["posts"])
 feed_router = APIRouter(prefix="/feed", tags=["feed"])
 saved_router = APIRouter(prefix="/saved-posts", tags=["posts"])
+comments_router = APIRouter(prefix="/comments", tags=["comments"])
 
 
 @posts_router.post(
@@ -83,6 +88,41 @@ async def answer_post(post_id: UUID, body: AnswerIn, user: CurrentUser, session:
     return await service.answer_question(session, user, post_id, body.choice_index)
 
 
+@posts_router.get("/{post_id}/comments", response_model=CommentPage)
+async def list_post_comments(
+    post_id: UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+):
+    """Comentarios de topo, do mais antigo ao mais novo, cada um com as respostas."""
+    return await comments.list_comments(session, user, post_id, cursor)
+
+
+@posts_router.post(
+    "/{post_id}/comments",
+    response_model=CommentOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("comment", 20, 60))],
+)
+async def create_post_comment(
+    post_id: UUID, body: CommentIn, user: CurrentUser, session: SessionDep
+):
+    return await comments.create_comment(session, user, post_id, body)
+
+
+@comments_router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_comment(comment_id: UUID, user: CurrentUser, session: SessionDep):
+    await comments.delete_comment(session, user, comment_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@comments_router.put("/{comment_id}/mark", response_model=CommentOut)
+async def mark_comment(comment_id: UUID, body: MarkIn, user: CurrentUser, session: SessionDep):
+    """Duvida: so o autor do post marca `helpful` (varias) ou `accepted` (uma por post)."""
+    return await comments.mark_comment(session, user, comment_id, body.mark)
+
+
 @saved_router.get("", response_model=FeedPage)
 async def list_saved_posts(
     user: CurrentUser,
@@ -122,3 +162,4 @@ router.include_router(posts_router)
 router.include_router(profile_posts_router)
 router.include_router(feed_router)
 router.include_router(saved_router)
+router.include_router(comments_router)

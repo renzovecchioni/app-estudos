@@ -22,6 +22,9 @@ POST_ROUTES: list[PostRoute] = [
     ("PUT", "/posts/{post_id}/saved", None),
     ("DELETE", "/posts/{post_id}/saved", None),
     ("POST", "/posts/{post_id}/answer", {"choice_index": 0}),
+    # Comentarios: ler e comentar exigem o post visivel (criar tambem exige participar da rede).
+    ("GET", "/posts/{post_id}/comments", None),
+    ("POST", "/posts/{post_id}/comments", {"body": "oi"}),
 ]
 
 
