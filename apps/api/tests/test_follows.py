@@ -377,8 +377,10 @@ async def test_lists_exclude_blocked_and_minors(client):
     for who in (blocked, blocker, kid, okay):
         await put_follow(client, who, "bia")
     # Quem virou menor depois de seguir e quem ficou sem username somem; Bia ainda os segue.
-    await client.patch("/me", json={"birth_date": MINOR}, headers=auth(kid))
+    # Data de nascimento direto no banco: o PATCH /me forcaria o perfil de volta a privado e o
+    # filtro de perfil privado excluiria o `kid` sozinho, sem provar o `_participant_filter`.
     async with SessionLocal() as s:
+        (await s.get(User, UUID(kid["id"]))).birth_date = date.fromisoformat(MINOR)
         s.add(
             Follow(follower_id=UUID(nameless["id"]), followee_id=UUID(bia["id"]), status="accepted")
         )
@@ -473,12 +475,13 @@ async def test_requires_login(client):
         assert (await client.request(method, path)).status_code == 401, (method, path)
 
 
-async def test_lists_exclude_private_profiles(client):
+async def test_lists_exclude_private_profiles_for_other_viewers(client):
     bia = await make_user(client, "bia", "public")
     quiet = await make_user(client, "quiet", "private")
     open_ = await make_user(client, "openp", "public")
     circle = await make_user(client, "circle", "followers")
     turned = await make_user(client, "turned", "public")
+    stranger = await make_user(client, "stranger", "public")
     # Perfil privado de adulto pode seguir (o seguimento nao exige perfil publico).
     for who in (quiet, open_, circle, turned):
         assert (await put_follow(client, who, "bia")).status_code == 200
@@ -486,7 +489,33 @@ async def test_lists_exclude_private_profiles(client):
     await put_follow(client, bia, "openp")
     await put_follow(client, bia, "turned")
     await client.patch("/me", json={"profile_visibility": "private"}, headers=auth(turned))
-    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    r = await client.get("/profiles/bia/followers", headers=auth(stranger))
     assert {p["username"] for p in r.json()["items"]} == {"openp", "circle"}
-    r = await client.get("/profiles/bia/following", headers=auth(bia))
+    r = await client.get("/profiles/bia/following", headers=auth(stranger))
     assert [p["username"] for p in r.json()["items"]] == ["openp"]
+
+
+async def test_owner_sees_followers_who_turned_private_and_can_block_them(client):
+    bia = await make_user(client, "bia", "public")
+    quiet = await make_user(client, "quiet", "private")
+    turned = await make_user(client, "turned", "public")
+    for who in (quiet, turned):
+        await put_follow(client, who, "bia")
+    await client.patch("/me", json={"profile_visibility": "private"}, headers=auth(turned))
+    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    assert {p["username"] for p in r.json()["items"]} == {"quiet", "turned"}
+    # O dono ve quem o segue e pode bloquear; depois do bloqueio a pessoa some da lista.
+    assert (await client.put(f"/blocks/{turned['id']}", headers=auth(bia))).status_code == 204
+    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    assert [p["username"] for p in r.json()["items"]] == ["quiet"]
+
+
+async def test_owner_sees_followee_who_turned_private_in_own_following(client):
+    bia = await make_user(client, "bia", "public")
+    turned = await make_user(client, "turned", "public")
+    await make_user(client, "openp", "public")
+    await put_follow(client, bia, "turned")
+    await put_follow(client, bia, "openp")
+    await client.patch("/me", json={"profile_visibility": "private"}, headers=auth(turned))
+    r = await client.get("/profiles/bia/following", headers=auth(bia))
+    assert {p["username"] for p in r.json()["items"]} == {"turned", "openp"}

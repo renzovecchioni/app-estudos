@@ -243,14 +243,12 @@ async def list_connections(
     query = (
         select(User, Follow.created_at)
         .join(Follow, other_col == User.id)
-        .where(
-            owner_col == target.id,
-            Follow.status == "accepted",
-            _participant_filter(),
-            User.profile_visibility
-            != "private",  # perfil privado nao aparece nas listas dos outros
-        )
+        .where(owner_col == target.id, Follow.status == "accepted", _participant_filter())
     )
+    if not is_self:
+        # Perfil privado nao aparece nas listas dos outros; o dono ve todos os seus vinculos
+        # (senao nao poderia ver nem bloquear quem o segue e ficou privado depois).
+        query = query.where(User.profile_visibility != "private")
     hidden = await blocked_ids(session, viewer.id)
     if hidden:
         query = query.where(User.id.not_in(hidden))
