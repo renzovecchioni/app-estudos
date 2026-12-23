@@ -7,6 +7,7 @@ import { useMe } from "@/api/productivity";
 import { useFeed, useFollowRequests } from "@/api/social";
 import type { FeedTab } from "@/api/types";
 import { PostList } from "@/features/rede/PostList";
+import { PRIVATE_PROFILE_TEXT, PrivateProfileNotice } from "@/features/rede/PrivateProfileNotice";
 import { RestrictedBanner, restrictionText } from "@/features/rede/RestrictedBanner";
 import { newPostHref, requestsHref, searchHref } from "@/features/rede/routes";
 import { canParticipate, canPublish } from "@/lib/participation";
@@ -64,6 +65,7 @@ export default function RedeScreen() {
         ) : null}
       </View>
       <RestrictedBanner />
+      <PrivateProfileNotice />
       <SegmentedControl options={TABS} value={tab} onChange={setTab} />
     </>
   );
@@ -108,7 +110,7 @@ function emptyForYouMessage(me: Parameters<typeof canPublish>[0] | undefined): s
   if (!me) return "Volte daqui a pouco para ver novidades.";
   if (!canParticipate(me)) return restrictionText(me);
   if (!canPublish(me)) {
-    return "Seu perfil é privado. Para publicar, deixe o perfil público ou só para seguidores em Editar perfil.";
+    return PRIVATE_PROFILE_TEXT;
   }
   return "Seja o primeiro a publicar.";
 }

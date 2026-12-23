@@ -83,6 +83,8 @@ function serve(server: Server) {
   });
 }
 
+const PRIVATE_TEXT = "Seu perfil é privado. Para publicar, deixe-o público ou só para seguidores.";
+
 const feedCalls = () => apiMock.mock.calls.map(([p]) => String(p)).filter((p) => p.startsWith("/feed"));
 
 let consoleError: jest.SpyInstance;
@@ -280,6 +282,89 @@ describe("Rede: publicar", () => {
   });
 });
 
+describe("Rede: aviso de perfil privado", () => {
+  test("adulto com perfil privado e feed com posts vê o aviso e o botão leva a Editar perfil", async () => {
+    serve({ me: me({ profile_visibility: "private" }), routes: { "/feed?tab=for_you&page=0": page(["p1"]) } });
+    await renderScreen(<RedeScreen />);
+    await screen.findByText("Titulo p1");
+    expect(await screen.findByText(PRIVATE_TEXT)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Editar perfil" }));
+    expect(router.push).toHaveBeenLastCalledWith("/voce/editar-perfil");
+    expect(screen.queryByRole("button", { name: "Nova publicação" })).toBeNull();
+  });
+
+  test("adulto com perfil público não vê o aviso", async () => {
+    serve({ routes: { "/feed?tab=for_you&page=0": page(["p1"]) } });
+    await renderScreen(<RedeScreen />);
+    await screen.findByText("Titulo p1");
+    await screen.findByRole("button", { name: "Nova publicação" });
+    expect(screen.queryByText(PRIVATE_TEXT)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Editar perfil" })).toBeNull();
+  });
+
+  test("menor restrito vê só o aviso de restrição, não o de perfil privado", async () => {
+    serve({
+      me: me({ is_restricted_minor: true, birth_date: "2014-01-01", profile_visibility: "private" }),
+      routes: { "/feed?tab=for_you&page=0": page(["p1"]) },
+    });
+    await renderScreen(<RedeScreen />);
+    await screen.findByText(/18 anos ou mais/);
+    expect(screen.queryByText(PRIVATE_TEXT)).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Editar perfil" })).toHaveLength(1);
+  });
+});
+
+describe("Rede: erro com a lista já cheia", () => {
+  test("página 2 que falha mostra a mensagem certa, mantém os cartões e Tentar de novo refaz", async () => {
+    let failure: Error | null = new ApiError(429, "Muitas requisicoes");
+    serve({
+      routes: {
+        "/feed?tab=for_you&page=0": page(["p1"], { next_page: 1 }),
+        "/feed?tab=for_you&page=1": () => (failure ? failure : page(["p2"])),
+      },
+    });
+    await renderScreen(<RedeScreen />);
+    await screen.findByText("Titulo p1");
+    await fireEvent.press(screen.getByRole("button", { name: "Carregar mais" }));
+    expect(await screen.findByText("Muitas tentativas. Aguarde um instante e tente de novo.")).toBeTruthy();
+    expect(screen.getByText("Titulo p1")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Carregar mais" })).toBeNull();
+
+    // falha genérica na nova tentativa: mensagem genérica
+    failure = new ApiError(403, "Sem permissao");
+    await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Não foi possível carregar. Tente de novo.")).toBeTruthy();
+    expect(screen.queryByText(/Muitas tentativas/)).toBeNull();
+
+    failure = null;
+    await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Titulo p2")).toBeTruthy();
+    expect(screen.queryByText("Não foi possível carregar. Tente de novo.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+    expect(feedCalls().filter((p) => p === "/feed?tab=for_you&page=1")).toHaveLength(3);
+    expect(feedCalls().filter((p) => p === "/feed?tab=for_you&page=0")).toHaveLength(1);
+  });
+
+  test("refresh que falha com a lista cheia mostra a mensagem e Tentar de novo relê o feed", async () => {
+    let failure: Error | null = null;
+    serve({
+      routes: { "/feed?tab=for_you&page=0": () => (failure ? failure : page(["p1"])) },
+    });
+    await renderScreen(<RedeScreen />);
+    await screen.findByText("Titulo p1");
+    failure = new ApiError(403, "Sem permissao");
+    await act(async () => {
+      await screen.getByTestId("rede-lista").props.refreshControl.props.onRefresh();
+    });
+    expect(await screen.findByText("Não foi possível carregar. Tente de novo.")).toBeTruthy();
+    expect(screen.getByText("Titulo p1")).toBeTruthy();
+    failure = null;
+    await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(screen.queryByText("Não foi possível carregar. Tente de novo.")).toBeNull());
+    expect(feedCalls().filter((p) => p === "/feed?tab=for_you&page=0")).toHaveLength(3);
+  });
+});
+
 // --- vazios e erros ----------------------------------------------------------------------------
 
 describe("Rede: vazios e erros", () => {
@@ -307,7 +392,8 @@ describe("Rede: vazios e erros", () => {
       routes: { "/feed?tab=for_you&page=0": page([]) },
     });
     await renderScreen(<RedeScreen />);
-    expect(await screen.findByText(/perfil é privado/)).toBeTruthy();
+    // o mesmo texto aparece no aviso do cabeçalho e no vazio
+    expect(await screen.findAllByText(PRIVATE_TEXT)).toHaveLength(2);
     expect(screen.queryByText("Seja o primeiro a publicar.")).toBeNull();
   });
 

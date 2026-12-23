@@ -55,6 +55,10 @@ export function PostList({ query, header, empty, testID, bottomInset = tokens.sp
   const { colors } = useTheme();
   const posts = useMemo(() => flattenPosts(query.data), [query.data]);
 
+  // Falha de "Carregar mais" ou de atualização com a lista já cheia: o TanStack mantém os dados e
+  // `isError`, então a mensagem vai no rodapé (sem esconder os cartões) até a nova tentativa começar.
+  const failedWithPosts = query.isError && !query.isFetching && posts.length > 0;
+
   let placeholder: ReactNode = empty;
   if (query.isPending) {
     placeholder = (
@@ -89,7 +93,14 @@ export function PostList({ query, header, empty, testID, bottomInset = tokens.sp
       )}
       ItemSeparatorComponent={Gap}
       ListFooterComponent={
-        query.hasNextPage ? (
+        failedWithPosts ? (
+          <View style={styles.more}>
+            <ErrorState
+              message={listErrorMessage(query.error)}
+              onRetry={() => (query.isFetchNextPageError ? query.fetchNextPage() : query.refetch())}
+            />
+          </View>
+        ) : query.hasNextPage ? (
           <View style={styles.more}>
             <Button
               label={query.isFetchingNextPage ? "Carregando…" : "Carregar mais"}
