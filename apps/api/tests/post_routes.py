@@ -16,6 +16,12 @@ POST_ROUTES: list[PostRoute] = [
     ("GET", "/files/{file_id}/link", None),
     # Apagar e so do autor; para os outros o post nao existe.
     ("DELETE", "/posts/{post_id}", None),
+    # Apoio, salvo e resposta: ate o "desfazer" responde 404 se o post deixou de ser visivel.
+    ("PUT", "/posts/{post_id}/support", None),
+    ("DELETE", "/posts/{post_id}/support", None),
+    ("PUT", "/posts/{post_id}/saved", None),
+    ("DELETE", "/posts/{post_id}/saved", None),
+    ("POST", "/posts/{post_id}/answer", {"choice_index": 0}),
 ]
 
 

@@ -7,12 +7,20 @@ from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.modules.profiles.service import visible_profile
 from estudos.modules.social import feed, service
-from estudos.modules.social.schemas import FeedPage, PostIn, PostOut, PostPage
+from estudos.modules.social.schemas import (
+    AnswerIn,
+    AnswerOut,
+    FeedPage,
+    PostIn,
+    PostOut,
+    PostPage,
+)
 
 router = APIRouter()
 posts_router = APIRouter(prefix="/posts", tags=["posts"])
 profile_posts_router = APIRouter(prefix="/profiles", tags=["posts"])
 feed_router = APIRouter(prefix="/feed", tags=["feed"])
+saved_router = APIRouter(prefix="/saved-posts", tags=["posts"])
 
 
 @posts_router.post(
@@ -35,6 +43,53 @@ async def get_post(post_id: UUID, user: CurrentUser, session: SessionDep):
 async def delete_post(post_id: UUID, user: CurrentUser, session: SessionDep):
     await service.delete_post(session, user, post_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.put("/{post_id}/support", status_code=status.HTTP_204_NO_CONTENT)
+async def support_post(post_id: UUID, user: CurrentUser, session: SessionDep):
+    await service.support_post(session, user, post_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.delete("/{post_id}/support", status_code=status.HTTP_204_NO_CONTENT)
+async def unsupport_post(post_id: UUID, user: CurrentUser, session: SessionDep):
+    await service.unsupport_post(session, user, post_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.put(
+    "/{post_id}/saved",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(rate_limit("save_post", 30, 60))],
+)
+async def save_post(post_id: UUID, user: CurrentUser, session: SessionDep):
+    await service.save_post(session, user, post_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.delete("/{post_id}/saved", status_code=status.HTTP_204_NO_CONTENT)
+async def unsave_post(post_id: UUID, user: CurrentUser, session: SessionDep):
+    await service.unsave_post(session, user, post_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.post(
+    "/{post_id}/answer",
+    response_model=AnswerOut,
+    dependencies=[Depends(rate_limit("answer", 60, 60))],
+)
+async def answer_post(post_id: UUID, body: AnswerIn, user: CurrentUser, session: SessionDep):
+    """Unica rota (fora o detalhe do post) que revela o gabarito, e so a quem respondeu."""
+    return await service.answer_question(session, user, post_id, body.choice_index)
+
+
+@saved_router.get("", response_model=FeedPage)
+async def list_saved_posts(
+    user: CurrentUser,
+    session: SessionDep,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+):
+    return await service.saved_posts(session, user, cursor)
 
 
 @profile_posts_router.get("/{username}/posts", response_model=PostPage)
@@ -66,3 +121,4 @@ async def get_feed(
 router.include_router(posts_router)
 router.include_router(profile_posts_router)
 router.include_router(feed_router)
+router.include_router(saved_router)

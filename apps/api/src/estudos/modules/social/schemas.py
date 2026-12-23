@@ -7,6 +7,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictInt,
     field_validator,
     model_validator,
 )
@@ -141,6 +142,22 @@ class QuestionView(BaseModel):
     choices: list[str] | None
     my_answer_index: int | None
     correct_index: int | None
+    explanation: str | None
+
+
+class AnswerIn(BaseModel):
+    """Resposta a uma questao de post: o indice (0 a n-1) da alternativa escolhida."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    choice_index: StrictInt = Field(ge=0)  # estrito: 1.5, "1" e true nao valem
+
+
+class AnswerOut(BaseModel):
+    """Unica rota (fora o detalhe do post) em que o gabarito sai para quem acabou de responder."""
+
+    is_correct: bool
+    correct_index: int
     explanation: str | None
 
 

@@ -9,7 +9,8 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +28,7 @@ from estudos.modules.social.models import (
     PostSupport,
     SavedPost,
 )
-from estudos.modules.social.schemas import PostIn, PostOut
+from estudos.modules.social.schemas import AnswerOut, FeedPage, PostIn, PostOut
 from estudos.modules.social.visibility import get_own_post, get_visible_post, visible_posts
 from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.subjects.service import get_visible_subject, get_visible_topic
@@ -237,7 +238,8 @@ async def build_post_outs(
             post_counter(Comment, Comment.deleted_at.is_(None), Comment.hidden_at.is_(None)).label(
                 "comment_count"
             ),
-            post_counter(PostAnswer).label("answer_count"),
+            # A resposta do autor e gravada (ele ve a propria marca), mas nao conta como resposta.
+            post_counter(PostAnswer, PostAnswer.user_id != Post.author_id).label("answer_count"),
             _mine(PostSupport, viewer).label("supported_by_me"),
             _mine(SavedPost, viewer).label("saved_by_me"),
             my_answer.label("my_answer"),
@@ -326,3 +328,108 @@ async def profile_posts(
     if len(posts) > PAGE_SIZE:
         next_cursor = encode_cursor(page[-1].created_at, page[-1].id)
     return await build_post_outs(session, viewer, page), next_cursor
+
+
+# --- apoio, salvos e resposta de questao ----------------------------------------------------
+# Toda rota com `{id}` de post entra por `get_visible_post`: post invisivel, apagado, bloqueado
+# ou inexistente e 404, tambem para desfazer. Escritas idempotentes por ON CONFLICT DO NOTHING:
+# repetir (ou duas requisicoes ao mesmo tempo) nao duplica nem falha.
+
+
+async def _mark(session: AsyncSession, viewer: User, post_id: UUID, model) -> None:
+    await get_visible_post(session, viewer, post_id)
+    await session.execute(
+        pg_insert(model)
+        .values(user_id=viewer.id, post_id=post_id)
+        .on_conflict_do_nothing(index_elements=["user_id", "post_id"])
+    )
+    await session.commit()
+
+
+async def _unmark(session: AsyncSession, viewer: User, post_id: UUID, model) -> None:
+    await get_visible_post(session, viewer, post_id)
+    await session.execute(delete(model).where(model.user_id == viewer.id, model.post_id == post_id))
+    await session.commit()
+
+
+async def support_post(session: AsyncSession, viewer: User, post_id: UUID) -> None:
+    await _mark(session, viewer, post_id, PostSupport)
+
+
+async def unsupport_post(session: AsyncSession, viewer: User, post_id: UUID) -> None:
+    await _unmark(session, viewer, post_id, PostSupport)
+
+
+async def save_post(session: AsyncSession, viewer: User, post_id: UUID) -> None:
+    """Marcador da lista "Salvos" (nao copia nada para a biblioteca)."""
+    await _mark(session, viewer, post_id, SavedPost)
+
+
+async def unsave_post(session: AsyncSession, viewer: User, post_id: UUID) -> None:
+    await _unmark(session, viewer, post_id, SavedPost)
+
+
+async def saved_posts(session: AsyncSession, viewer: User, cursor: str | None) -> FeedPage:
+    """Salvos que o usuario ainda pode ver, do salvo mais recente ao mais antigo, 20 por pagina.
+
+    A juncao com `visible_posts` e feita no SQL: post que ficou invisivel some da lista sem
+    erro e sem ocupar vaga (o marcador continua no banco e volta se o post voltar a ser visivel).
+    """
+    query = (
+        select(Post, SavedPost.created_at)
+        .join(SavedPost, SavedPost.post_id == Post.id)
+        .where(SavedPost.user_id == viewer.id, visible_posts(viewer))
+    )
+    if cursor is not None:
+        before_at, before_id = decode_cursor(cursor)
+        query = query.where(
+            tuple_(SavedPost.created_at, SavedPost.post_id) < tuple_(before_at, before_id)
+        )
+    query = query.order_by(SavedPost.created_at.desc(), SavedPost.post_id.desc()).limit(
+        PAGE_SIZE + 1
+    )
+    rows = (await session.execute(query)).all()
+    page = rows[:PAGE_SIZE]
+    next_cursor = None
+    if len(rows) > PAGE_SIZE:
+        last_post, last_saved_at = page[-1]
+        next_cursor = encode_cursor(last_saved_at, last_post.id)
+    items = await build_post_outs(session, viewer, [post for post, _ in page])
+    return FeedPage(items=items, next_cursor=next_cursor)
+
+
+async def answer_question(
+    session: AsyncSession, viewer: User, post_id: UUID, choice_index: int
+) -> AnswerOut:
+    """Grava a PRIMEIRA resposta do usuario e devolve o resultado definitivo.
+
+    Nao cria tentativa, erro, revisao nem atividade: a questao nao e do banco oficial. A
+    resposta definitiva e sempre a lida do banco depois do ON CONFLICT: a segunda chamada (ou a
+    perdedora de uma corrida) recebe a primeira, nunca o que mandou.
+    """
+    post = await get_visible_post(session, viewer, post_id)
+    question = post.question if post.kind == "question" else None
+    choices = question.get("choices") if question else None
+    if not choices:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Este post nao tem questao de multipla escolha"
+        )
+    if choice_index >= len(choices):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Alternativa inexistente nesta questao"
+        )
+    await session.execute(
+        pg_insert(PostAnswer)
+        .values(user_id=viewer.id, post_id=post.id, choice_index=choice_index)
+        .on_conflict_do_nothing(index_elements=["user_id", "post_id"])
+    )
+    await session.commit()
+    chosen = await session.scalar(
+        select(PostAnswer.choice_index).where(
+            PostAnswer.user_id == viewer.id, PostAnswer.post_id == post.id
+        )
+    )
+    correct = question["correct_index"]
+    return AnswerOut(
+        is_correct=chosen == correct, correct_index=correct, explanation=question.get("explanation")
+    )
