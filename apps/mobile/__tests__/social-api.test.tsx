@@ -415,6 +415,93 @@ test("a releitura em andamento do toque 1 não sobrescreve o toque 2", async () 
   });
 });
 
+/** Servidor falso com estado real; a 1ª leitura da página 2 fica presa até `release()`. */
+function pagingServer(state: { supported: boolean; saved: boolean }) {
+  const page2 = deferred();
+  let page2Calls = 0;
+  const view = (id = "p1") =>
+    post({
+      id,
+      supported_by_me: id === "p1" && state.supported,
+      support_count: id === "p1" && state.supported ? 3 : 2,
+      saved_by_me: id === "p1" && state.saved,
+    });
+  apiMock.mockImplementation((path: string, init?: { method?: string }) => {
+    if (init?.method === "PUT" || init?.method === "DELETE") {
+      const on = init.method === "PUT";
+      if (path.endsWith("/support")) state.supported = on;
+      else state.saved = on;
+      return Promise.resolve();
+    }
+    if (path === "/feed?tab=following")
+      return Promise.resolve({ items: [view()], next_cursor: "c1", next_page: null });
+    if (path.startsWith("/feed?tab=following&cursor=")) {
+      page2Calls += 1;
+      const page = { items: [view("p2")], next_cursor: null, next_page: null };
+      return page2Calls === 1 ? page2.promise.then(() => page) : Promise.resolve(page);
+    }
+    return Promise.resolve(view());
+  });
+  return { release: () => page2.resolve() };
+}
+
+test("toque em post já carregado durante a paginação: ao terminar, o cartão é o do servidor", async () => {
+  const state = { supported: false, saved: false };
+  const server = pagingServer(state);
+  const { result, client } = await setup(withFeed(useToggleSupport));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+  await act(async () => {
+    void result.current.feed.fetchNextPage();
+  });
+  await waitFor(() => expect(result.current.feed.isFetchingNextPage).toBe(true));
+
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", supported: true });
+  });
+  await act(async () => server.release());
+
+  await waitFor(() => expect(result.current.feed.data?.pages).toHaveLength(2));
+  await waitFor(() => {
+    expect(feedPost(client).supported_by_me).toBe(true);
+    expect(feedPost(client).support_count).toBe(3);
+  });
+  expect(result.current.feed.data?.pages).toHaveLength(2);
+});
+
+test("o mesmo vale para salvar durante a paginação", async () => {
+  const state = { supported: false, saved: false };
+  const server = pagingServer(state);
+  const { result, client } = await setup(withFeed(useToggleSaved));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+  await act(async () => {
+    void result.current.feed.fetchNextPage();
+  });
+  await waitFor(() => expect(result.current.feed.isFetchingNextPage).toBe(true));
+
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", saved: true });
+  });
+  await act(async () => server.release());
+
+  await waitFor(() => expect(result.current.feed.data?.pages).toHaveLength(2));
+  await waitFor(() => expect(feedPost(client).saved_by_me).toBe(true));
+});
+
+test("um toque durante a PRIMEIRA busca de um termo não a cancela", async () => {
+  const first = deferred();
+  const result0 = { users: [], posts: [], subjects: [], topics: [], questions: [] };
+  apiMock.mockImplementation((path: string) =>
+    path.startsWith("/search") ? first.promise : Promise.resolve(undefined),
+  );
+  const { result } = await setup(() => ({ search: useSearch("ab", "all"), toggle: useToggleSupport() }));
+  await waitFor(() => expect(apiMock).toHaveBeenCalledWith(expect.stringContaining("/search"), expect.anything()));
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", supported: true });
+  });
+  await act(async () => first.resolve(result0));
+  await waitFor(() => expect(result.current.search.data).toEqual(result0));
+});
+
 test("um toque de apoio em outro post não cancela a paginação do feed em andamento", async () => {
   const nextPage = deferred();
   apiMock.mockImplementation((path: string) => {

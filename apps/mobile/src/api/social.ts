@@ -334,7 +334,8 @@ function useToggleMutation<V extends { postId: string }>(
     mutationKey,
     mutationFn,
     onMutate: async (v) => {
-      await queryClient.cancelQueries({ predicate: (q) => holdsPosts(q) && !isPaging(q) });
+      // Só leituras que o `onSettled` relê (a busca fica de fora) e que não estão paginando.
+      await queryClient.cancelQueries({ predicate: (q) => reconcilable(q) && !isPaging(q) });
       patchCachedPost(queryClient, v.postId, patch(v, false));
     },
     onError: (_error, v) => patchCachedPost(queryClient, v.postId, patch(v, true)),
@@ -345,13 +346,18 @@ function useToggleMutation<V extends { postId: string }>(
       });
       // Esta ainda conta como em andamento aqui: 1 = é a última do post.
       if (pending > 1) return;
-      // Sem `await`: o toque termina na hora, a releitura segue em segundo plano. Paginação em
-      // andamento não é abortada (`cancelRefetch: false`; o que ela traz já é posterior ao toque).
+      // Sem `await`: o toque termina na hora, a releitura segue em segundo plano.
       void queryClient.invalidateQueries({ predicate: (q) => reconcilable(q) && !isPaging(q) });
-      void queryClient.invalidateQueries(
-        { predicate: (q) => reconcilable(q) && isPaging(q) },
-        { cancelRefetch: false },
-      );
+      // Paginação em voo não é cancelada, mas ao terminar ela grava as páginas antigas que
+      // capturou ANTES do toque (apagando o patch) e zera `isInvalidated`: por isso cada uma é
+      // relida quando acabar (já sem fetchMore, a releitura normal vale).
+      for (const q of queryClient.getQueryCache().findAll({
+        predicate: (c) => reconcilable(c) && isPaging(c),
+      })) {
+        void q.promise
+          ?.catch(() => {}) // paginação que falha não muda nada aqui; a tela mostra o erro dela
+          .then(() => queryClient.invalidateQueries({ queryKey: q.queryKey, exact: true }));
+      }
     },
   });
 }
