@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from estudos.core.db import Base, CreatedAtMixin, IdMixin
@@ -14,14 +14,20 @@ class Material(IdMixin, CreatedAtMixin, Base):
         CheckConstraint("kind IN ('note','link','pdf','image')", name="ck_materials_kind"),
         Index("ix_materials_user_subject", "user_id", "subject_id"),
         CheckConstraint("origin IN ('own','post')", name="ck_materials_origin"),
-        # Salvar o mesmo post duas vezes na mesma materia nao duplica o material.
+        # Um material por anexo do post (posicao); salvar de novo na mesma materia nao duplica.
         Index(
             "uq_materials_post_per_subject",
             "user_id",
             "source_post_id",
             "subject_id",
+            "source_position",
             unique=True,
             postgresql_where=text("source_post_id IS NOT NULL"),
+        ),
+        # Sem posicao, a linha escaparia do indice unico (NULL nao colide com NULL).
+        CheckConstraint(
+            "source_post_id IS NULL OR source_position IS NOT NULL",
+            name="ck_materials_source_position",
         ),
     )
 
@@ -37,6 +43,8 @@ class Material(IdMixin, CreatedAtMixin, Base):
     origin: Mapped[str] = mapped_column(String(10), server_default="own")
     source_post_id: Mapped[UUID | None] = mapped_column(ForeignKey("posts.id", ondelete="SET NULL"))
     source_label: Mapped[str | None] = mapped_column(String(100))
+    # Posicao do anexo no post (0 a 3); a nota de um post sem anexo usa 0.
+    source_position: Mapped[int | None] = mapped_column(SmallInteger)
 
 
 class Flashcard(IdMixin, CreatedAtMixin, Base):

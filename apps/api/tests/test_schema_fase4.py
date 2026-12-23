@@ -101,7 +101,7 @@ async def test_tables_and_columns_exist():
             "status",
             "created_at",
         },
-        "materials": {"origin", "source_post_id", "source_label"},
+        "materials": {"origin", "source_post_id", "source_label", "source_position"},
     }
     for table, cols in expected.items():
         assert cols <= await _columns(table), table
@@ -256,7 +256,11 @@ async def test_material_from_same_post_and_subject_rejected(ana, catalog):
             **extra,
         )
 
-    await _commit(make())
+    await _commit(make(source_position=0))
+    await _commit_fails(make(source_position=0))
+    # Um material por anexo: posicoes diferentes do mesmo post na mesma materia convivem.
+    await _commit(make(source_position=1))
+    # Material salvo de post sempre tem posicao (NULL escaparia do indice unico).
     await _commit_fails(make())
 
 
@@ -296,6 +300,7 @@ async def test_deleting_post_nulls_material_source(ana, bia, catalog):
         origin="post",
         source_post_id=post.id,
         source_label="@ana",
+        source_position=0,
     )
     await _commit(material)
     async with SessionLocal() as s:
@@ -385,6 +390,11 @@ async def test_indexes_declared_on_models():
     assert "WHERE" in defs["uq_comments_one_accepted"]
     assert "UNIQUE" in defs["uq_comments_one_accepted"]
     assert "UNIQUE" in defs["uq_materials_post_per_subject"]
+    assert (
+        "(user_id, source_post_id, subject_id, source_position)"
+        in defs["uq_materials_post_per_subject"]
+    )
+    assert "WHERE (source_post_id IS NOT NULL)" in defs["uq_materials_post_per_subject"]
     assert "created_at DESC" in defs["ix_posts_author_created"]
     assert "created_at DESC" in defs["ix_posts_created"]
     assert {
