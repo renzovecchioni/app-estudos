@@ -1,9 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.activity.models import ActivityDay
+from estudos.modules.activity.streaks import QUALIFY_QUESTIONS, QUALIFY_SECONDS, compute_streaks
 from estudos.modules.users.clock import local_date
 from estudos.modules.users.models import User
 
@@ -39,3 +41,23 @@ async def record_study(session: AsyncSession, user: User, started_at: datetime, 
 
 async def record_question(session: AsyncSession, user: User, when: datetime) -> None:
     await _add(session, user, when, seconds=0, questions=1)
+
+
+async def active_days(session: AsyncSession, user: User) -> set[date]:
+    """Dias locais que cumprem a regra de dia ativo (mesma regra de `streaks.is_active_day`)."""
+    return set(
+        await session.scalars(
+            select(ActivityDay.local_date).where(
+                ActivityDay.user_id == user.id,
+                or_(
+                    ActivityDay.studied_seconds >= QUALIFY_SECONDS,
+                    ActivityDay.questions_answered >= QUALIFY_QUESTIONS,
+                ),
+            )
+        )
+    )
+
+
+async def current_streak(session: AsyncSession, user: User, today: date) -> int:
+    """Sequencia atual de dias ativos: o mesmo numero de `GET /activity/streak`."""
+    return compute_streaks(await active_days(session, user), today)[0]

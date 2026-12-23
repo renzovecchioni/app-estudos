@@ -1,0 +1,114 @@
+from datetime import datetime
+from typing import Annotated, Literal, Self
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+Kind = Literal["text", "doubt", "question", "summary", "material", "achievement", "routine"]
+Visibility = Literal["public", "followers"]
+AchievementType = Literal["streak", "week_study"]
+
+MAX_ATTACHMENTS = 4
+MAX_BODY = 5000
+
+
+def _no_nul(value: str) -> str:
+    """O Postgres recusa NUL em texto: vira 422 aqui em vez de 500 la."""
+    if "\x00" in value:
+        raise ValueError("texto com caractere invalido")
+    return value
+
+
+def _not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("texto vazio")
+    return value
+
+
+# Texto do usuario e sempre texto puro: nada de HTML/Markdown e nenhum tratamento alem disto.
+PlainText = Annotated[str, AfterValidator(_no_nul)]
+NonBlankText = Annotated[str, AfterValidator(_no_nul), AfterValidator(_not_blank)]
+
+
+def _key(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+class QuestionIn(BaseModel):
+    """Questao publicada no post. Com alternativas e respondivel; sem elas, so discussao."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    statement: Annotated[NonBlankText, Field(max_length=1000)]
+    choices: list[Annotated[NonBlankText, Field(max_length=200)]] | None = Field(
+        default=None, min_length=2, max_length=6
+    )
+    correct_index: int | None = Field(default=None, ge=0)
+    explanation: Annotated[PlainText, Field(max_length=1000)] | None = None
+
+    @model_validator(mode="after")
+    def _choices_and_answer(self) -> Self:
+        if (self.choices is None) != (self.correct_index is None):
+            raise ValueError("alternativas e resposta correta vem juntas ou nenhuma")
+        if self.choices is not None:
+            if len({_key(c) for c in self.choices}) != len(self.choices):
+                raise ValueError("as alternativas precisam ser diferentes entre si")
+            if self.correct_index >= len(self.choices):
+                raise ValueError("a resposta correta esta fora das alternativas")
+        return self
+
+
+class PostIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Kind
+    title: Annotated[PlainText, Field(max_length=120)] | None = None
+    body: Annotated[PlainText, Field(max_length=MAX_BODY)] | None = None
+    visibility: Visibility
+    subject_id: UUID | None = None
+    topic_id: UUID | None = None
+    attachment_file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
+    question: QuestionIn | None = None
+    achievement_type: AchievementType | None = None
+
+    @field_validator("attachment_file_ids")
+    @classmethod
+    def _distinct_files(cls, ids: list[UUID]) -> list[UUID]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("o mesmo arquivo foi enviado mais de uma vez")
+        return ids
+
+    @model_validator(mode="after")
+    def _cross_rules(self) -> Self:
+        has_text = any(t and t.strip() for t in (self.title, self.body))
+        if self.question is not None and self.kind != "question":
+            raise ValueError("so um post do tipo questao leva questao")
+        if self.kind == "achievement":
+            if self.achievement_type is None:
+                raise ValueError("escolha o tipo da conquista")
+            if self.body is not None:
+                raise ValueError("o texto da conquista e montado pelo servidor")
+            return self
+        if self.achievement_type is not None:
+            raise ValueError("so uma conquista leva tipo de conquista")
+        if self.kind == "question":
+            has_text = has_text or self.question is not None
+        # `routine` exige imagem (verificado com os arquivos, no service).
+        if not (has_text or self.attachment_file_ids):
+            raise ValueError("escreva um texto ou anexe um arquivo")
+        return self
+
+
+class PostCreated(BaseModel):
+    """Resposta minima da publicacao; o `PostOut` completo vem com a leitura de posts."""
+
+    id: UUID
+    kind: Kind
+    created_at: datetime

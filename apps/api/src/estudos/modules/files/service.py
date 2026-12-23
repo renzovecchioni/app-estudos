@@ -13,6 +13,7 @@ from estudos.core.storage import Storage
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Material
 from estudos.modules.profiles.service import can_see_profile
+from estudos.modules.social.models import PostAttachment
 from estudos.modules.users.models import User
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -22,14 +23,16 @@ MAX_UNATTACHED = 20
 FILE_NOT_FOUND = "Arquivo nao encontrado"
 
 
-def _in_use():
-    """Arquivo "usado" (fora da cota de nao usados): anexo de material ou foto de perfil.
+def in_use():
+    """Arquivo "usado" (fora da cota de nao usados): anexo de material, foto de perfil ou anexo
+    de post. Tambem e o criterio para recusar um segundo uso do mesmo arquivo (409).
 
-    Todo novo lugar que referencia `files.id` (ex.: anexos de post) entra neste `or_`.
+    Todo novo lugar que referencia `files.id` entra neste `or_`.
     """
     return or_(
         select(Material.id).where(Material.file_id == File.id).exists(),
         select(User.id).where(User.avatar_file_id == File.id).exists(),
+        select(PostAttachment.post_id).where(PostAttachment.file_id == File.id).exists(),
     )
 
 
@@ -84,7 +87,7 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
         select(func.pg_advisory_xact_lock(func.hashtextextended(str(user.id), 0)))
     )
     unattached = await session.scalar(
-        select(func.count()).select_from(File).where(File.owner_id == user.id, ~_in_use())
+        select(func.count()).select_from(File).where(File.owner_id == user.id, ~in_use())
     )
     if unattached >= MAX_UNATTACHED:
         raise HTTPException(

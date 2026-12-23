@@ -259,3 +259,31 @@ async def test_concurrent_uploads_cannot_exceed_the_cap(client, ana, monkeypatch
         owner = await _user_id("ana@example.com")
         total = await s.scalar(select(func.count()).select_from(File).where(File.owner_id == owner))
     assert total == 2
+
+
+async def test_files_attached_to_a_post_do_not_count_towards_unattached_cap(client):
+    from tests.test_follows import make_user
+
+    ana = await make_user(client, "ana", "public")
+    ids = [
+        (await _upload(client, ana, PNG, "a.png", "image/png")).json()["id"]
+        for _ in range(service.MAX_UNATTACHED)
+    ]
+    over = await _upload(client, ana, PNG, "a.png", "image/png")
+    assert over.status_code == 429
+    r = await client.post(
+        "/posts",
+        json={
+            "kind": "text",
+            "body": "fotos",
+            "visibility": "public",
+            "attachment_file_ids": ids[:4],
+        },
+        headers=auth(ana),
+    )
+    assert r.status_code == 201, r.text
+    assert (await _upload(client, ana, PNG, "a.png", "image/png")).status_code == 201
+    # os 16 restantes + o novo = 17 < 20; o teto continua valendo para o resto
+    for _ in range(3):
+        assert (await _upload(client, ana, PNG, "a.png", "image/png")).status_code == 201
+    assert (await _upload(client, ana, PNG, "a.png", "image/png")).status_code == 429

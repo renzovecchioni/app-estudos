@@ -135,6 +135,25 @@ def _window(user: User, period: Period, now: datetime):
     return tz, today, days, start_date, window_start
 
 
+async def _last_7d_seconds(session: AsyncSession, user: User, subject_cond, today: date) -> int:
+    """Segundos estudados nos ultimos 7 dias locais (hoje e os 6 anteriores)."""
+    local_day = cast(func.timezone(literal(user.timezone, String), StudySession.started_at), Date)
+    total = await session.scalar(
+        select(func.coalesce(func.sum(StudySession.studied_seconds), 0)).where(
+            StudySession.user_id == user.id,
+            subject_cond,
+            local_day >= today - timedelta(days=6),
+        )
+    )
+    return int(total)
+
+
+async def global_last_7d_seconds(session: AsyncSession, user: User, today: date) -> int:
+    """Os "ultimos 7 dias" da visao geral (materias matriculadas): o numero das estatisticas."""
+    enrolled = select(Enrollment.subject_id).where(Enrollment.user_id == user.id)
+    return await _last_7d_seconds(session, user, StudySession.subject_id.in_(enrolled), today)
+
+
 async def _hours(
     session: AsyncSession,
     user: User,
@@ -151,11 +170,7 @@ async def _hours(
     total_seconds = await session.scalar(
         select(func.coalesce(func.sum(StudySession.studied_seconds), 0)).where(*base)
     )
-    last_7d = await session.scalar(
-        select(func.coalesce(func.sum(StudySession.studied_seconds), 0)).where(
-            *base, local_day >= today - timedelta(days=6)
-        )
-    )
+    last_7d = await _last_7d_seconds(session, user, subject_cond, today)
     if days:
         by_day = dict(
             (

@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.storage import get_storage
 from estudos.modules.files.models import File
+from estudos.modules.files.service import in_use
 from estudos.modules.materials.models import Flashcard, Material
 from estudos.modules.materials.schemas import (
     FlashcardIn,
@@ -38,9 +39,9 @@ async def create_material(body: MaterialIn, user: CurrentUser, session: SessionD
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, "O arquivo nao e do tipo escolhido"
             )
-        used = await session.scalar(select(Material.id).where(Material.file_id == file.id))
-        if used is not None:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Este arquivo ja esta em outro material")
+        # Material, foto de perfil ou anexo de post: apagar o material apagaria o arquivo.
+        if await session.scalar(select(File.id).where(File.id == file.id, in_use())):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Este arquivo ja esta em uso")
     material = Material(user_id=user.id, **body.model_dump())
     session.add(material)
     await session.commit()
