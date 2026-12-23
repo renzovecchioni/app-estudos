@@ -15,6 +15,8 @@ from estudos.modules.users.policy import ADULT_AGE, is_restricted_minor
 
 PAGE_SIZE = 20
 MAX_REQUESTS = 100
+# Mesma mensagem para inexistente, privado, menor e bloqueio: a resposta nao revela nada.
+PROFILE_NOT_FOUND = "Perfil nao encontrado"
 
 
 async def blocked_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
@@ -106,7 +108,7 @@ async def follow(
             status.HTTP_403_FORBIDDEN,
             "Informe seu nome de usuario e sua data de nascimento (18 anos ou mais) para seguir",
         )
-    not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Perfil nao encontrado")
+    not_found = HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
     target = await _target_by_username(session, username)
     if target is None:
         raise not_found
@@ -206,36 +208,35 @@ async def answer_request(
         raise not_found
 
 
-async def list_connections(
+async def can_see_profile(session: AsyncSession, viewer: User, target: User) -> bool:
+    """Cabecalho do perfil (e a foto): o dono sempre; os outros so se o alvo participa da Rede
+    (adulto com username), nao ha bloqueio em nenhum sentido e o perfil nao e privado."""
+    if target.id == viewer.id:
+        return True
+    if not policy.can_participate(target.birth_date, target.username):
+        return False
+    return policy.can_view_profile(
+        is_self=False,
+        profile_visibility=target.profile_visibility,
+        blocked=await is_blocked_between(session, viewer.id, target.id),
+    )
+
+
+async def _visible_target(session: AsyncSession, viewer: User, username: str) -> User:
+    """O perfil pedido, ou 404 com a mesma mensagem para inexistente, privado, menor e bloqueio."""
+    target = await _target_by_username(session, username)
+    if target is None or not await can_see_profile(session, viewer, target):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
+    return target
+
+
+async def _connections_query(
     session: AsyncSession,
     viewer: User,
-    username: str,
-    *,
+    target: User,
     direction: Literal["followers", "following"],
-    cursor: str | None,
-) -> tuple[list[User], str | None]:
-    """Seguidores ou seguindo de um perfil visivel ao visitante, so vinculos aceitos."""
-    not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Perfil nao encontrado")
-    target = await _target_by_username(session, username)
-    if target is None:
-        raise not_found
-    is_self = target.id == viewer.id
-    blocked = not is_self and await is_blocked_between(session, viewer.id, target.id)
-    if not policy.can_view_profile(
-        is_self=is_self, profile_visibility=target.profile_visibility, blocked=blocked
-    ):
-        raise not_found
-    if target.profile_visibility == "followers" and not is_self:
-        accepted = await session.scalar(
-            select(Follow.follower_id).where(
-                Follow.follower_id == viewer.id,
-                Follow.followee_id == target.id,
-                Follow.status == "accepted",
-            )
-        )
-        if accepted is None:
-            raise not_found
-
+):
+    """Vinculos aceitos de `target` que o visitante pode ver. Base das listas e dos contadores."""
     if direction == "followers":
         owner_col, other_col = Follow.followee_id, Follow.follower_id
     else:
@@ -245,13 +246,48 @@ async def list_connections(
         .join(Follow, other_col == User.id)
         .where(owner_col == target.id, Follow.status == "accepted", _participant_filter())
     )
-    if not is_self:
+    if target.id != viewer.id:
         # Perfil privado nao aparece nas listas dos outros; o dono ve todos os seus vinculos
         # (senao nao poderia ver nem bloquear quem o segue e ficou privado depois).
         query = query.where(User.profile_visibility != "private")
     hidden = await blocked_ids(session, viewer.id)
     if hidden:
         query = query.where(User.id.not_in(hidden))
+    return query
+
+
+async def _count_connections(
+    session: AsyncSession,
+    viewer: User,
+    target: User,
+    direction: Literal["followers", "following"],
+) -> int:
+    query = await _connections_query(session, viewer, target, direction)
+    return await session.scalar(select(func.count()).select_from(query.subquery()))
+
+
+async def list_connections(
+    session: AsyncSession,
+    viewer: User,
+    username: str,
+    *,
+    direction: Literal["followers", "following"],
+    cursor: str | None,
+) -> tuple[list[User], str | None]:
+    """Seguidores ou seguindo de um perfil visivel ao visitante, so vinculos aceitos."""
+    target = await _visible_target(session, viewer, username)
+    if target.profile_visibility == "followers" and target.id != viewer.id:
+        accepted = await session.scalar(
+            select(Follow.follower_id).where(
+                Follow.follower_id == viewer.id,
+                Follow.followee_id == target.id,
+                Follow.status == "accepted",
+            )
+        )
+        if accepted is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
+
+    query = await _connections_query(session, viewer, target, direction)
     if cursor is not None:
         before_at, before_id = decode_cursor(cursor)
         query = query.where(tuple_(Follow.created_at, User.id) < tuple_(before_at, before_id))
@@ -263,3 +299,47 @@ async def list_connections(
         last_user, last_at = page[-1]
         next_cursor = encode_cursor(last_at, last_user.id)
     return [user for user, _ in page], next_cursor
+
+
+async def _follow_status(session: AsyncSession, follower_id: UUID, followee_id: UUID) -> str | None:
+    return await session.scalar(
+        select(Follow.status).where(
+            Follow.follower_id == follower_id, Follow.followee_id == followee_id
+        )
+    )
+
+
+async def public_profile(session: AsyncSession, viewer: User, username: str) -> dict:
+    """Perfil publico (campos de `PublicProfile`). 404 em qualquer recusa, sem revelar nada."""
+    target = await _visible_target(session, viewer, username)
+    is_self = target.id == viewer.id
+    if is_self:
+        following, follows_me, blocked_by_me = "none", False, False
+    else:
+        following = await _follow_status(session, viewer.id, target.id) or "none"
+        follows_me = await _follow_status(session, target.id, viewer.id) == "accepted"
+        blocked_by_me = (
+            await session.scalar(
+                select(Block.blocker_id).where(
+                    Block.blocker_id == viewer.id, Block.blocked_id == target.id
+                )
+            )
+            is not None
+        )
+    return {
+        "id": target.id,
+        "username": target.username,
+        "display_name": target.display_name,
+        "bio": target.bio,
+        "avatar_file_id": target.avatar_file_id,
+        "interests": target.interests,
+        "followers_count": await _count_connections(session, viewer, target, "followers"),
+        "following_count": await _count_connections(session, viewer, target, "following"),
+        "relationship": {
+            "following": following,
+            "follows_me": follows_me,
+            "blocked_by_me": blocked_by_me,
+            "is_self": is_self,
+        },
+        "visibility": target.profile_visibility,
+    }

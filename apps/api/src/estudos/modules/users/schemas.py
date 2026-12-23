@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, fie
 from estudos.modules.users.policy import is_restricted_minor
 
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,30}$")
+MAX_INTERESTS = 5
+MAX_INTEREST_LEN = 30
 Visibility = Literal["private", "followers", "public"]
 
 
@@ -28,6 +30,8 @@ class UserOut(BaseModel):
     bio: str | None
     timezone: str
     profile_visibility: Visibility
+    avatar_file_id: UUID | None
+    interests: list[str]
 
     @computed_field
     @property
@@ -36,7 +40,8 @@ class UserOut(BaseModel):
 
 
 class UserUpdate(BaseModel):
-    """Campos ausentes nao mudam; `null` limpa username, display_name, bio e birth_date."""
+    """Campos ausentes nao mudam; `null` limpa username, display_name, bio, birth_date e
+    interests."""
 
     birth_date: date | None = None
     username: str | None = None
@@ -44,6 +49,7 @@ class UserUpdate(BaseModel):
     bio: str | None = None
     timezone: str | None = None
     profile_visibility: Visibility | None = None
+    interests: list[str] | None = None
 
     _check = field_validator("birth_date")(_not_future)
 
@@ -77,6 +83,20 @@ class UserUpdate(BaseModel):
             raise ValueError("bio: no maximo 280 caracteres")
         return v
 
+    @field_validator("interests")
+    @classmethod
+    def _interests(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        if len(v) > MAX_INTERESTS:
+            raise ValueError(f"interesses: no maximo {MAX_INTERESTS}")
+        cleaned = [item.strip() for item in v]
+        if any(not 1 <= len(item) <= MAX_INTEREST_LEN for item in cleaned):
+            raise ValueError(f"interesse: 1 a {MAX_INTEREST_LEN} caracteres")
+        if len({item.casefold() for item in cleaned}) != len(cleaned):
+            raise ValueError("interesses repetidos")
+        return cleaned
+
     @field_validator("timezone", "profile_visibility")
     @classmethod
     def _not_null(cls, v):
@@ -92,6 +112,12 @@ class UserUpdate(BaseModel):
         except (ZoneInfoNotFoundError, ValueError, OSError):
             raise ValueError("fuso horario invalido") from None
         return v
+
+
+class AvatarIn(BaseModel):
+    """`file_id` e obrigatorio no corpo; `null` remove a foto."""
+
+    file_id: UUID | None
 
 
 class RegisterIn(BaseModel):

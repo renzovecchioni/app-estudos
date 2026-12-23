@@ -29,3 +29,25 @@ class PersonOut(BaseModel):
 class PersonPage(BaseModel):
     items: list[PersonOut]
     next_cursor: str | None
+
+
+class Relationship(BaseModel):
+    following: Literal["none", "pending", "accepted"]
+    follows_me: bool
+    blocked_by_me: bool
+    is_self: bool
+
+
+class PublicProfile(BaseModel):
+    """O que qualquer visitante autorizado ve. Nunca: e-mail, nascimento, fuso, estatisticas."""
+
+    id: UUID
+    username: str | None
+    display_name: str | None
+    bio: str | None
+    avatar_file_id: UUID | None
+    interests: list[str]
+    followers_count: int
+    following_count: int
+    relationship: Relationship
+    visibility: Literal["private", "followers", "public"]

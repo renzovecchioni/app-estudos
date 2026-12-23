@@ -28,7 +28,7 @@ async def upload_file(file: UploadFile, user: CurrentUser, session: SessionDep):
 
 @router.get("/{file_id}/link", response_model=FileLink)
 async def file_link(file_id: UUID, user: CurrentUser, session: SessionDep):
-    record = await service.get_owned_file(session, user, file_id)
+    record = await service.get_readable_file(session, user, file_id)
     token = create_file_token(record.id, minutes=_LINK_MINUTES)
     return FileLink(path=f"/files/{record.id}/content?token={token}", expires_in=_LINK_MINUTES * 60)
 

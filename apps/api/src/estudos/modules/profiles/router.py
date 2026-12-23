@@ -8,12 +8,19 @@ from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.modules.profiles import service
 from estudos.modules.profiles.models import Block
-from estudos.modules.profiles.schemas import BlockedUser, FollowState, PersonOut, PersonPage
+from estudos.modules.profiles.schemas import (
+    BlockedUser,
+    FollowState,
+    PersonOut,
+    PersonPage,
+    PublicProfile,
+)
 from estudos.modules.users.models import User
 
 router = APIRouter()
 blocks_router = APIRouter(prefix="/blocks", tags=["blocks"])
 follows_router = APIRouter(tags=["follows"])
+profiles_router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 # Um limite so para seguir, deixar de seguir e responder pedidos (por IP).
 _follow_limit = Depends(rate_limit("follow", 30, 60))
@@ -114,5 +121,11 @@ async def list_following(
     return {"items": people, "next_cursor": next_cursor}
 
 
+@profiles_router.get("/{username}", response_model=PublicProfile)
+async def get_public_profile(username: str, user: CurrentUser, session: SessionDep):
+    return await service.public_profile(session, user, username)
+
+
 router.include_router(blocks_router)
 router.include_router(follows_router)
+router.include_router(profiles_router)

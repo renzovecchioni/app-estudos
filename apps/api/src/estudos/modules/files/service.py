@@ -1,21 +1,35 @@
 """Upload validado por conteudo: o tipo vem da assinatura dos bytes, nunca do cliente."""
 
 import hashlib
+from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.storage import Storage
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Material
+from estudos.modules.profiles.service import can_see_profile
 from estudos.modules.users.models import User
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-# Arquivos enviados que ainda nao viraram material. O fluxo normal anexa logo apos o envio;
+# Arquivos enviados que ainda nao foram usados. O fluxo normal usa logo apos o envio;
 # so falhas e abuso acumulam, e nao ha DELETE /files nem varredura (ADR 0006).
 MAX_UNATTACHED = 20
+FILE_NOT_FOUND = "Arquivo nao encontrado"
+
+
+def _in_use():
+    """Arquivo "usado" (fora da cota de nao usados): anexo de material ou foto de perfil.
+
+    Todo novo lugar que referencia `files.id` (ex.: anexos de post) entra neste `or_`.
+    """
+    return or_(
+        select(Material.id).where(Material.file_id == File.id).exists(),
+        select(User.id).where(User.avatar_file_id == File.id).exists(),
+    )
 
 
 def sniff(data: bytes) -> tuple[str, str] | None:
@@ -62,12 +76,7 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
         select(func.pg_advisory_xact_lock(func.hashtextextended(str(user.id), 0)))
     )
     unattached = await session.scalar(
-        select(func.count())
-        .select_from(File)
-        .where(
-            File.owner_id == user.id,
-            ~select(Material.id).where(Material.file_id == File.id).exists(),
-        )
+        select(func.count()).select_from(File).where(File.owner_id == user.id, ~_in_use())
     )
     if unattached >= MAX_UNATTACHED:
         raise HTTPException(
@@ -96,5 +105,35 @@ async def get_owned_file(session: AsyncSession, user: User, file_id: UUID) -> Fi
     record = await session.get(File, file_id)
     if record is None or record.owner_id != user.id:
         # 404 tambem para arquivo de outro usuario: nao revela que existe.
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Arquivo nao encontrado")
+        raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND)
     return record
+
+
+async def _is_visible_avatar(session: AsyncSession, viewer: User, record: File) -> bool:
+    """Foto de perfil ATUAL do dono, e o visitante pode ver o perfil dele."""
+    owner = await session.scalar(
+        select(User).where(User.id == record.owner_id, User.avatar_file_id == record.id)
+    )
+    return owner is not None and await can_see_profile(session, viewer, owner)
+
+
+# Cada regra da acesso a quem NAO e dono; basta uma. Novos casos (ex.: anexo de post visivel)
+# entram nesta tupla, sem mudar `get_readable_file`.
+_READ_GRANTS: tuple[Callable[[AsyncSession, User, File], Awaitable[bool]], ...] = (
+    _is_visible_avatar,
+)
+
+
+async def get_readable_file(session: AsyncSession, viewer: User, file_id: UUID) -> File:
+    """Arquivo que o visitante pode ler: o proprio ou um liberado por `_READ_GRANTS`.
+
+    Em qualquer recusa responde 404 com a mesma mensagem (nunca 403): nao revela que existe.
+    """
+    record = await session.get(File, file_id)
+    if record is not None:
+        if record.owner_id == viewer.id:
+            return record
+        for grant in _READ_GRANTS:
+            if await grant(session, viewer, record):
+                return record
+    raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND)

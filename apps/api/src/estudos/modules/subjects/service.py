@@ -1,10 +1,10 @@
-import unicodedata
 from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from estudos.core.text import normalize_search
 from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.users.models import User
 
@@ -33,12 +33,6 @@ async def get_visible_topic(session: AsyncSession, user: User, topic_id: UUID) -
     return topic
 
 
-def _norm(text: str) -> str:
-    """Sem acentos, sem caixa e sem espacos nas pontas (busca tolerante a digitacao)."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
-
-
 async def search_subjects(
     session: AsyncSession, user: User, q: str | None
 ) -> list[tuple[Subject, int, list[str]]]:
@@ -59,16 +53,16 @@ async def search_subjects(
     for subject_id, name in rows:
         topics_by_subject[subject_id].append(name)
 
-    needle = _norm(q) if q else ""
+    needle = normalize_search(q) if q else ""
     result: list[tuple[Subject, int, list[str]]] = []
     for subject in subjects:
         topics = topics_by_subject[subject.id]
         if not needle:
             result.append((subject, len(topics), []))
-        elif needle in _norm(subject.name):
+        elif needle in normalize_search(subject.name):
             result.append((subject, len(topics), []))
         else:
-            matched = [t for t in topics if needle in _norm(t)][:5]
+            matched = [t for t in topics if needle in normalize_search(t)][:5]
             if matched:
                 result.append((subject, len(topics), matched))
     return result
