@@ -13,8 +13,10 @@ import {
   useFeed,
   useFileUrl,
   useFollow,
+  usePost,
   useReport,
   useSaveToSubject,
+  useSavedPosts,
   useSearch,
   useToggleSaved,
   useToggleSupport,
@@ -355,6 +357,62 @@ test("salvar também reconcilia só quando a última mutação do post termina",
     await m2;
   });
   await waitFor(() => expect(feedCalls).toBe(2));
+});
+
+test("a releitura em andamento do toque 1 não sobrescreve o toque 2", async () => {
+  // Servidor de verdade: o estado muda no PUT/DELETE e cada leitura devolve o estado do momento
+  // em que FOI ENVIADA (a releitura lenta é enviada antes do toque 2).
+  const server = { supported: false };
+  const view = () => post({ supported_by_me: server.supported, support_count: server.supported ? 3 : 2 });
+  const slow = deferred();
+  let feedCalls = 0;
+  apiMock.mockImplementation((path: string, init?: { method?: string }) => {
+    if (init?.method === "PUT") {
+      server.supported = true;
+      return Promise.resolve();
+    }
+    if (init?.method === "DELETE") {
+      server.supported = false;
+      return Promise.resolve();
+    }
+    if (path.startsWith("/feed")) {
+      feedCalls += 1;
+      const sent = view();
+      const page = { items: [sent], next_cursor: null, next_page: null };
+      return feedCalls === 2 ? slow.promise.then(() => page) : Promise.resolve(page);
+    }
+    if (path === "/saved-posts") return Promise.resolve({ items: [view()], next_cursor: null });
+    return Promise.resolve(view()); // GET /posts/p1
+  });
+  const { result, client } = await setup(() => {
+    const feed = useFeed("following");
+    const detail = usePost("p1");
+    const saved = useSavedPosts();
+    void [feed.data, detail.data, saved.data];
+    return { toggle: useToggleSupport() };
+  });
+  await waitFor(() => expect(feedPost(client).id).toBe("p1"));
+  await waitFor(() => expect(client.getQueryData(socialKeys.saved)).toBeDefined());
+  await waitFor(() => expect(client.getQueryData(socialKeys.post("p1"))).toBeDefined());
+
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", supported: true });
+  });
+  await waitFor(() => expect(feedCalls).toBe(2)); // releitura lenta em andamento
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", supported: false });
+  });
+  await act(async () => {
+    slow.resolve(); // a resposta velha (apoiado) chega depois do toque 2
+  });
+
+  const savedItems = () => client.getQueryData<InfiniteData<FeedPage>>(socialKeys.saved)!.pages[0].items;
+  await waitFor(() => {
+    expect(feedPost(client).supported_by_me).toBe(false);
+    expect(feedPost(client).support_count).toBe(2);
+    expect(client.getQueryData<PostOut>(socialKeys.post("p1"))!.supported_by_me).toBe(false);
+    expect(savedItems()[0].supported_by_me).toBe(false);
+  });
 });
 
 test("um toque de apoio em outro post não cancela a paginação do feed em andamento", async () => {

@@ -209,8 +209,8 @@ export const useFileUrl = (fileId: string | null | undefined) =>
     queryFn: async () => absoluteUrl((await api<FileLink>(`/files/${enc(fileId!)}/link`)).path),
     enabled: !!fileId,
     staleTime: FILE_URL_STALE_MS,
-    // Não sobrevive sem uso além do prazo em que ainda vale: uma tela que volta depois de muito
-    // tempo não recebe do cache uma URL já vencida como se fosse boa.
+    // Não guarda sem uso além do `staleTime`. A proteção contra URL vencida vem do `staleTime`
+    // (relê ao montar) e da falha por URL nos componentes; isto só evita lixo no cache.
     gcTime: FILE_URL_STALE_MS,
     retry: retryTransient,
   });
@@ -311,10 +311,18 @@ export function useDeletePost() {
 /** Leituras de posts que valem reconciliar com o servidor (a busca fica com o patch: tem limite). */
 const reconcilable = (q: Keyed) => holdsPosts(q) && q.queryKey[1] !== "search";
 
+/** Paginação em andamento (`fetchNextPage`/`fetchPreviousPage`): nunca é cancelada por um toque. */
+const isPaging = (q: { state: { fetchMeta: unknown } }) =>
+  !!(q.state.fetchMeta as { fetchMore?: unknown } | null)?.fetchMore;
+
 /**
  * Apoiar/salvar mudam o cartão na hora. Com toques sobrepostos o patch inverso sozinho pode
  * errar (ligar falha, desligar falha...), então quando a ÚLTIMA mutação em andamento do mesmo
  * post termina tudo o que guarda posts é relido e o servidor decide o estado final.
+ *
+ * Uma releitura já em voo foi enviada ANTES deste toque: se terminasse depois, apagaria o patch.
+ * Por isso cada toque descarta as releituras em voo (menos paginação) e a releitura final parte
+ * do estado posterior ao toque.
  */
 function useToggleMutation<V extends { postId: string }>(
   mutationKey: readonly unknown[],
@@ -326,22 +334,24 @@ function useToggleMutation<V extends { postId: string }>(
     mutationKey,
     mutationFn,
     onMutate: async (v) => {
-      // Só o detalhe deste post: cancelar os feeds derrubaria uma paginação de outros posts.
-      await queryClient.cancelQueries({ queryKey: socialKeys.post(v.postId) });
+      await queryClient.cancelQueries({ predicate: (q) => holdsPosts(q) && !isPaging(q) });
       patchCachedPost(queryClient, v.postId, patch(v, false));
     },
     onError: (_error, v) => patchCachedPost(queryClient, v.postId, patch(v, true)),
     onSettled: (_data, _error, v) => {
-      const others = queryClient.isMutating({
+      const pending = queryClient.isMutating({
         mutationKey,
         predicate: (m) => (m.state.variables as V | undefined)?.postId === v.postId,
       });
       // Esta ainda conta como em andamento aqui: 1 = é a última do post.
-      if (others > 1) return;
-      // `cancelRefetch: false`: uma paginação em andamento (fetchNextPage) termina em vez de ser
-      // abortada pela releitura; o que ela traz já é posterior ao toque.
-      // Sem `await`: o toque termina na hora, a releitura segue em segundo plano.
-      void queryClient.invalidateQueries({ predicate: reconcilable }, { cancelRefetch: false });
+      if (pending > 1) return;
+      // Sem `await`: o toque termina na hora, a releitura segue em segundo plano. Paginação em
+      // andamento não é abortada (`cancelRefetch: false`; o que ela traz já é posterior ao toque).
+      void queryClient.invalidateQueries({ predicate: (q) => reconcilable(q) && !isPaging(q) });
+      void queryClient.invalidateQueries(
+        { predicate: (q) => reconcilable(q) && isPaging(q) },
+        { cancelRefetch: false },
+      );
     },
   });
 }

@@ -375,9 +375,11 @@ describe("QuestionBlock", () => {
 
 describe("AttachmentGallery", () => {
   test("enquanto carrega mostra um espaço acessível; se falhar, 'Imagem indisponível'", async () => {
-    apiMock.mockRejectedValue(new ApiError(404, "Arquivo nao encontrado"));
+    let fail!: () => void;
+    apiMock.mockReturnValue(new Promise((_, reject) => (fail = () => reject(new ApiError(404, "Arquivo nao encontrado")))));
     await renderScreen(<AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />);
     expect(screen.getByLabelText("Carregando imagem 1 de 1")).toBeTruthy();
+    await act(async () => fail());
     expect(await screen.findByText("Imagem indisponível")).toBeTruthy();
   });
 
