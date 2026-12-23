@@ -26,14 +26,15 @@ function Initials({ name, size }: { name: string; size: number }) {
 /** A foto vem por URL assinada; enquanto não chega, ou se falhar, ficam as iniciais. */
 function Photo({ name, size, fileId }: { name: string; size: number; fileId: string }) {
   const url = useFileUrl(fileId);
-  const [failed, setFailed] = useState(false);
-  if (!url.data || failed) return <Initials name={name} size={size} />;
+  // A falha vale só para a URL que falhou: a renovada (a anterior venceu) tem nova chance.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (!url.data || failedUrl === url.data) return <Initials name={name} size={size} />;
   return (
     <Image
       testID="avatar-photo"
       accessible={false}
       source={{ uri: url.data }}
-      onError={() => setFailed(true)}
+      onError={() => setFailedUrl(url.data)}
       style={{ width: size, height: size, borderRadius: size / 2 }}
     />
   );

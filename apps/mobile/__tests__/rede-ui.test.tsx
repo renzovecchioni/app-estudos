@@ -406,6 +406,76 @@ describe("AttachmentGallery", () => {
   });
 });
 
+// --- URL assinada vencida: foto e anexo se recuperam -------------------------------------------
+
+describe("URL de arquivo renovada", () => {
+  let token: string;
+  let linkFails: boolean;
+  beforeEach(() => {
+    token = "t1";
+    linkFails = false;
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/files/") && path.endsWith("/link")) {
+        if (linkFails) throw new ApiError(500, "Erro 500");
+        return { path: `/files/f1/content?token=${token}`, expires_in: 300 };
+      }
+      throw new ApiError(404, "x");
+    });
+  });
+  const refetchLink = (client: { invalidateQueries: (o: { queryKey: readonly unknown[] }) => Promise<void> }) =>
+    act(async () => {
+      await client.invalidateQueries({ queryKey: ["social", "file-url"] });
+    });
+
+  test("galeria: depois de falhar com a URL vencida, a URL nova volta a exibir a imagem", async () => {
+    const { client } = await renderScreen(
+      <AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />,
+    );
+    const img = await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    expect(img.props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t1" });
+    await fireEvent(img, "error");
+    expect(await screen.findByText("Imagem indisponível")).toBeTruthy();
+
+    token = "t2";
+    await refetchLink(client);
+    const again = await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    expect(again.props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t2" });
+    expect(screen.queryByText("Imagem indisponível")).toBeNull();
+  });
+
+  test("avatar: depois de falhar com a URL vencida, a URL nova volta a exibir a foto", async () => {
+    const { client } = await renderScreen(<Avatar name="Ana Souza" size={40} fileId="f1" />);
+    await fireEvent(await screen.findByTestId("avatar-photo"), "error");
+    expect(screen.queryByTestId("avatar-photo")).toBeNull();
+
+    token = "t2";
+    await refetchLink(client);
+    const photo = await screen.findByTestId("avatar-photo");
+    expect(photo.props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t2" });
+  });
+
+  test("galeria: um refetch que falha mantém a imagem que já estava na tela", async () => {
+    const { client } = await renderScreen(
+      <AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />,
+    );
+    await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    linkFails = true;
+    await refetchLink(client);
+    await waitFor(() => expect(calls("GET", "/files/f1/link").length).toBeGreaterThan(1));
+    expect(screen.getByLabelText("Imagem 1 de 1 da publicação de Ana")).toBeTruthy();
+    expect(screen.queryByText("Imagem indisponível")).toBeNull();
+  });
+
+  test("avatar: um refetch que falha mantém a foto", async () => {
+    const { client } = await renderScreen(<Avatar name="Ana Souza" size={40} fileId="f1" />);
+    await screen.findByTestId("avatar-photo");
+    linkFails = true;
+    await refetchLink(client);
+    await waitFor(() => expect(calls("GET", "/files/f1/link").length).toBeGreaterThan(1));
+    expect(screen.getByTestId("avatar-photo")).toBeTruthy();
+  });
+});
+
 // --- SaveToSubjectSheet ----------------------------------------------------------------------
 
 describe("SaveToSubjectSheet", () => {

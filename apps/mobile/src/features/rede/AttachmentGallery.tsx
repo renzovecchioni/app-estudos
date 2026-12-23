@@ -17,9 +17,11 @@ type ImageProps = { fileId: string; index: number; total: number; authorName: st
 function GalleryImage({ fileId, index, total, authorName }: ImageProps) {
   const { colors } = useTheme();
   const url = useFileUrl(fileId);
-  const [failed, setFailed] = useState(false);
+  // A falha vale só para a URL que falhou: a renovada (a anterior venceu) tem nova chance.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const box = [styles.image, { backgroundColor: colors.surface }];
-  if (url.isError || failed) {
+  // Só sem imagem para mostrar: um refetch que falha não troca uma imagem boa por "indisponível".
+  if ((!url.data && url.isError) || (url.data && failedUrl === url.data)) {
     return (
       <View style={[box, styles.center]}>
         <Text variant="caption">Imagem indisponível</Text>
@@ -36,7 +38,7 @@ function GalleryImage({ fileId, index, total, authorName }: ImageProps) {
       accessibilityLabel={`Imagem ${index} de ${total} da publicação de ${authorName}`}
       source={{ uri: url.data }}
       resizeMode="cover"
-      onError={() => setFailed(true)}
+      onError={() => setFailedUrl(url.data)}
       style={box}
     />
   );

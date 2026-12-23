@@ -30,10 +30,16 @@ jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: j
 
 const apiMock = api as jest.Mock;
 
+// Consultas com `gcTime` próprio (ex.: URL de arquivo) deixam um timer vivo que impede o Jest de sair.
+const clients: QueryClient[] = [];
+afterEach(() => clients.splice(0).forEach((c) => c.clear()));
+
 function makeClient() {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } },
   });
+  clients.push(client);
+  return client;
 }
 async function setup<T>(hook: () => T, client = makeClient()) {
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -214,6 +220,165 @@ test("salvar é otimista, reverte em erro e atualiza a lista Salvos ao terminar"
   expect(apiMock).toHaveBeenLastCalledWith("/posts/p1/saved", { method: "PUT" });
   expect(feedPost(client).saved_by_me).toBe(true);
   expect(client.getQueryState(socialKeys.saved)!.isInvalidated).toBe(true);
+});
+
+// --- apoio/salvar: reconciliação com o servidor ----------------------------------------------
+
+/** Feed "Seguindo" ativo + o hook de apoio/salvar no mesmo componente. */
+function withFeed<T>(useToggle: () => T) {
+  return () => {
+    const feed = useFeed("following");
+    // O TanStack só avisa de mudanças em campos lidos durante a renderização.
+    void [feed.isFetchingNextPage, feed.data, feed.isSuccess];
+    return { feed, toggle: useToggle() };
+  };
+}
+const deferred = () => {
+  let resolve!: (v?: unknown) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
+
+test("duas chamadas sobrepostas que falham terminam iguais ao servidor", async () => {
+  const server = post(); // o servidor nunca mudou: não apoiado, contador 2
+  const on = deferred();
+  const off = deferred();
+  apiMock.mockImplementation((path: string, init?: { method?: string }) => {
+    if (path.startsWith("/feed")) return Promise.resolve({ items: [server], next_cursor: null, next_page: null });
+    return init?.method === "PUT" ? on.promise : off.promise;
+  });
+  const { result, client } = await setup(withFeed(useToggleSupport));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+
+  let m1!: Promise<unknown>;
+  let m2!: Promise<unknown>;
+  await act(async () => {
+    m1 = result.current.toggle.mutateAsync({ postId: "p1", supported: true }).catch(() => {});
+  });
+  await act(async () => {
+    m2 = result.current.toggle.mutateAsync({ postId: "p1", supported: false }).catch(() => {});
+  });
+  await act(async () => {
+    on.reject(new ApiError(0, "Sem conexão com o servidor", true));
+    await m1;
+  });
+  await act(async () => {
+    off.reject(new ApiError(0, "Sem conexão com o servidor", true));
+    await m2;
+  });
+  await waitFor(() => expect(feedPost(client).supported_by_me).toBe(false));
+  expect(feedPost(client).support_count).toBe(2);
+});
+
+test("ao terminar a última mutação do post, revalida feeds, perfil e salvos; antes disso, não", async () => {
+  const first = deferred();
+  const second = deferred();
+  const results = [first.promise, second.promise];
+  let feedCalls = 0;
+  apiMock.mockImplementation((path: string) => {
+    if (path.startsWith("/feed")) {
+      feedCalls += 1;
+      return Promise.resolve({ items: [post()], next_cursor: null, next_page: null });
+    }
+    return results.shift();
+  });
+  const { result, client } = await setup(withFeed(useToggleSupport));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+  client.setQueryData(socialKeys.profilePosts("ana"), { pages: [], pageParams: [] });
+  client.setQueryData(socialKeys.saved, { pages: [], pageParams: [] });
+  client.setQueryData(socialKeys.profile("ana"), { id: "u1" });
+  client.setQueryData(socialKeys.comments("p1"), { pages: [], pageParams: [] });
+  const stale = (key: readonly unknown[]) => client.getQueryState(key)!.isInvalidated;
+  expect(feedCalls).toBe(1);
+
+  let m1!: Promise<unknown>;
+  let m2!: Promise<unknown>;
+  await act(async () => {
+    m1 = result.current.toggle.mutateAsync({ postId: "p1", supported: true });
+  });
+  await act(async () => {
+    m2 = result.current.toggle.mutateAsync({ postId: "p1", supported: false });
+  });
+  await act(async () => {
+    first.resolve();
+    await m1;
+  });
+  // Ainda há outra do mesmo post em andamento: nada é relido.
+  expect(feedCalls).toBe(1);
+  expect(stale(socialKeys.profilePosts("ana"))).toBe(false);
+  expect(stale(socialKeys.saved)).toBe(false);
+
+  await act(async () => {
+    second.resolve();
+    await m2;
+  });
+  await waitFor(() => expect(feedCalls).toBe(2));
+  expect(stale(socialKeys.profilePosts("ana"))).toBe(true);
+  expect(stale(socialKeys.saved)).toBe(true);
+  expect(stale(socialKeys.profile("ana"))).toBe(false);
+  expect(stale(socialKeys.comments("p1"))).toBe(false);
+});
+
+test("salvar também reconcilia só quando a última mutação do post termina", async () => {
+  const on = deferred();
+  const off = deferred();
+  const results = [on.promise, off.promise];
+  let feedCalls = 0;
+  apiMock.mockImplementation((path: string) => {
+    if (path.startsWith("/feed")) {
+      feedCalls += 1;
+      return Promise.resolve({ items: [post()], next_cursor: null, next_page: null });
+    }
+    return results.shift();
+  });
+  const { result } = await setup(withFeed(useToggleSaved));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+  let m1!: Promise<unknown>;
+  let m2!: Promise<unknown>;
+  await act(async () => {
+    m1 = result.current.toggle.mutateAsync({ postId: "p1", saved: true }).catch(() => {});
+  });
+  await act(async () => {
+    m2 = result.current.toggle.mutateAsync({ postId: "p1", saved: false }).catch(() => {});
+  });
+  await act(async () => {
+    on.reject(new ApiError(0, "Sem conexão com o servidor", true));
+    await m1;
+  });
+  expect(feedCalls).toBe(1);
+  await act(async () => {
+    off.reject(new ApiError(0, "Sem conexão com o servidor", true));
+    await m2;
+  });
+  await waitFor(() => expect(feedCalls).toBe(2));
+});
+
+test("um toque de apoio em outro post não cancela a paginação do feed em andamento", async () => {
+  const nextPage = deferred();
+  apiMock.mockImplementation((path: string) => {
+    if (path === "/feed?tab=following")
+      return Promise.resolve({ items: [post({ id: "p1" })], next_cursor: "c1", next_page: null });
+    if (path.startsWith("/feed?tab=following&cursor=")) return nextPage.promise;
+    return Promise.resolve(undefined); // PUT /support
+  });
+  const { result } = await setup(withFeed(useToggleSupport));
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+
+  await act(async () => {
+    void result.current.feed.fetchNextPage();
+  });
+  await waitFor(() => expect(result.current.feed.isFetchingNextPage).toBe(true));
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "outro", supported: true });
+  });
+  await act(async () => {
+    nextPage.resolve({ items: [post({ id: "p2" })], next_cursor: null, next_page: null });
+  });
+  await waitFor(() => expect(result.current.feed.data?.pages).toHaveLength(2));
 });
 
 // --- demais mutações: o que cada uma invalida -------------------------------------------------

@@ -209,6 +209,9 @@ export const useFileUrl = (fileId: string | null | undefined) =>
     queryFn: async () => absoluteUrl((await api<FileLink>(`/files/${enc(fileId!)}/link`)).path),
     enabled: !!fileId,
     staleTime: FILE_URL_STALE_MS,
+    // Não sobrevive sem uso além do prazo em que ainda vale: uma tela que volta depois de muito
+    // tempo não recebe do cache uma URL já vencida como se fosse boa.
+    gcTime: FILE_URL_STALE_MS,
     retry: retryTransient,
   });
 
@@ -305,41 +308,61 @@ export function useDeletePost() {
   });
 }
 
-/** `supported` é o estado desejado (true = apoiar). O cartão muda na hora e volta se falhar. */
-export function useToggleSupport() {
+/** Leituras de posts que valem reconciliar com o servidor (a busca fica com o patch: tem limite). */
+const reconcilable = (q: Keyed) => holdsPosts(q) && q.queryKey[1] !== "search";
+
+/**
+ * Apoiar/salvar mudam o cartão na hora. Com toques sobrepostos o patch inverso sozinho pode
+ * errar (ligar falha, desligar falha...), então quando a ÚLTIMA mutação em andamento do mesmo
+ * post termina tudo o que guarda posts é relido e o servidor decide o estado final.
+ */
+function useToggleMutation<V extends { postId: string }>(
+  mutationKey: readonly unknown[],
+  mutationFn: (v: V) => Promise<void>,
+  patch: (v: V, undo: boolean) => PostPatch,
+) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ postId, supported }: { postId: string; supported: boolean }) =>
-      api<void>(`/posts/${enc(postId)}/support`, { method: supported ? "PUT" : "DELETE" }),
-    onMutate: async ({ postId, supported }) => {
-      await queryClient.cancelQueries({ predicate: holdsPosts });
-      patchCachedPost(queryClient, postId, withSupport(supported));
+    mutationKey,
+    mutationFn,
+    onMutate: async (v) => {
+      // Só o detalhe deste post: cancelar os feeds derrubaria uma paginação de outros posts.
+      await queryClient.cancelQueries({ queryKey: socialKeys.post(v.postId) });
+      patchCachedPost(queryClient, v.postId, patch(v, false));
     },
-    onError: (_error, { postId, supported }) =>
-      patchCachedPost(queryClient, postId, withSupport(!supported)),
-    onSettled: (_data, _error, { postId }) =>
-      queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
+    onError: (_error, v) => patchCachedPost(queryClient, v.postId, patch(v, true)),
+    onSettled: (_data, _error, v) => {
+      const others = queryClient.isMutating({
+        mutationKey,
+        predicate: (m) => (m.state.variables as V | undefined)?.postId === v.postId,
+      });
+      // Esta ainda conta como em andamento aqui: 1 = é a última do post.
+      if (others > 1) return;
+      // `cancelRefetch: false`: uma paginação em andamento (fetchNextPage) termina em vez de ser
+      // abortada pela releitura; o que ela traz já é posterior ao toque.
+      // Sem `await`: o toque termina na hora, a releitura segue em segundo plano.
+      void queryClient.invalidateQueries({ predicate: reconcilable }, { cancelRefetch: false });
+    },
   });
 }
 
+/** `supported` é o estado desejado (true = apoiar). O cartão muda na hora e volta se falhar. */
+export const useToggleSupport = () =>
+  useToggleMutation<{ postId: string; supported: boolean }>(
+    ["social", "toggle-support"],
+    ({ postId, supported }) =>
+      api<void>(`/posts/${enc(postId)}/support`, { method: supported ? "PUT" : "DELETE" }),
+    (v, undo) => withSupport(undo ? !v.supported : v.supported),
+  );
+
 /** Marcador "Salvos" (não é a cópia para a matéria). `saved` é o estado desejado. */
-export function useToggleSaved() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ postId, saved }: { postId: string; saved: boolean }) =>
+export const useToggleSaved = () =>
+  useToggleMutation<{ postId: string; saved: boolean }>(
+    ["social", "toggle-saved"],
+    ({ postId, saved }) =>
       api<void>(`/posts/${enc(postId)}/saved`, { method: saved ? "PUT" : "DELETE" }),
-    onMutate: async ({ postId, saved }) => {
-      await queryClient.cancelQueries({ predicate: holdsPosts });
-      patchCachedPost(queryClient, postId, withSaved(saved));
-    },
-    onError: (_error, { postId, saved }) => patchCachedPost(queryClient, postId, withSaved(!saved)),
-    onSettled: (_data, _error, { postId }) =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: socialKeys.saved }),
-        queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
-      ]),
-  });
-}
+    (v, undo) => withSaved(undo ? !v.saved : v.saved),
+  );
 
 /** A primeira resposta vale para sempre: o gabarito chega junto e entra no post em cache. */
 export function useAnswerPost() {

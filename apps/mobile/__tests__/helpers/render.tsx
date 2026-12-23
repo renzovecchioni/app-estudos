@@ -5,11 +5,16 @@ import type { ReactElement } from "react";
 import { SessionProvider } from "@/api/session";
 import { ThemeProvider } from "@/ui/theme";
 
+// Consultas com `gcTime` próprio (ex.: URL de arquivo) deixam um timer vivo que impede o Jest de sair.
+const clients: QueryClient[] = [];
+afterEach(() => clients.splice(0).forEach((c) => c.clear()));
+
 export const router = { replace: jest.fn(), push: jest.fn(), back: jest.fn() };
 
 /** Renderiza uma tela com os providers reais (React Query e sessão). */
 export async function renderScreen(ui: ReactElement, opts: { scheme?: "light" | "dark" } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+  clients.push(client);
   const result = await render(
     <QueryClientProvider client={client}>
       <ThemeProvider scheme={opts.scheme ?? "light"}>
