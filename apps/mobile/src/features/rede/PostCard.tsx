@@ -1,4 +1,5 @@
 import { Clock, Flame } from "lucide-react-native";
+import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import type { Achievement, PostKind, PostOut } from "@/api/types";
@@ -38,12 +39,14 @@ type Props = {
   post: PostOut;
   /** Abre a publicação; sem isto o cabeçalho do cartão não é um botão. */
   onOpen?: () => void;
+  /** Abre o perfil do autor; só vale com `username` (sem ele o autor não tem perfil). */
+  onOpenAuthor?: () => void;
   /** Versão de lista: corpo cortado em 6 linhas. */
   compact?: boolean;
 };
 
 /** Publicação da Rede. Todo texto é texto puro (nada de HTML nem Markdown). */
-export function PostCard({ post, onOpen, compact }: Props) {
+export function PostCard({ post, onOpen, onOpenAuthor, compact }: Props) {
   const { colors } = useTheme();
   const name = authorName(post.author);
   const subjectLine = post.subject
@@ -54,9 +57,24 @@ export function PostCard({ post, onOpen, compact }: Props) {
   const achievement = post.kind === "achievement" ? post.achievement : null;
   const AchievementIcon = achievement?.type === "week_study" ? Clock : Flame;
 
-  const head = (
+  const authorLine = <AuthorLine author={post.author} createdAt={post.created_at} />;
+  const openAuthor = post.author.username ? onOpenAuthor : undefined;
+  const openable = (children: ReactNode) =>
+    onOpen ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Abrir publicação de ${name}${
+          snippet(post.title ?? post.body) ? `: ${snippet(post.title ?? post.body)}` : ""
+        }`}
+        onPress={onOpen}
+      >
+        {children}
+      </Pressable>
+    ) : (
+      children
+    );
+  const headBody = (
     <View style={styles.head}>
-      <AuthorLine author={post.author} createdAt={post.created_at} />
       <View style={styles.badges}>
         <Badge label={KIND_LABEL[post.kind]} />
         {post.status === "em_analise" ? <Badge label="Em análise" tone="warning" /> : null}
@@ -69,18 +87,25 @@ export function PostCard({ post, onOpen, compact }: Props) {
 
   return (
     <Card style={styles.card}>
-      {onOpen ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Abrir publicação de ${name}${
-            snippet(post.title ?? post.body) ? `: ${snippet(post.title ?? post.body)}` : ""
-          }`}
-          onPress={onOpen}
-        >
-          {head}
-        </Pressable>
+      {openAuthor ? (
+        <View style={styles.head}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Ver perfil de ${name}`}
+            onPress={openAuthor}
+            style={styles.authorTouch}
+          >
+            {authorLine}
+          </Pressable>
+          {openable(headBody)}
+        </View>
       ) : (
-        head
+        openable(
+          <View style={styles.head}>
+            {authorLine}
+            {headBody}
+          </View>,
+        )
       )}
       {achievement ? (
         <Card color={colors.pastel.mint} style={styles.achievement}>
@@ -105,6 +130,7 @@ export function PostCard({ post, onOpen, compact }: Props) {
 const styles = StyleSheet.create({
   card: { gap: tokens.space.md },
   head: { gap: tokens.space.sm },
+  authorTouch: { minHeight: tokens.touch.min, justifyContent: "center" },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
   achievement: { flexDirection: "row", alignItems: "center", gap: tokens.space.md },
   achievementText: { flex: 1 },
