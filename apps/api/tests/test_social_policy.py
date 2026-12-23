@@ -312,3 +312,21 @@ def test_cursor_ida_e_volta_com_fuso_nao_utc():
     got_ts, got_uid = decode_cursor(encode_cursor(ts, uid))
     assert got_ts == ts and got_ts.tzinfo is not None
     assert got_uid == uid
+
+
+@pytest.mark.parametrize(
+    "created_at",
+    ["0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-23:59"],  # estouram ao converter para UTC
+)
+def test_cursor_com_data_fora_do_intervalo_da_422(created_at):
+    with pytest.raises(HTTPException) as exc:
+        decode_cursor(_crafted(f"{created_at}|{uuid4()}"))
+    assert exc.value.status_code == 422
+    assert exc.value.detail == "Cursor invalido"
+
+
+def test_cursor_decodificado_vem_normalizado_em_utc():
+    ts = datetime(2026, 12, 21, 10, 30, tzinfo=timezone(timedelta(hours=-3)))
+    got_ts, _ = decode_cursor(encode_cursor(ts, uuid4()))
+    assert got_ts.utcoffset() == timedelta(0)
+    assert got_ts == ts

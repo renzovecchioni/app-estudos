@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 
 from estudos.core.db import SessionLocal
+from estudos.core.ratelimit import reset_all
 from estudos.modules.profiles import service
 from estudos.modules.profiles.models import Block, Follow
 from estudos.modules.users.models import User
@@ -165,15 +166,27 @@ async def test_follow_blocked_either_direction_is_404(client):
     assert await rows() == {}
 
 
-async def test_follow_after_block_creates_no_row(client):
-    # Corrida: o bloqueio ja existe quando o PUT chega; a rota confere na hora de gravar.
-    ana = await make_user(client, "ana", "public")
-    bia = await make_user(client, "bia", "public")
+async def test_follow_racing_with_block_leaves_no_follow_between_blocked_users(client):
+    # T1 confere que nao ha bloqueio, T2 bloqueia e commita, T1 grava: sem trava sobraria um
+    # seguimento entre bloqueados que voltaria sozinho ao desbloquear.
+    pairs = []
+    for i in range(4):
+        a = await make_user(client, f"seg{i}a", "public")
+        b = await make_user(client, f"seg{i}b", "public")
+        pairs.append((a, b))
+        reset_all()  # o cadastro tem limite proprio; zera para nao interferir
+    for a, b in pairs:
+        results = await asyncio.gather(
+            put_follow(client, a, b["username"]),
+            client.put(f"/blocks/{b['id']}", headers=auth(a)),
+        )
+        assert [r.status_code for r in results if r.status_code >= 500] == []
     async with SessionLocal() as s:
-        await service.block(s, UUID(bia["id"]), UUID(ana["id"]))
-        await s.commit()
-    assert (await put_follow(client, ana, "bia")).status_code == 404
-    assert await rows() == {}
+        found = (await s.execute(select(Follow.follower_id, Follow.followee_id))).all()
+        blocks = (await s.execute(select(Block.blocker_id, Block.blocked_id))).all()
+    blocked_pairs = {frozenset((x, y)) for x, y in blocks}
+    assert len(blocked_pairs) == 4
+    assert [f for f in found if frozenset(f) in blocked_pairs] == []
 
 
 async def test_follow_twice_keeps_one_row(client):
@@ -187,8 +200,8 @@ async def test_follow_twice_keeps_one_row(client):
 async def test_concurrent_follow_creates_one_row(client):
     ana = await make_user(client, "ana")
     bia = await make_user(client, "bia", "public")
-    results = await asyncio.gather(*[put_follow(client, ana, "bia") for _ in range(2)])
-    assert [r.status_code for r in results] == [200, 200], [r.text for r in results]
+    results = await asyncio.gather(*[put_follow(client, ana, "bia") for _ in range(8)])
+    assert [r.status_code for r in results] == [200] * 8, [r.text for r in results]
     assert all(r.json() == {"status": "accepted"} for r in results)
     assert await rows() == {(ana["id"], bia["id"]): "accepted"}
 
@@ -304,8 +317,8 @@ async def test_request_from_user_who_became_minor_cannot_be_accepted(client):
 
 
 async def test_lists_show_accepted_only(client):
-    ana = await make_user(client, "ana")
-    cris = await make_user(client, "cris")
+    ana = await make_user(client, "ana", "followers")
+    cris = await make_user(client, "cris", "public")
     bia = await make_user(client, "bia", "public")
     await put_follow(client, ana, "bia")
     await put_follow(client, cris, "bia")
@@ -314,7 +327,7 @@ async def test_lists_show_accepted_only(client):
     assert {p["username"] for p in r.json()["items"]} == {"ana", "cris"}
     assert r.json()["next_cursor"] is None
     r = await client.get("/profiles/ana/following", headers=auth(bia))
-    # Ana tem perfil privado: Bia nao ve a lista dela.
+    # Ana so deixa seguidores aceitos verem a lista: Bia nao ve.
     assert r.status_code == 404
     r = await client.get("/profiles/ana/following", headers=auth(ana))
     assert [p["username"] for p in r.json()["items"]] == ["bia"]
@@ -356,11 +369,11 @@ async def test_list_of_unknown_profile_is_404(client):
 async def test_lists_exclude_blocked_and_minors(client):
     bia = await make_user(client, "bia", "public")
     viewer = await make_user(client, "viewer")
-    blocked = await make_user(client, "blocked")
-    blocker = await make_user(client, "blocker")
-    kid = await make_user(client, "kid")
-    okay = await make_user(client, "okay")
-    nameless = await make_user(client, None)
+    blocked = await make_user(client, "blocked", "public")
+    blocker = await make_user(client, "blocker", "public")
+    kid = await make_user(client, "kid", "public")
+    okay = await make_user(client, "okay", "public")
+    nameless = await make_user(client, None, "public")
     for who in (blocked, blocker, kid, okay):
         await put_follow(client, who, "bia")
     # Quem virou menor depois de seguir e quem ficou sem username somem; Bia ainda os segue.
@@ -396,6 +409,7 @@ async def test_list_pagination_with_cursor(client):
                 email=f"u{i}@example.com",
                 password_hash="x",
                 username=f"u{i:02d}",
+                profile_visibility="public",
                 birth_date=date(2000, 1, 1),
             )
             s.add(u)
@@ -457,3 +471,22 @@ async def test_requires_login(client):
         ("GET", "/profiles/ana/following"),
     ):
         assert (await client.request(method, path)).status_code == 401, (method, path)
+
+
+async def test_lists_exclude_private_profiles(client):
+    bia = await make_user(client, "bia", "public")
+    quiet = await make_user(client, "quiet", "private")
+    open_ = await make_user(client, "openp", "public")
+    circle = await make_user(client, "circle", "followers")
+    turned = await make_user(client, "turned", "public")
+    # Perfil privado de adulto pode seguir (o seguimento nao exige perfil publico).
+    for who in (quiet, open_, circle, turned):
+        assert (await put_follow(client, who, "bia")).status_code == 200
+    # Quem Bia segue: um que continua publico e outro que depois ficou privado.
+    await put_follow(client, bia, "openp")
+    await put_follow(client, bia, "turned")
+    await client.patch("/me", json={"profile_visibility": "private"}, headers=auth(turned))
+    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    assert {p["username"] for p in r.json()["items"]} == {"openp", "circle"}
+    r = await client.get("/profiles/bia/following", headers=auth(bia))
+    assert [p["username"] for p in r.json()["items"]] == ["openp"]

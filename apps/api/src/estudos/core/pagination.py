@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -25,6 +25,8 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         parsed = datetime.fromisoformat(created_at)
         if parsed.tzinfo is None:  # data ingenua ou so a data: compararia no fuso do servidor
             raise ValueError("cursor sem fuso")
-        return parsed, UUID(id_)
-    except (ValueError, binascii.Error, UnicodeError) as exc:
+        # Normaliza para UTC aqui: datas nos extremos (ano 1 ou 9999 com offset) estouram na
+        # conversao e, sem isso, so falhariam no banco, como erro 500.
+        return parsed.astimezone(UTC), UUID(id_)
+    except (ValueError, OverflowError, binascii.Error, UnicodeError) as exc:
         raise HTTPException(status_code=422, detail="Cursor invalido") from exc

@@ -3,7 +3,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, delete, or_, select, tuple_, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,16 @@ async def blocked_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
     return {other for pair in rows for other in pair if other != user_id}
 
 
+async def _lock_pair(session: AsyncSession, a: UUID, b: UUID) -> None:
+    """Trava (ate o fim da transacao) o par de usuarios, em qualquer ordem.
+
+    Seguir e bloquear tomam a mesma trava: quem chega depois ve o resultado do outro. Sem ela,
+    um seguimento conferido antes do bloqueio poderia ser gravado depois dele.
+    """
+    key = ":".join(sorted((str(a), str(b))))
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
 async def is_blocked_between(session: AsyncSession, a: UUID, b: UUID) -> bool:
     found = await session.scalar(
         select(Block.blocker_id)
@@ -43,6 +53,7 @@ async def is_blocked_between(session: AsyncSession, a: UUID, b: UUID) -> bool:
 
 async def block(session: AsyncSession, blocker_id: UUID, blocked_id: UUID) -> None:
     """Cria o bloqueio (idempotente) e desfaz os seguimentos entre os dois, na mesma transacao."""
+    await _lock_pair(session, blocker_id, blocked_id)
     await session.execute(
         insert(Block).values(blocker_id=blocker_id, blocked_id=blocked_id).on_conflict_do_nothing()
     )
@@ -103,7 +114,8 @@ async def follow(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Voce nao pode seguir a si mesmo"
         )
-    # O bloqueio e checado aqui, na hora de gravar (e nao so na leitura do perfil).
+    # O bloqueio e checado aqui, na hora de gravar, com o par travado contra `block()`.
+    await _lock_pair(session, follower.id, target.id)
     initial = policy.can_follow(
         target_visibility=target.profile_visibility,
         target_has_username=bool(target.username),
@@ -231,7 +243,13 @@ async def list_connections(
     query = (
         select(User, Follow.created_at)
         .join(Follow, other_col == User.id)
-        .where(owner_col == target.id, Follow.status == "accepted", _participant_filter())
+        .where(
+            owner_col == target.id,
+            Follow.status == "accepted",
+            _participant_filter(),
+            User.profile_visibility
+            != "private",  # perfil privado nao aparece nas listas dos outros
+        )
     )
     hidden = await blocked_ids(session, viewer.id)
     if hidden:
