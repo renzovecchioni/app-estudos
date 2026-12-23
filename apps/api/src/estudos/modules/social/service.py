@@ -190,7 +190,7 @@ def _mine(model, viewer: User):
     )
 
 
-def _question_view(question: dict | None, *, reveal: bool, my_answer: int | None) -> dict | None:
+def question_view(question: dict | None, *, reveal: bool, my_answer: int | None) -> dict | None:
     if question is None:
         return None
     return {
@@ -287,7 +287,7 @@ async def build_post_outs(
                 ),
                 topic={"id": row.topic_id, "name": row.topic_name} if row.topic_id else None,
                 attachments=attachments.get(post.id, []),
-                question=_question_view(
+                question=question_view(
                     post.question,
                     reveal=is_author or row.my_answer is not None,
                     my_answer=row.my_answer,

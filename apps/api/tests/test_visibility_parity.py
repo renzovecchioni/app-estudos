@@ -18,7 +18,7 @@ from estudos.modules.social.models import Post
 from estudos.modules.social.visibility import visible_posts
 from estudos.modules.users.models import User
 from tests.conftest import auth
-from tests.post_routes import POST_ROUTES, route_id
+from tests.post_routes import OWN_SUBJECT, POST_ROUTES, route_id
 from tests.test_follows import make_user
 from tests.test_posts_create import publish, upload
 
@@ -199,6 +199,11 @@ async def test_every_post_route_returns_404_when_not_visible(client, route, scen
         await _hide(post_id)
 
     method, path, body = route
+    if body and OWN_SUBJECT in body.values():
+        subject = await client.post("/subjects", json={"name": "Da Bia"}, headers=auth(bia))
+        assert subject.status_code == 201, subject.text
+        own = subject.json()["id"]
+        body = {k: own if v == OWN_SUBJECT else v for k, v in body.items()}
     r = await client.request(
         method, path.format(post_id=post_id, file_id=file_id), json=body, headers=auth(bia)
     )

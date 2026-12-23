@@ -37,9 +37,10 @@ async def test_create_note_link_pdf_image(client, ana, catalog):
     assert note.json()["body"] == "Lei de Bayes" and note.json()["kind"] == "note"
     assert link.json()["url"] == "https://exemplo.com/a?b=1"
     assert pdf.json()["file_id"] and img.json()["file_id"]
-    assert {"id", "subject_id", "kind", "title", "body", "url", "file_id", "created_at"} == set(
-        note.json()
-    )
+    keys = {"id", "subject_id", "kind", "title", "body", "url", "file_id", "created_at"}
+    assert keys | {"origin", "source_label"} == set(note.json())
+    # Material criado pelo proprio usuario e sempre "own", sem rotulo de origem.
+    assert (note.json()["origin"], note.json()["source_label"]) == ("own", None)
 
 
 @pytest.mark.parametrize(

@@ -154,6 +154,14 @@ class AnswerIn(BaseModel):
     choice_index: StrictInt = Field(ge=0)  # estrito: 1.5, "1" e true nao valem
 
 
+class SaveToSubjectIn(BaseModel):
+    """Materia (do catalogo ou do proprio usuario) que recebe a copia do post."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID
+
+
 class AnswerOut(BaseModel):
     """Unica rota (fora o detalhe do post) em que o gabarito sai para quem acabou de responder."""
 

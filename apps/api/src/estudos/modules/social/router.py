@@ -5,8 +5,10 @@ from fastapi import APIRouter, Depends, Query, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
+from estudos.core.storage import get_storage
+from estudos.modules.materials.schemas import MaterialOut
 from estudos.modules.profiles.service import visible_profile
-from estudos.modules.social import comments, feed, service
+from estudos.modules.social import comments, feed, library, service
 from estudos.modules.social.schemas import (
     AnswerIn,
     AnswerOut,
@@ -18,6 +20,7 @@ from estudos.modules.social.schemas import (
     PostIn,
     PostOut,
     PostPage,
+    SaveToSubjectIn,
 )
 
 router = APIRouter()
@@ -26,6 +29,10 @@ profile_posts_router = APIRouter(prefix="/profiles", tags=["posts"])
 feed_router = APIRouter(prefix="/feed", tags=["feed"])
 saved_router = APIRouter(prefix="/saved-posts", tags=["posts"])
 comments_router = APIRouter(prefix="/comments", tags=["comments"])
+
+# Um balde so para o marcador "Salvos" e o salvar na materia: cada `rate_limit(...)` cria um
+# limitador proprio, entao a dependencia e criada uma vez e reutilizada nas duas rotas.
+_save_post_limit = Depends(rate_limit("save_post", 30, 60))
 
 
 @posts_router.post(
@@ -65,7 +72,7 @@ async def unsupport_post(post_id: UUID, user: CurrentUser, session: SessionDep):
 @posts_router.put(
     "/{post_id}/saved",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(rate_limit("save_post", 30, 60))],
+    dependencies=[_save_post_limit],
 )
 async def save_post(post_id: UUID, user: CurrentUser, session: SessionDep):
     await service.save_post(session, user, post_id)
@@ -76,6 +83,19 @@ async def save_post(post_id: UUID, user: CurrentUser, session: SessionDep):
 async def unsave_post(post_id: UUID, user: CurrentUser, session: SessionDep):
     await service.unsave_post(session, user, post_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@posts_router.post(
+    "/{post_id}/save-to-subject",
+    response_model=list[MaterialOut],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[_save_post_limit],
+)
+async def save_post_to_subject(
+    post_id: UUID, body: SaveToSubjectIn, user: CurrentUser, session: SessionDep
+):
+    """Copia o post para a biblioteca da materia: um material por anexo, ou uma nota."""
+    return await library.save_to_subject(session, get_storage(), user, post_id, body.subject_id)
 
 
 @posts_router.post(

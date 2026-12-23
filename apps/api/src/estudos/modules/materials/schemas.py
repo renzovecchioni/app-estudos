@@ -6,6 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Kind = Literal["note", "link", "pdf", "image"]
+Origin = Literal["own", "post"]
 
 
 def _clean_url(url: str) -> str:
@@ -24,6 +25,9 @@ def _clean_url(url: str) -> str:
 
 
 class MaterialIn(BaseModel):
+    """Material criado pelo proprio usuario: sempre `origin="own"`. Campos de origem (`origin`,
+    `source_*`) mandados pelo cliente sao ignorados; so `save-to-subject` os grava."""
+
     subject_id: UUID
     kind: Kind
     title: str = Field(min_length=1, max_length=200)
@@ -71,6 +75,8 @@ class MaterialOut(BaseModel):
     body: str | None
     url: str | None
     file_id: UUID | None
+    origin: Origin
+    source_label: str | None
     created_at: datetime
 
 

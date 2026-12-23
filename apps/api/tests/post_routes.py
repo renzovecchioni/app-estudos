@@ -5,11 +5,14 @@ lista: toda rota nova que recebe `post_id` (apoio, salvar, responder, salvar na 
 comentarios, denunciar...) entra AQUI, na task que a cria.
 
 Cada item: (metodo, caminho com `{post_id}` e/ou `{file_id}` do 1o anexo, corpo JSON minimo).
+No corpo, o valor `OWN_SUBJECT` e trocado por uma materia propria (valida) do visitante.
 """
 
 from typing import Any
 
 PostRoute = tuple[str, str, dict[str, Any] | None]
+
+OWN_SUBJECT = "{own_subject_id}"
 
 POST_ROUTES: list[PostRoute] = [
     ("GET", "/posts/{post_id}", None),
@@ -25,6 +28,8 @@ POST_ROUTES: list[PostRoute] = [
     # Comentarios: ler e comentar exigem o post visivel (criar tambem exige participar da rede).
     ("GET", "/posts/{post_id}/comments", None),
     ("POST", "/posts/{post_id}/comments", {"body": "oi"}),
+    # Salvar na materia: com materia valida, o post invisivel ainda e 404 (o post vem antes).
+    ("POST", "/posts/{post_id}/save-to-subject", {"subject_id": OWN_SUBJECT}),
 ]
 
 
