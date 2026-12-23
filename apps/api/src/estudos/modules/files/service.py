@@ -13,7 +13,8 @@ from estudos.core.storage import Storage
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Material
 from estudos.modules.profiles.service import can_see_profile
-from estudos.modules.social.models import PostAttachment
+from estudos.modules.social.models import Post, PostAttachment
+from estudos.modules.social.visibility import visible_posts
 from estudos.modules.users.models import User
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -128,10 +129,22 @@ async def _is_visible_avatar(session: AsyncSession, viewer: User, record: File) 
     return owner is not None and await can_see_profile(session, viewer, owner)
 
 
-# Cada regra da acesso a quem NAO e dono; basta uma. Novos casos (ex.: anexo de post visivel)
-# entram nesta tupla, sem mudar `get_readable_file`.
+async def _is_visible_post_attachment(session: AsyncSession, viewer: User, record: File) -> bool:
+    """Anexo de um post que o visitante pode ver (a mesma `visible_posts` da leitura): post
+    apagado, oculto, de perfil privado, sem audiencia ou com bloqueio nao libera o arquivo."""
+    found = await session.scalar(
+        select(PostAttachment.post_id)
+        .join(Post, Post.id == PostAttachment.post_id)
+        .where(PostAttachment.file_id == record.id, visible_posts(viewer))
+    )
+    return found is not None
+
+
+# Cada regra da acesso a quem NAO e dono; basta uma. Novos casos entram nesta tupla, sem mudar
+# `get_readable_file`.
 _READ_GRANTS: tuple[Callable[[AsyncSession, User, File], Awaitable[bool]], ...] = (
     _is_visible_avatar,
+    _is_visible_post_attachment,
 )
 
 

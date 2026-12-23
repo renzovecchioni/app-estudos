@@ -1,25 +1,41 @@
-"""Publicar e apagar posts (Fase 4). Leitura, comentarios e feed vem em outras tasks."""
+"""Publicar, apagar e ler posts (Fase 4). Comentarios e feed vem em outras tasks.
 
+Toda leitura passa por `visibility` (`visible_posts` / `get_visible_post`) e todo `PostOut` sai
+de `build_post_outs`: um montador so para detalhe, listas e a resposta da publicacao.
+"""
+
+from collections.abc import Sequence
 from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.text import normalize_search
 from estudos.modules.files.models import File
 from estudos.modules.files.service import in_use
-from estudos.modules.profiles.policy import can_publish
+from estudos.modules.profiles.policy import can_participate, can_publish, effective_audience
 from estudos.modules.social.achievements import achievement_text, compute_achievement
-from estudos.modules.social.models import Post, PostAttachment
-from estudos.modules.social.schemas import PostIn
+from estudos.modules.social.models import (
+    Comment,
+    Post,
+    PostAnswer,
+    PostAttachment,
+    PostSupport,
+    SavedPost,
+)
+from estudos.modules.social.schemas import PostIn, PostOut
+from estudos.modules.social.visibility import get_own_post, get_visible_post, visible_posts
+from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.subjects.service import get_visible_subject, get_visible_topic
 from estudos.modules.users import clock
 from estudos.modules.users.models import User
 from estudos.modules.users.policy import is_restricted_minor
 
+PAGE_SIZE = 20
 DAILY_POST_LIMIT = 30
 SEARCH_TEXT_MAX = 400  # tamanho da coluna `posts.search_text`
 
@@ -144,9 +160,168 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
 
 async def delete_post(session: AsyncSession, user: User, post_id: UUID) -> None:
     """Apaga logicamente. So o autor; repetir nao muda a data original."""
-    post = await session.get(Post, post_id)
-    if post is None or post.author_id != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Post nao encontrado")
+    post = await get_own_post(session, user, post_id)
     if post.deleted_at is None:
         post.deleted_at = clock.utcnow()
         await session.commit()
+
+
+# --- leitura ------------------------------------------------------------------------------
+
+
+def _count(model, *conditions):
+    return (
+        select(func.count())
+        .select_from(model)
+        .where(model.post_id == Post.id, *conditions)
+        .correlate(Post)
+        .scalar_subquery()
+    )
+
+
+def _mine(model, viewer: User):
+    return (
+        select(model.post_id)
+        .where(model.post_id == Post.id, model.user_id == viewer.id)
+        .correlate(Post)
+        .exists()
+    )
+
+
+def _question_view(question: dict | None, *, reveal: bool, my_answer: int | None) -> dict | None:
+    if question is None:
+        return None
+    return {
+        "statement": question["statement"],
+        "choices": question.get("choices"),
+        "my_answer_index": my_answer,
+        "correct_index": question.get("correct_index") if reveal else None,
+        "explanation": question.get("explanation") if reveal else None,
+    }
+
+
+async def build_post_outs(
+    session: AsyncSession, viewer: User, posts: Sequence[Post]
+) -> list[PostOut]:
+    """`PostOut` de cada post, na ordem recebida, em DUAS consultas para qualquer quantidade.
+
+    1) autor, materia, assunto, contadores e marcas do visitante (subconsultas por post);
+    2) anexos de todos os posts por `IN`.
+    Defesa em profundidade: a 1a consulta repete `visible_posts`; um post que o visitante nao
+    pode ver e descartado (quem chama ja deveria ter filtrado).
+    """
+    ids = [p.id for p in posts]
+    if not ids:
+        return []
+    my_answer = (
+        select(PostAnswer.choice_index)
+        .where(PostAnswer.post_id == Post.id, PostAnswer.user_id == viewer.id)
+        .correlate(Post)
+        .scalar_subquery()
+    )
+    rows = await session.execute(
+        select(
+            Post.id,
+            User.id.label("author_id"),
+            User.username,
+            User.display_name,
+            User.avatar_file_id,
+            User.birth_date,
+            User.profile_visibility,
+            Subject.id.label("subject_id"),
+            Subject.name.label("subject_name"),
+            Topic.id.label("topic_id"),
+            Topic.name.label("topic_name"),
+            _count(PostSupport).label("support_count"),
+            _count(Comment, Comment.deleted_at.is_(None), Comment.hidden_at.is_(None)).label(
+                "comment_count"
+            ),
+            _count(PostAnswer).label("answer_count"),
+            _mine(PostSupport, viewer).label("supported_by_me"),
+            _mine(SavedPost, viewer).label("saved_by_me"),
+            my_answer.label("my_answer"),
+        )
+        .join(User, User.id == Post.author_id)
+        .outerjoin(Subject, Subject.id == Post.subject_id)
+        .outerjoin(Topic, Topic.id == Post.topic_id)
+        .where(Post.id.in_(ids), visible_posts(viewer))
+    )
+    extra = {row.id: row for row in rows}
+    attachments: dict[UUID, list[dict]] = {}
+    found = await session.execute(
+        select(PostAttachment.post_id, PostAttachment.file_id, File.mime)
+        .join(File, File.id == PostAttachment.file_id)
+        .where(PostAttachment.post_id.in_(list(extra)))
+        .order_by(PostAttachment.post_id, PostAttachment.position)
+    )
+    for post_id, file_id, mime in found:
+        attachments.setdefault(post_id, []).append({"file_id": file_id, "mime": mime})
+
+    out = []
+    for post in posts:
+        row = extra.get(post.id)
+        if row is None:
+            continue
+        is_author = row.author_id == viewer.id
+        audience = effective_audience(post.visibility, row.profile_visibility)
+        show_avatar = is_author or can_participate(row.birth_date, row.username)
+        out.append(
+            PostOut(
+                id=post.id,
+                author={
+                    "id": row.author_id,
+                    "username": row.username,
+                    "display_name": row.display_name,
+                    "avatar_file_id": row.avatar_file_id if show_avatar else None,
+                },
+                kind=post.kind,
+                title=post.title,
+                body=post.body,
+                visibility=post.visibility,
+                audience="only_author" if audience == "none" else audience,
+                subject=(
+                    {"id": row.subject_id, "name": row.subject_name} if row.subject_id else None
+                ),
+                topic={"id": row.topic_id, "name": row.topic_name} if row.topic_id else None,
+                attachments=attachments.get(post.id, []),
+                question=_question_view(
+                    post.question,
+                    reveal=is_author or row.my_answer is not None,
+                    my_answer=row.my_answer,
+                ),
+                achievement=post.achievement,
+                support_count=row.support_count,
+                comment_count=row.comment_count,
+                answer_count=row.answer_count,
+                supported_by_me=row.supported_by_me,
+                saved_by_me=row.saved_by_me,
+                status="em_analise" if post.hidden_at is not None else "visible",
+                created_at=post.created_at,
+            )
+        )
+    return out
+
+
+async def read_post(session: AsyncSession, viewer: User, post_id: UUID) -> PostOut:
+    post = await get_visible_post(session, viewer, post_id)
+    return (await build_post_outs(session, viewer, [post]))[0]
+
+
+async def profile_posts(
+    session: AsyncSession, viewer: User, author: User, cursor: str | None
+) -> tuple[list[PostOut], str | None]:
+    """Posts de `author` que `viewer` pode ver, mais novos primeiro, 20 por pagina.
+
+    Quem chama ja conferiu que o perfil e visivel ao visitante.
+    """
+    query = select(Post).where(Post.author_id == author.id, visible_posts(viewer))
+    if cursor is not None:
+        before_at, before_id = decode_cursor(cursor)
+        query = query.where(tuple_(Post.created_at, Post.id) < tuple_(before_at, before_id))
+    query = query.order_by(Post.created_at.desc(), Post.id.desc()).limit(PAGE_SIZE + 1)
+    posts = list(await session.scalars(query))
+    page = posts[:PAGE_SIZE]
+    next_cursor = None
+    if len(posts) > PAGE_SIZE:
+        next_cursor = encode_cursor(page[-1].created_at, page[-1].id)
+    return await build_post_outs(session, viewer, page), next_cursor

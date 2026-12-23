@@ -22,6 +22,28 @@ NOW = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)  # 12h de 21/12 em Sao Paulo
 TODAY = date(2026, 12, 21)
 PDF = b"%PDF-1.4\n%fake body\n"
 IMAGES = (make_png, make_jpeg, make_webp)
+# Campos do `PostOut` (o POST devolve o post completo, como a leitura).
+POST_OUT_KEYS = {
+    "id",
+    "author",
+    "kind",
+    "title",
+    "body",
+    "visibility",
+    "audience",
+    "subject",
+    "topic",
+    "attachments",
+    "question",
+    "achievement",
+    "support_count",
+    "comment_count",
+    "answer_count",
+    "supported_by_me",
+    "saved_by_me",
+    "status",
+    "created_at",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -153,7 +175,7 @@ async def test_every_kind_creates_a_post(client, kind):
     )
     assert r.status_code == 201, r.text
     body = r.json()
-    assert set(body) == {"id", "kind", "created_at"} and body["kind"] == kind
+    assert set(body) == POST_OUT_KEYS and body["kind"] == kind
     row = await post_row(body["id"])
     assert row.author_id == UUID(ana["id"]) and row.kind == kind
 

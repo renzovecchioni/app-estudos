@@ -115,9 +115,65 @@ class PostIn(BaseModel):
         return self
 
 
-class PostCreated(BaseModel):
-    """Resposta minima da publicacao; o `PostOut` completo vem com a leitura de posts."""
-
+class AuthorOut(BaseModel):
     id: UUID
+    username: str | None
+    display_name: str | None
+    # So quando a foto e legivel pelo visitante (o autor participa da rede ou e o proprio).
+    avatar_file_id: UUID | None
+
+
+class NamedRef(BaseModel):
+    id: UUID
+    name: str
+
+
+class AttachmentOut(BaseModel):
+    file_id: UUID
+    mime: str
+
+
+class QuestionView(BaseModel):
+    """Questao como o visitante a ve. `correct_index` e `explanation` so para o autor e para
+    quem ja respondeu; para os outros vem `null` (o gabarito nunca sai do servidor antes)."""
+
+    statement: str
+    choices: list[str] | None
+    my_answer_index: int | None
+    correct_index: int | None
+    explanation: str | None
+
+
+# Audiencia EFETIVA, calculada na leitura (a mais restrita entre o post e o perfil atual do
+# autor): `public` = qualquer pessoa logada; `followers` = seguidores aceitos e o autor;
+# `only_author` = so o autor (perfil privado).
+EffectiveAudience = Literal["public", "followers", "only_author"]
+# `em_analise`: oculto pela moderacao; so o autor chega a ver o post nesse estado.
+PostStatus = Literal["visible", "em_analise"]
+
+
+class PostOut(BaseModel):
+    id: UUID
+    author: AuthorOut
     kind: Kind
+    title: str | None
+    body: str | None
+    visibility: Visibility  # a escolhida na publicacao
+    audience: EffectiveAudience
+    subject: NamedRef | None
+    topic: NamedRef | None
+    attachments: list[AttachmentOut]
+    question: QuestionView | None
+    achievement: dict | None
+    support_count: int
+    comment_count: int
+    answer_count: int
+    supported_by_me: bool
+    saved_by_me: bool
+    status: PostStatus
     created_at: datetime
+
+
+class PostPage(BaseModel):
+    items: list[PostOut]
+    next_cursor: str | None

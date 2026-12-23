@@ -25,6 +25,7 @@ PROFILE_KEYS = {
     "interests",
     "followers_count",
     "following_count",
+    "posts_count",
     "relationship",
     "visibility",
 }

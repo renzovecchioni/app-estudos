@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.modules.profiles import policy
 from estudos.modules.profiles.models import Block, Follow
+from estudos.modules.social.models import Post
+from estudos.modules.social.visibility import visible_posts
 from estudos.modules.users.models import User
 from estudos.modules.users.policy import ADULT_AGE, is_restricted_minor
 
@@ -222,7 +224,7 @@ async def can_see_profile(session: AsyncSession, viewer: User, target: User) -> 
     )
 
 
-async def _visible_target(session: AsyncSession, viewer: User, username: str) -> User:
+async def visible_profile(session: AsyncSession, viewer: User, username: str) -> User:
     """O perfil pedido, ou 404 com a mesma mensagem para inexistente, privado, menor e bloqueio."""
     target = await _target_by_username(session, username)
     if target is None or not await can_see_profile(session, viewer, target):
@@ -302,7 +304,7 @@ async def list_connections(
     cursor: str | None,
 ) -> tuple[list[User], str | None]:
     """Seguidores ou seguindo de um perfil visivel ao visitante, so vinculos aceitos."""
-    target = await _visible_target(session, viewer, username)
+    target = await visible_profile(session, viewer, username)
     if not await _lists_visible(session, viewer, target):
         raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
 
@@ -330,7 +332,7 @@ async def _follow_status(session: AsyncSession, follower_id: UUID, followee_id: 
 
 async def public_profile(session: AsyncSession, viewer: User, username: str) -> dict:
     """Perfil publico (campos de `PublicProfile`). 404 em qualquer recusa, sem revelar nada."""
-    target = await _visible_target(session, viewer, username)
+    target = await visible_profile(session, viewer, username)
     is_self = target.id == viewer.id
     if is_self:
         following, follows_me, blocked_by_me = "none", False, False
@@ -358,6 +360,12 @@ async def public_profile(session: AsyncSession, viewer: User, username: str) -> 
         ),
         "following_count": await _count_connections(
             session, viewer, target, "following", lists_visible=lists_visible
+        ),
+        # So os posts que ESTE visitante pode ver (o dono: os seus, inclusive em analise).
+        "posts_count": await session.scalar(
+            select(func.count())
+            .select_from(Post)
+            .where(Post.author_id == target.id, visible_posts(viewer))
         ),
         "relationship": {
             "following": following,

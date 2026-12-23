@@ -49,5 +49,6 @@ class PublicProfile(BaseModel):
     interests: list[str]
     followers_count: int
     following_count: int
+    posts_count: int  # so os posts que o visitante pode ver
     relationship: Relationship
     visibility: Literal["private", "followers", "public"]
