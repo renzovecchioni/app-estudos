@@ -636,3 +636,87 @@ async def test_script_rejects_bad_arguments(client, capsys):
     for argv in (["hide", "user", str(uuid4())], ["hide", "post", "nao-e-uuid"], ["nada"]):
         code = await run_script(argv)
         assert code != 0
+
+
+# --- alvo ja revisado pelo operador ---------------------------------------------------------
+
+
+async def test_unreviewed_target_still_hides_at_three(client):
+    ana = await make_user(client, "ana", "public")
+    post_id = await post_of(client, ana)
+    other_id = await post_of(client, ana)
+    # Revisao de OUTRO alvo nao conta para este.
+    await hide_by_reports(client, "post", other_id)
+    async with SessionLocal() as s:
+        await service.set_hidden(s, "post", UUID(other_id), hidden=False)
+    await hide_by_reports(client, "post", post_id)
+    assert await hidden_at(Post, post_id) is not None
+
+
+async def assert_new_reports_do_not_hide(client, model, target_type: str, target_id: str):
+    newcomers = await people(client, 3)
+    for who in newcomers:
+        r = await report(client, who, target_type, target_id)
+        assert r.status_code == 201 and r.json() == RECEIVED
+    assert await hidden_at(model, target_id) is None
+    fresh = {str(r.reporter_id): r.status for r in await report_rows()}
+    assert [fresh[w["id"]] for w in newcomers] == ["open"] * 3  # ficam na fila do operador
+
+
+async def test_restored_target_is_not_auto_hidden_again(client):
+    ana = await make_user(client, "ana", "public")
+    post_id = await post_of(client, ana)
+    await hide_by_reports(client, "post", post_id)
+    assert await hidden_at(Post, post_id) is not None
+    async with SessionLocal() as s:
+        await service.set_hidden(s, "post", UUID(post_id), hidden=False)
+    await assert_new_reports_do_not_hide(client, Post, "post", post_id)
+
+
+async def test_restored_comment_is_not_auto_hidden_again(client):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    post_id = await post_of(client, ana)
+    comment_id = (await new_comment(client, bia, post_id))["id"]
+    await hide_by_reports(client, "comment", comment_id)
+    async with SessionLocal() as s:
+        await service.set_hidden(s, "comment", UUID(comment_id), hidden=False)
+    await assert_new_reports_do_not_hide(client, Comment, "comment", comment_id)
+
+
+async def test_operator_hide_then_restore_marks_target_as_reviewed(client):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    post_id = await post_of(client, ana)
+    await report(client, bia, "post", post_id)
+    assert await run_script(["hide", "post", post_id]) == 0
+    assert await run_script(["restore", "post", post_id]) == 0
+    await assert_new_reports_do_not_hide(client, Post, "post", post_id)
+
+
+async def test_dismissed_report_marks_target_as_reviewed(client):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    post_id = await post_of(client, ana)
+    await report(client, bia, "post", post_id)
+    report_id = str((await report_rows())[0].id)
+    assert await run_script(["dismiss", report_id]) == 0
+    await assert_new_reports_do_not_hide(client, Post, "post", post_id)
+
+
+async def test_restore_racing_the_third_report_never_leaves_it_hidden(client, slow_commit):
+    """O restore e a denuncia travam a MESMA linha do alvo: em qualquer ordem, quem chega
+    depois ve o resultado do outro, e o alvo restaurado termina visivel."""
+    ana = await make_user(client, "ana", "public")
+    post_id = await post_of(client, ana)
+    reporters = await people(client, 3)
+    for who in reporters[:2]:
+        assert (await report(client, who, "post", post_id)).status_code == 201
+
+    async def restore():
+        async with SessionLocal() as s:
+            await service.set_hidden(s, "post", UUID(post_id), hidden=False)
+
+    results = await asyncio.gather(report(client, reporters[2], "post", post_id), restore())
+    assert results[0].status_code == 201
+    assert await hidden_at(Post, post_id) is None

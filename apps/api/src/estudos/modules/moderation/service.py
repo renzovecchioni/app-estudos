@@ -8,7 +8,10 @@ rota nenhuma: so o operador as ve (`scripts/reports.py`).
 Ocultacao automatica: 3 denunciantes DISTINTOS com denuncia aberta ocultam o post/comentario,
 na mesma transacao do INSERT. A linha do alvo e travada (`FOR UPDATE`) antes de inserir e
 contar: denuncias simultaneas se enfileiram e a ultima ve as outras (sem a trava, cada uma so
-contaria a propria e o alvo nunca seria ocultado). Usuario denunciado so acumula a fila.
+contaria a propria e o alvo nunca seria ocultado). Alvo ja revisado pelo operador (alguma
+denuncia `dismissed`/`actioned`) nao e mais ocultado automaticamente (`_reviewed`). O operador
+(`set_hidden`, `resolve`) toma a mesma trava da linha do alvo. Usuario denunciado so acumula a
+fila.
 """
 
 from uuid import UUID
@@ -69,6 +72,30 @@ async def _open_reporters(session: AsyncSession, target_type: str, target_id: UU
     )
 
 
+async def _reviewed(session: AsyncSession, target_type: str, target_id: UUID) -> bool:
+    """O operador ja decidiu sobre este alvo: existe denuncia `dismissed` ou `actioned`.
+
+    Alvo revisado nao e mais ocultado automaticamente (novas denuncias so entram na fila);
+    senao 3 contas novas desfariam um `restore`. Seguro porque post e comentario nao sao
+    editaveis: o conteudo revisado e o mesmo de agora. Limite conhecido: `hide` seguido de
+    `restore` sem nenhuma denuncia aberta naquele momento nao deixa rastro (nao ha linha para
+    marcar), entao esse alvo continua sujeito a ocultacao automatica.
+    """
+    return bool(
+        await session.scalar(
+            select(
+                select(Report.id)
+                .where(
+                    Report.target_type == target_type,
+                    Report.target_id == target_id,
+                    Report.status != "open",
+                )
+                .exists()
+            )
+        )
+    )
+
+
 async def create_report(session: AsyncSession, viewer: User, data: ReportIn) -> None:
     """Registra a denuncia (idempotente por denunciante e alvo) e oculta no limite."""
     author_id = await _visible_author(session, viewer, data)  # visibilidade ANTES de tudo
@@ -90,9 +117,13 @@ async def create_report(session: AsyncSession, viewer: User, data: ReportIn) -> 
         )
         .on_conflict_do_nothing(constraint="uq_reports_reporter_target")
     )
-    if target is not None and target.hidden_at is None:
-        if await _open_reporters(session, data.target_type, data.target_id) >= HIDE_THRESHOLD:
-            target.hidden_at = clock.utcnow()
+    if (
+        target is not None
+        and target.hidden_at is None
+        and not await _reviewed(session, data.target_type, data.target_id)
+        and await _open_reporters(session, data.target_type, data.target_id) >= HIDE_THRESHOLD
+    ):
+        target.hidden_at = clock.utcnow()
     await session.commit()
 
 
@@ -138,5 +169,9 @@ async def resolve(session: AsyncSession, report_id: UUID, status: str) -> None:
     report = await session.get(Report, report_id)
     if report is None:
         raise ModerationError(f"Denuncia {report_id} nao encontrada")
+    model = _CONTENT.get(report.target_type)
+    if model is not None:
+        # Mesma trava da denuncia: a revisao e a contagem nunca se cruzam no meio.
+        await _lock(session, model, report.target_id)
     report.status = status
     await session.commit()
