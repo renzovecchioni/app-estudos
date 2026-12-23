@@ -142,6 +142,17 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
 
   return (
     <View style={styles.wrap}>
+      <Button
+        label="Cancelar"
+        variant="ghost"
+        onPress={() => {
+          attachments.discardAll();
+          onDone();
+        }}
+      />
+      <Text variant="title" accessibilityRole="header">
+        Nova publicação
+      </Text>
       <View style={styles.group}>
         <Text variant="label">Tipo de publicação</Text>
         <View style={styles.row}>

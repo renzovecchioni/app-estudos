@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import { useUploadFile } from "@/api/materials";
+import { useDeleteFile, useUploadFile } from "@/api/materials";
 import { toFormData, type PickedFile } from "@/lib/upload";
 
 import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./composer";
@@ -12,6 +12,7 @@ import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./
  */
 export function useAttachments() {
   const upload = useUploadFile();
+  const deleteFile = useDeleteFile();
   const ref = useRef<AttachmentItem[]>([]);
   const counter = useRef(0);
   const [items, setItems] = useState<AttachmentItem[]>([]);
@@ -25,9 +26,14 @@ export function useAttachments() {
   const patch = (key: string, changes: Partial<AttachmentItem>) =>
     update((list) => list.map((a) => (a.key === key ? { ...a, ...changes } : a)));
 
+  /** Apaga no servidor sem travar a tela: se falhar, o arquivo só continua sem uso (conta no teto). */
+  const discardRemote = (fileId: string) => deleteFile.mutate(fileId, { onError: () => {} });
+
   async function send(key: string, picked: PickedFile) {
     try {
       const sent = await upload.mutateAsync(toFormData(picked));
+      // Removido (ou rascunho cancelado) durante o envio: o arquivo recém-criado não será usado.
+      if (!ref.current.some((a) => a.key === key)) return discardRemote(sent.id);
       patch(key, { status: "done", fileId: sent.id, mime: sent.mime, error: undefined });
     } catch (e) {
       patch(key, { status: "failed", error: attachmentErrorMessage(e) });
@@ -61,8 +67,19 @@ export function useAttachments() {
     void send(key, item.picked);
   }
 
-  /** Um envio em andamento do item removido termina sem efeito (o `patch` não acha a chave). */
-  const remove = (key: string) => update((list) => list.filter((a) => a.key !== key));
+  /** Tira da lista e apaga o arquivo já enviado (best-effort). Envio em andamento: ver `send`. */
+  function remove(key: string) {
+    const item = ref.current.find((a) => a.key === key);
+    update((list) => list.filter((a) => a.key !== key));
+    if (item?.status === "done" && item.fileId) discardRemote(item.fileId);
+  }
 
-  return { items, pickError, add, retry, remove, full: items.length >= MAX_ATTACHMENTS };
+  /** Cancelar o rascunho: apaga todos os arquivos já enviados (NÃO usar quando a publicação falha). */
+  function discardAll() {
+    const sent = ref.current.flatMap((a) => (a.status === "done" && a.fileId ? [a.fileId] : []));
+    update(() => []);
+    sent.forEach(discardRemote);
+  }
+
+  return { items, pickError, add, retry, remove, discardAll, full: items.length >= MAX_ATTACHMENTS };
 }

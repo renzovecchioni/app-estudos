@@ -18,26 +18,32 @@ export default function NovaPublicacaoScreen() {
   const me = useMe();
   // Aberta por link direto não há para onde voltar: vai para a Rede.
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/rede"));
+  const form = me.data && canPublish(me.data) ? me.data : null;
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: colors.background }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <Screen scroll>
-        <Button label="Cancelar" variant="ghost" onPress={goBack} />
-        <Text variant="title" accessibilityRole="header">
-          Nova publicação
-        </Text>
-        {me.isError ? (
-          <ErrorState onRetry={() => me.refetch()} />
-        ) : !me.data ? (
-          <Text tone="muted">Carregando…</Text>
-        ) : canPublish(me.data) ? (
-          <Composer me={me.data} onDone={goBack} />
+        {form ? (
+          // O formulário tem o próprio Cancelar: ele apaga os anexos já enviados do rascunho.
+          <Composer me={form} onDone={goBack} />
         ) : (
           <>
-            <RestrictedBanner />
-            <PrivateProfileNotice />
+            <Button label="Cancelar" variant="ghost" onPress={goBack} />
+            <Text variant="title" accessibilityRole="header">
+              Nova publicação
+            </Text>
+            {me.isError ? (
+              <ErrorState onRetry={() => me.refetch()} />
+            ) : !me.data ? (
+              <Text tone="muted">Carregando…</Text>
+            ) : (
+              <>
+                <RestrictedBanner />
+                <PrivateProfileNotice />
+              </>
+            )}
           </>
         )}
       </Screen>

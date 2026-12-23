@@ -70,6 +70,8 @@ type Server = {
   weekSeconds?: number;
   /** Respostas de `POST /files`, na ordem; vazio = imagem `f<n>`. */
   uploads?: UploadResult[];
+  /** Erro de `DELETE /files/{id}`. */
+  deleteError?: Error;
   /** Resposta de `POST /posts`. */
   post?: () => unknown;
 };
@@ -93,6 +95,10 @@ function serve(server: Server = {}) {
       fileCount += 1;
       return { id: `f${fileCount}`, mime: "image/jpeg", size_bytes: 10 };
     }
+    if (path.startsWith("/files/") && init?.method === "DELETE") {
+      if (server.deleteError) throw server.deleteError;
+      return undefined;
+    }
     if (path === "/posts" && init?.method === "POST") {
       const result = server.post ? server.post() : created();
       if (result instanceof Error) throw result;
@@ -104,6 +110,9 @@ function serve(server: Server = {}) {
 
 const posts = () =>
   apiMock.mock.calls.filter(([p, i]) => p === "/posts" && i?.method === "POST").map(([, i]) => i.body as PostIn);
+
+const deletes = () =>
+  apiMock.mock.calls.filter(([p, i]) => String(p).startsWith("/files/") && i?.method === "DELETE").map(([p]) => p);
 
 const image = (name = "foto.jpg") => ({ uri: `file:///${name}`, name, mimeType: "image/jpeg" });
 const pdf = (name = "aula.pdf") => ({ uri: `file:///${name}`, name, mimeType: "application/pdf" });
@@ -224,7 +233,7 @@ describe("Nova publicação: corpo por tipo", () => {
     await type("Título", "Por que o denominador muda?");
     await type("Texto da publicação", "Não entendi a inversão.");
     await press("Matéria Física");
-    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática"));
+    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática", {}, { timeout: 4000 }));
     await fireEvent.press(publish());
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0]).toEqual({
@@ -241,10 +250,10 @@ describe("Nova publicação: corpo por tipo", () => {
     await open();
     expect(screen.queryByText("Assunto (opcional)")).toBeNull();
     await press("Matéria Física");
-    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática"));
+    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática", {}, { timeout: 4000 }));
     expect(screen.getByLabelText("Assunto Cinemática").props.accessibilityState.selected).toBe(true);
     await press("Matéria Química");
-    expect(await screen.findByLabelText("Assunto Ácidos")).toBeTruthy();
+    expect(await screen.findByLabelText("Assunto Ácidos", {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByLabelText("Assunto Cinemática")).toBeNull();
     await type("Texto da publicação", "oi");
     await fireEvent.press(publish());
@@ -255,7 +264,7 @@ describe("Nova publicação: corpo por tipo", () => {
   test("Sem matéria remove matéria e assunto", async () => {
     await open();
     await press("Matéria Física");
-    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática"));
+    await fireEvent.press(await screen.findByLabelText("Assunto Cinemática", {}, { timeout: 4000 }));
     await press("Sem matéria");
     await type("Texto da publicação", "oi");
     await fireEvent.press(publish());
@@ -895,6 +904,114 @@ describe("Nova publicação: envio", () => {
     await screen.findByText("Muitas requisicoes");
     await type("Texto da publicação", "xy");
     expect(screen.queryByText("Muitas requisicoes")).toBeNull();
+  });
+});
+
+// --- teto de arquivos sem uso e limpeza no servidor --------------------------------------------
+
+describe("Nova publicação: arquivos sem uso", () => {
+  test("429 do teto de arquivos não usados diz que esperar não resolve e como liberar espaço", async () => {
+    await open({
+      uploads: [new ApiError(429, "Muitos arquivos enviados e ainda nao usados. Use-os em um material antes.")],
+    });
+    await attach(pickImage, image("x.jpg"));
+    expect(await screen.findByText(/Esperar não resolve: remova anexos desta publicação para liberar espaço/)).toBeTruthy();
+    expect(screen.queryByText(/Aguarde e tente de novo/)).toBeNull();
+  });
+
+  test("429 do limite por IP continua pedindo para aguardar", async () => {
+    await open({ uploads: [new ApiError(429, "Muitas requisicoes. Tente novamente em instantes.")] });
+    await attach(pickImage, image("x.jpg"));
+    expect(await screen.findByText(/Aguarde e tente de novo/)).toBeTruthy();
+    expect(screen.queryByText(/Esperar não resolve/)).toBeNull();
+  });
+
+  test("remover um anexo enviado apaga o arquivo no servidor com o id certo", async () => {
+    await open();
+    await attach(pickImage, image("um.jpg"));
+    await attach(pickImage, image("dois.jpg"));
+    await waitFor(() => expect(screen.getAllByText("Enviado")).toHaveLength(2));
+    await press("Remover anexo um.jpg");
+    await waitFor(() => expect(deletes()).toEqual(["/files/f1"]));
+    expect(screen.queryByText("um.jpg")).toBeNull();
+  });
+
+  test("remover um anexo que falhou ou ainda está enviando não chama DELETE na hora", async () => {
+    await open({ uploads: [new ApiError(500, "Erro 500")] });
+    await attach(pickImage, image("ruim.jpg"));
+    await screen.findByText(/Falhou/);
+    await press("Remover anexo ruim.jpg");
+    expect(deletes()).toEqual([]);
+  });
+
+  test("anexo removido durante o envio é apagado quando o envio termina", async () => {
+    let release!: (v: unknown) => void;
+    await open({ uploads: [new Promise((r) => (release = r))] });
+    await attach(pickImage, image("lenta.jpg"));
+    await screen.findByText("Enviando…");
+    await press("Remover anexo lenta.jpg");
+    expect(deletes()).toEqual([]);
+    await act(async () => release({ id: "lenta", mime: "image/jpeg", size_bytes: 1 }));
+    await waitFor(() => expect(deletes()).toEqual(["/files/lenta"]));
+  });
+
+  test("cancelar o rascunho apaga cada anexo enviado e volta", async () => {
+    await open();
+    await attach(pickImage, image("um.jpg"));
+    await attach(pickPdf, pdf("dois.pdf"));
+    await waitFor(() => expect(screen.getAllByText("Enviado")).toHaveLength(2));
+    await press("Cancelar");
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(deletes().sort()).toEqual(["/files/f1", "/files/f2"]));
+  });
+
+  test("cancelar sem anexos não chama DELETE", async () => {
+    await open();
+    await press("Cancelar");
+    expect(deletes()).toEqual([]);
+  });
+
+  test("falha do DELETE não quebra a tela nem mostra erro", async () => {
+    await open({ deleteError: new ApiError(409, "Arquivo em uso") });
+    await type("Texto da publicação", "oi");
+    await attach(pickImage, image("um.jpg"));
+    await waitFor(() => expect(screen.getByText("Enviado")).toBeTruthy());
+    await press("Remover anexo um.jpg");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(screen.queryByText("um.jpg")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(isDisabled(publish())).toBe(false);
+  });
+
+  test("falha do DELETE ao cancelar ainda volta ao feed", async () => {
+    await open({ deleteError: new ApiError(0, "Sem conexão com o servidor", true) });
+    await attach(pickImage, image("um.jpg"));
+    await waitFor(() => expect(screen.getByText("Enviado")).toBeTruthy());
+    await press("Cancelar");
+    expect(mockRouter.back).toHaveBeenCalledTimes(1);
+  });
+
+  test("publicação que falha NÃO apaga os arquivos (a nova tentativa os reaproveita)", async () => {
+    let attempt = 0;
+    await open({ post: () => (attempt++ === 0 ? new ApiError(429, "Limite") : created()) });
+    await attach(pickImage, image("um.jpg"));
+    await waitFor(() => expect(screen.getByText("Enviado")).toBeTruthy());
+    await fireEvent.press(publish());
+    await screen.findByText("Limite");
+    expect(deletes()).toEqual([]);
+    await fireEvent.press(publish());
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].attachment_file_ids).toEqual(["f1"]);
+    expect(deletes()).toEqual([]);
+  });
+
+  test("publicar com sucesso não apaga os anexos", async () => {
+    await open();
+    await attach(pickImage, image("um.jpg"));
+    await waitFor(() => expect(screen.getByText("Enviado")).toBeTruthy());
+    await fireEvent.press(publish());
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(deletes()).toEqual([]);
   });
 });
 

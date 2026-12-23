@@ -75,6 +75,12 @@ export const useUploadFile = () =>
     mutationFn: (body: FormData) => api<UploadedFile>("/files", { method: "POST", body }),
   });
 
+/** Apaga um arquivo enviado e ainda sem uso (204; 404 uniforme; 409 se já estiver em uso). */
+export const useDeleteFile = () =>
+  useMutation({
+    mutationFn: (id: string) => api<void>(`/files/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  });
+
 /** Pede um link assinado de 5 minutos e abre o arquivo no navegador do aparelho. */
 export const useOpenFile = () =>
   useMutation({
