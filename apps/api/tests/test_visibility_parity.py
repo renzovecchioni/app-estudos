@@ -13,7 +13,7 @@ from sqlalchemy import insert, select, update
 
 from estudos.core.db import SessionLocal
 from estudos.modules.profiles.models import Block, Follow
-from estudos.modules.profiles.policy import can_view_post, effective_audience
+from estudos.modules.profiles.policy import can_participate, can_view_post, effective_audience
 from estudos.modules.social.models import Post
 from estudos.modules.social.visibility import visible_posts
 from estudos.modules.users.models import User
@@ -31,14 +31,23 @@ FLAGS = (False, True)
 WHEN = datetime(2026, 12, 1, tzinfo=UTC)
 
 
+# O visitante: participa (adulto com username) ou nao (menor restrito, adulto sem username).
+# Gravados direto no banco, com vinculos que o PATCH /me desfaria: dado inconsistente de
+# proposito, para provar que a regra (e nao so a escrita) protege.
+VIEWER_KINDS = ("adult", "minor", "adult_without_username")
+
+
 def _user_row(kind: str, profile_visibility: str) -> dict:
     uid = uuid4()
+    birth = {"minor_without_birth_date": None, "minor": date(2015, 1, 1)}.get(
+        kind, date(2000, 1, 1)
+    )
     return {
         "id": uid,
         "email": f"{uid.hex}@example.com",
         "password_hash": "x",
         "username": None if kind == "adult_without_username" else f"u{uid.hex[:20]}",
-        "birth_date": None if kind == "minor_without_birth_date" else date(2000, 1, 1),
+        "birth_date": birth,
         "profile_visibility": profile_visibility,
     }
 
@@ -69,11 +78,14 @@ async def test_pure_and_sql_agree_on_every_combination():
             post_info[pid] = (author_id, visibility, hidden, deleted)
     # Cada visitante tem o MESMO vinculo com todos os autores. O banco aceita seguir e bloquear
     # ao mesmo tempo (o service desfaz o seguimento, mas o SQL nao pode depender disso).
-    viewers = {}  # id -> (relation, blocks_author, blocked_by_author)
-    for relation, v_blocks, a_blocks in itertools.product(RELATIONS, FLAGS, FLAGS):
-        row = _user_row("adult", "public")
+    viewers = {}  # id -> (tipo, relation, blocks_author, blocked_by_author, participa)
+    for viewer_kind, relation, v_blocks, a_blocks in itertools.product(
+        VIEWER_KINDS, RELATIONS, FLAGS, FLAGS
+    ):
+        row = _user_row(viewer_kind, "public")
         users.append(row)
-        viewers[row["id"]] = (relation, v_blocks, a_blocks)
+        participates = can_participate(row["birth_date"], row["username"])
+        viewers[row["id"]] = (viewer_kind, relation, v_blocks, a_blocks, participates)
         for author_id, _, _ in authors:
             if relation != "none":
                 follows.append(
@@ -84,8 +96,10 @@ async def test_pure_and_sql_agree_on_every_combination():
             if a_blocks:
                 blocks.append({"blocker_id": author_id, "blocked_id": row["id"]})
     # Os autores tambem visitam: os proprios posts (e autor) e os dos outros (sem vinculo).
-    for author_id, _, _ in authors:
-        viewers[author_id] = ("none", False, False)
+    for row in users[: len(authors)]:
+        kind = next(k for a, k, _ in authors if a == row["id"])
+        participates = can_participate(row["birth_date"], row["username"])
+        viewers[row["id"]] = (kind, "none", False, False, participates)
 
     async with SessionLocal() as s:
         await s.execute(insert(User), users)
@@ -97,31 +111,34 @@ async def test_pure_and_sql_agree_on_every_combination():
     profile_of = {a: (kind, profile) for a, kind, profile in authors}
     combos, checked, mismatches = set(), 0, []
     async with SessionLocal() as s:
-        for viewer_id, (relation, v_blocks, a_blocks) in viewers.items():
+        for viewer_id, (v_kind, rel, v_blocks, a_blocks, participates) in viewers.items():
             viewer = await s.get(User, viewer_id)
             seen = set(await s.scalars(select(Post.id).where(visible_posts(viewer))))
             for pid, (author_id, visibility, hidden, deleted) in post_info.items():
                 is_author = author_id == viewer_id
                 kind, profile = profile_of[author_id]
-                rel = relation if viewer_id not in profile_of else "none"
                 expected = can_view_post(
                     is_author=is_author,
                     audience=effective_audience(visibility, profile),
                     follows_accepted=rel == "accepted",
+                    viewer_participates=participates,
                     blocked=v_blocks or a_blocks,
                     hidden=hidden,
                     deleted=deleted,
                 )
-                combos.add(
-                    (kind, profile, visibility, is_author, rel, v_blocks, a_blocks, hidden, deleted)
-                )
+                combo = (
+                    v_kind, kind, profile, visibility, is_author, rel, v_blocks, a_blocks,
+                    hidden, deleted,
+                )  # fmt: skip
+                combos.add(combo)
                 checked += 1
                 if (pid in seen) != expected:
-                    mismatches.append((kind, profile, visibility, is_author, rel, hidden, deleted))
+                    mismatches.append(combo)
     assert not mismatches, mismatches[:10]
-    # Prova de cobertura: todas as combinacoes possiveis apareceram (autor nao bloqueia a si
-    # mesmo nem segue a si mesmo: essas nao existem).
+    # Prova de cobertura: todas as combinacoes possiveis apareceram. Autor nao segue nem bloqueia
+    # a si mesmo, e quando visita o proprio post o tipo do visitante e o dele.
     non_author = itertools.product(
+        VIEWER_KINDS + AUTHOR_KINDS[2:],  # autores menores sem data tambem visitam os outros
         AUTHOR_KINDS,
         PROFILE_VISIBILITIES,
         POST_VISIBILITIES,
@@ -132,12 +149,20 @@ async def test_pure_and_sql_agree_on_every_combination():
         FLAGS,
         FLAGS,
     )
-    as_author = itertools.product(
-        AUTHOR_KINDS, PROFILE_VISIBILITIES, POST_VISIBILITIES, [True], ["none"], [False],
-        [False], FLAGS, FLAGS,
-    )  # fmt: skip
-    assert combos == set(non_author) | set(as_author)
-    assert len(combos) == 936 and checked == len(viewers) * len(post_info) == 21 * 72
+    expected_non_author = {
+        c
+        for c in non_author
+        # O "menor sem data" so visita como autor (sem vinculo nem bloqueio).
+        if c[0] != "minor_without_birth_date" or (c[5] == "none" and not c[6] and not c[7])
+    }
+    as_author = {
+        (k, k, p, v, True, "none", False, False, h, d)
+        for k, p, v, h, d in itertools.product(
+            AUTHOR_KINDS, PROFILE_VISIBILITIES, POST_VISIBILITIES, FLAGS, FLAGS
+        )
+    }
+    assert combos == expected_non_author | as_author
+    assert checked == len(viewers) * len(post_info) == (36 + 9) * 72
     print(f"paridade: {len(combos)} combinacoes, {checked} pares (visitante, post) verificados")
 
 

@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import select
 
 from estudos.core.db import SessionLocal
@@ -304,6 +305,15 @@ async def test_request_from_user_who_became_minor_cannot_be_accepted(client):
     bia = await make_user(client, "bia", "followers")
     await put_follow(client, ana, "bia")
     await client.patch("/me", json={"birth_date": MINOR}, headers=auth(ana))
+    # Virar menor desfaz o pedido na mesma transacao (Task 7, fix 1).
+    assert await rows() == {}
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+    r = await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(bia))
+    assert r.status_code == 404
+    # Pedido antigo que ficou no banco (dado inconsistente): continua sem poder ser aceito.
+    async with SessionLocal() as s:
+        s.add(Follow(follower_id=UUID(ana["id"]), followee_id=UUID(bia["id"]), status="pending"))
+        await s.commit()
     assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
     r = await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(bia))
     assert r.status_code == 404
@@ -519,3 +529,46 @@ async def test_owner_sees_followee_who_turned_private_in_own_following(client):
     await client.patch("/me", json={"profile_visibility": "private"}, headers=auth(turned))
     r = await client.get("/profiles/bia/following", headers=auth(bia))
     assert {p["username"] for p in r.json()["items"]} == {"turned", "openp"}
+
+
+# --- virar menor restrito desfaz os seguimentos ----------------------------------------------
+
+
+@pytest.mark.parametrize("new_birth", [MINOR, None], ids=["menor", "sem_data"])
+async def test_becoming_restricted_minor_drops_follows_in_both_directions(client, new_birth):
+    ana = await make_user(client, "ana", "followers")
+    cris = await make_user(client, "cris", "followers")
+    bia = await make_user(client, "bia", "public")
+    dan = await make_user(client, "dan")
+    keep = await make_user(client, "keep")
+    await put_follow(client, bia, "ana")
+    await client.post(f"/follow-requests/{bia['id']}/accept", headers=auth(ana))
+    await put_follow(client, bia, "cris")  # pedido pendente enviado
+    await put_follow(client, dan, "bia")  # bia e seguida por um adulto
+    await put_follow(client, keep, "ana")  # vinculo de terceiros: nao muda
+    before = await rows()
+    assert before[(bia["id"], ana["id"])] == "accepted"
+    assert before[(bia["id"], cris["id"])] == "pending"
+    assert before[(dan["id"], bia["id"])] == "accepted"
+
+    r = await client.patch("/me", json={"birth_date": new_birth}, headers=auth(bia))
+    assert r.status_code == 200, r.text
+    assert r.json()["profile_visibility"] == "private"
+    after = await rows()
+    assert not any(bia["id"] in pair for pair in after)
+    assert after[(keep["id"], ana["id"])] == "pending"
+    # Listas e contagens do seguido/seguidor ja nao incluem bia.
+    r = await client.get("/profiles/ana/followers", headers=auth(ana))
+    assert [p["username"] for p in r.json()["items"]] == []
+    r = await client.get("/profiles/dan/following", headers=auth(dan))
+    assert r.json()["items"] == []
+    assert (await client.get("/profiles/dan", headers=auth(dan))).json()["following_count"] == 0
+
+
+async def test_adult_birth_date_change_keeps_follows(client):
+    await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    await put_follow(client, bia, "ana")
+    r = await client.patch("/me", json={"birth_date": "1999-05-05"}, headers=auth(bia))
+    assert r.status_code == 200
+    assert len(await rows()) == 1

@@ -72,6 +72,16 @@ async def block(session: AsyncSession, blocker_id: UUID, blocked_id: UUID) -> No
     await session.flush()
 
 
+async def drop_all_follows(session: AsyncSession, user_id: UUID) -> None:
+    """Desfaz todos os seguimentos do usuario, como seguidor e como seguido (aceitos e pedidos).
+
+    Usado quando ele vira menor restrito: menor nao segue nem e seguido (ADR 0005).
+    """
+    await session.execute(
+        delete(Follow).where(or_(Follow.follower_id == user_id, Follow.followee_id == user_id))
+    )
+
+
 async def unblock(session: AsyncSession, blocker_id: UUID, blocked_id: UUID) -> None:
     await session.execute(
         delete(Block).where(Block.blocker_id == blocker_id, Block.blocked_id == blocked_id)

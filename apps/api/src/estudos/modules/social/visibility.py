@@ -9,11 +9,12 @@ muda a outra no mesmo commit.
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from estudos.modules.profiles.models import Block, Follow
+from estudos.modules.profiles.policy import can_participate
 from estudos.modules.social.models import Post
 from estudos.modules.users.models import User
 
@@ -26,7 +27,8 @@ def visible_posts(viewer: User) -> ColumnElement[bool]:
 
     Apagado: ninguem. Autor: sempre. Os outros: sem bloqueio em nenhum sentido, nao oculto e
     a audiencia efetiva (post x perfil ATUAL do autor) permite: perfil privado -> ninguem;
-    post e perfil publicos -> todos; senao, so seguidor `accepted`.
+    post e perfil publicos -> todos; senao, so seguidor `accepted` que ainda participa da rede
+    (adulto com username: `can_participate` do visitante, avaliada aqui mesmo).
     Autocontida (subconsultas correlacionadas a `Post`): nao exige join com o autor.
     """
     author = aliased(User, name="post_author")
@@ -41,6 +43,8 @@ def visible_posts(viewer: User) -> ColumnElement[bool]:
         .correlate(Post)
         .exists()
     )
+    # Quem nao participa (menor restrito, sem username) nunca entra pelo ramo de seguidores.
+    viewer_participates = can_participate(viewer.birth_date, viewer.username)
     follows_accepted = (
         select(Follow.follower_id)
         .where(
@@ -58,7 +62,7 @@ def visible_posts(viewer: User) -> ColumnElement[bool]:
             author.profile_visibility != "private",
             or_(
                 and_(Post.visibility == "public", author.profile_visibility == "public"),
-                follows_accepted,
+                follows_accepted if viewer_participates else false(),
             ),
         )
         .correlate(Post)

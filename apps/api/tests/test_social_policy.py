@@ -78,6 +78,7 @@ def _view(**over):
         is_author=False,
         audience="public",
         follows_accepted=False,
+        viewer_participates=True,
         blocked=False,
         hidden=False,
         deleted=False,
@@ -113,17 +114,30 @@ def test_post_apagado_ninguem_ve_nem_o_autor():
     assert _view(deleted=True, hidden=True, is_author=True) is False
 
 
+def test_quem_nao_participa_so_ve_publico_e_o_proprio():
+    """Menor restrito (ou sem username) nao le post so para seguidores, mesmo com vinculo."""
+    assert _view(audience="followers", follows_accepted=True, viewer_participates=False) is False
+    assert _view(viewer_participates=False) is True
+    assert _view(audience="none", is_author=True, viewer_participates=False) is True
+    assert (
+        _view(
+            audience="followers", is_author=True, follows_accepted=False, viewer_participates=False
+        )
+        is True
+    )
+
+
 def test_bloqueado_nunca_ve():
     assert _view(blocked=True) is False
     assert _view(blocked=True, audience="followers", follows_accepted=True) is False
 
 
 def test_todas_as_combinacoes_seguem_a_regra():
-    """Tabela completa das 5 flags + audiencia, contra a regra escrita de outro jeito."""
+    """Tabela completa das 6 flags + audiencia, contra a regra escrita de outro jeito."""
     import itertools
 
-    for aud, author, follows, blocked, hidden, deleted in itertools.product(
-        ["public", "followers", "none"], *[[False, True]] * 5
+    for aud, author, follows, participates, blocked, hidden, deleted in itertools.product(
+        ["public", "followers", "none"], *[[False, True]] * 6
     ):
         if deleted:
             esperado = False
@@ -132,16 +146,17 @@ def test_todas_as_combinacoes_seguem_a_regra():
         elif blocked or hidden or aud == "none":
             esperado = False
         else:
-            esperado = aud == "public" or follows
+            esperado = aud == "public" or (follows and participates)
         got = can_view_post(
             is_author=author,
             audience=aud,
             follows_accepted=follows,
+            viewer_participates=participates,
             blocked=blocked,
             hidden=hidden,
             deleted=deleted,
         )
-        assert got is esperado, (aud, author, follows, blocked, hidden, deleted)
+        assert got is esperado, (aud, author, follows, participates, blocked, hidden, deleted)
 
 
 # ---------- seguir ----------

@@ -41,11 +41,17 @@ def can_view_post(
     is_author: bool,
     audience: str,
     follows_accepted: bool,
+    viewer_participates: bool,
     blocked: bool,
     hidden: bool,
     deleted: bool,
 ) -> bool:
-    """Apagado nao aparece nem para o autor; oculto so o autor ve; bloqueio vale nos dois lados."""
+    """Apagado nao aparece nem para o autor; oculto so o autor ve; bloqueio vale nos dois lados.
+
+    Audiencia de seguidores exige seguidor aceito QUE AINDA PARTICIPA da rede (`can_participate`):
+    menor restrito ou quem esta sem username so le o publico e os proprios posts, mesmo que um
+    vinculo antigo tenha ficado no banco.
+    """
     if deleted:
         return False
     if is_author:
@@ -54,7 +60,7 @@ def can_view_post(
         return False
     if audience == "public":
         return True
-    return audience == "followers" and follows_accepted
+    return audience == "followers" and follows_accepted and viewer_participates
 
 
 def can_follow(

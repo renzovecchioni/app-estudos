@@ -1,6 +1,6 @@
 """Leitura de posts: detalhe, lista do perfil, questao, contadores, anexos e consultas."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,6 +8,7 @@ from sqlalchemy import event, insert, update
 
 from estudos.core.db import SessionLocal, engine
 from estudos.modules.files.models import File
+from estudos.modules.profiles.models import Follow
 from estudos.modules.social.models import (
     Comment,
     Post,
@@ -17,8 +18,9 @@ from estudos.modules.social.models import (
     SavedPost,
 )
 from estudos.modules.subjects.models import Subject, Topic
+from estudos.modules.users.models import User
 from tests.conftest import auth
-from tests.test_follows import make_user
+from tests.test_follows import MINOR, make_user
 from tests.test_posts_create import POST_OUT_KEYS, QUESTION, publish, upload
 
 NOT_FOUND = {"detail": "Post nao encontrado"}
@@ -553,3 +555,69 @@ async def test_loose_file_of_someone_else_is_still_404(client):
     await publish(client, ana)  # post sem o arquivo
     r = await link(client, bia, file_id)
     assert r.status_code == 404 and r.json() == FILE_NOT_FOUND
+
+
+# --- visitante menor restrito ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("new_birth", [MINOR, None], ids=["menor", "sem_data"])
+async def test_viewer_turned_minor_loses_followers_posts_and_attachments(client, new_birth):
+    ana = await make_user(client, "ana", "followers")
+    bia = await make_user(client, "bia")
+    file_id = await upload(client, ana)
+    r = await publish(client, ana, visibility="followers", attachment_file_ids=[file_id])
+    post_id = r.json()["id"]
+    await follow(client, bia, "ana")
+    await accept(client, ana, bia)
+    assert (await get_post(client, bia, post_id)).status_code == 200
+    assert (await link(client, bia, file_id)).status_code == 200
+
+    r = await client.patch("/me", json={"birth_date": new_birth}, headers=auth(bia))
+    assert r.status_code == 200, r.text
+    r = await get_post(client, bia, post_id)
+    assert r.status_code == 404 and r.json() == NOT_FOUND
+    assert (await link(client, bia, file_id)).json() == FILE_NOT_FOUND
+
+
+@pytest.mark.parametrize("kind", ["minor", "no_birth_date", "no_username"])
+async def test_non_participant_with_stale_accepted_follow_sees_no_followers_post(client, kind):
+    """Defesa em profundidade: mesmo com um `accepted` gravado direto no banco (dado
+    inconsistente), quem nao participa da rede nao le posts so para seguidores."""
+    ana = await make_user(client, "ana", "followers")
+    bia = await make_user(client, "bia")
+    file_id = await upload(client, ana)
+    r = await publish(client, ana, visibility="followers", attachment_file_ids=[file_id])
+    post_id = r.json()["id"]
+    values = {
+        "minor": {"birth_date": date(2015, 1, 1)},
+        "no_birth_date": {"birth_date": None},
+        "no_username": {"username": None},
+    }[kind]
+    async with SessionLocal() as s:
+        await s.execute(update(User).where(User.id == UUID(bia["id"])).values(**values))
+        await s.execute(
+            insert(Follow).values(
+                follower_id=UUID(bia["id"]), followee_id=UUID(ana["id"]), status="accepted"
+            )
+        )
+        await s.commit()
+    assert (await get_post(client, bia, post_id)).status_code == 404
+    assert (await link(client, bia, file_id)).json() == FILE_NOT_FOUND
+
+
+async def test_restricted_minor_still_sees_public_posts_and_own_posts(client):
+    ana = await make_user(client, "ana", "public")
+    kid = await make_user(client, "kid", birth_date=MINOR)
+    public_id = (await publish(client, ana)).json()["id"]
+    followers_id = (await publish(client, ana, visibility="followers")).json()["id"]
+    assert (await get_post(client, kid, public_id)).json()["audience"] == "public"
+    assert (await get_post(client, kid, followers_id)).status_code == 404
+    # Post proprio (de antes de virar menor) continua visivel ao autor.
+    own_id = uuid4()
+    await add_rows(
+        Post,
+        [{"id": own_id, "author_id": UUID(kid["id"]), "kind": "text", "body": "meu",
+          "visibility": "public"}],
+    )  # fmt: skip
+    r = await get_post(client, kid, own_id)
+    assert r.status_code == 200 and r.json()["audience"] == "only_author"
