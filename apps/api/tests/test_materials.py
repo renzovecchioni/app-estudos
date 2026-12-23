@@ -7,9 +7,10 @@ from estudos.core.db import SessionLocal
 from estudos.core.storage import get_storage
 from estudos.modules.files.models import File
 from tests.conftest import auth
+from tests.imagens import make_png
 
 PDF = b"%PDF-1.4\n%fake\n"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+PNG = make_png()  # imagem valida: o upload recusa assinatura + zeros
 
 
 async def _upload(client, tokens, data=PDF):

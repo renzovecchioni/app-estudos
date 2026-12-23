@@ -8,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from estudos.core.imagemeta import InvalidImage, strip_image_metadata
 from estudos.core.storage import Storage
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Material
@@ -70,6 +71,13 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
             "Tipo de arquivo nao aceito (use PDF, PNG, JPG ou WEBP)",
         )
     mime, ext = kind
+    # Unico caminho que grava no storage: toda imagem (biblioteca, foto de perfil, anexos) perde
+    # EXIF/GPS aqui, ANTES de `size` e `sha256`. PDF nao e limpo (limite conhecido).
+    if mime.startswith("image/"):
+        try:
+            data = strip_image_metadata(data, mime)
+        except InvalidImage:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Imagem invalida") from None
     # Serializa os envios do mesmo usuario ate o commit: sem isto, envios simultaneos leem a
     # mesma contagem e passam todos da cota. O lock consultivo nao bloqueia outras escritas.
     await session.execute(

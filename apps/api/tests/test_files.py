@@ -1,3 +1,4 @@
+import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -13,12 +14,14 @@ from estudos.core.storage import get_storage
 from estudos.modules.files import service
 from estudos.modules.files.models import File
 from estudos.modules.users.models import User
+from tests import imagens as im
 from tests.conftest import auth
 
 PDF = b"%PDF-1.4\n%fake body\n"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
-JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 16
-WEBP = b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 16
+# Imagens validas (o upload recusa o que nao tem estrutura de imagem).
+PNG = im.make_png()
+JPG = im.make_jpeg()
+WEBP = im.make_webp()
 
 
 def test_sniff_signatures():
@@ -58,6 +61,64 @@ async def test_png_named_pdf_is_stored_as_png(client, ana):
     async with SessionLocal() as s:
         f = await s.get(File, UUID(r.json()["id"]))
         assert f.storage_key.endswith(".png")
+
+
+@pytest.mark.parametrize(
+    ("data", "name", "ctype", "clean"),
+    [
+        (im.make_jpeg_with_metadata(), "foto.jpg", "image/jpeg", im.make_jpeg()),
+        (im.make_png_with_metadata(), "foto.png", "image/png", im.make_png()),
+        (im.make_webp_with_metadata(), "foto.webp", "image/webp", im.make_webp_clean()),
+    ],
+    ids=["jpeg", "png", "webp"],
+)
+async def test_upload_strips_image_metadata(client, ana, data, name, ctype, clean):
+    r = await _upload(client, ana, data, name=name, ctype=ctype)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    # `size_bytes` e o sha256 sao os do arquivo JA limpo, nao os do original.
+    assert body["size_bytes"] == len(clean) < len(data)
+    async with SessionLocal() as s:
+        f = await s.get(File, UUID(body["id"]))
+    assert f.sha256 == hashlib.sha256(clean).hexdigest()
+    stored = await get_storage().get(f.storage_key)
+    assert stored == clean and im.GPS not in stored
+    link = (await client.get(f"/files/{body['id']}/link", headers=auth(ana))).json()
+    content = await client.get(link["path"])
+    assert content.content == clean and im.GPS not in content.content
+
+
+async def test_upload_of_image_without_metadata_is_stored_identical(client, ana):
+    r = await _upload(client, ana, JPG, name="a.jpg", ctype="image/jpeg")
+    assert r.status_code == 201 and r.json()["size_bytes"] == len(JPG)
+    async with SessionLocal() as s:
+        f = await s.get(File, UUID(r.json()["id"]))
+    assert await get_storage().get(f.storage_key) == JPG
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        im.make_jpeg()[:-2],  # sem EOI
+        im.make_png()[:-5],  # IEND truncado
+        im.make_webp()[:-3],  # menor que o tamanho RIFF declarado
+        b"\xff\xd8\xff" + b"\x00" * 16,  # so a assinatura
+    ],
+    ids=["jpeg", "png", "webp", "so-assinatura"],
+)
+async def test_corrupt_image_is_422_and_nothing_is_stored(client, ana, broken):
+    r = await _upload(client, ana, broken, name="x.jpg", ctype="image/jpeg")
+    assert r.status_code == 422 and r.json()["detail"] == "Imagem invalida"
+    async with SessionLocal() as s:
+        assert await s.scalar(select(func.count()).select_from(File)) == 0
+
+
+async def test_pdf_is_not_touched_by_metadata_stripping(client, ana):
+    # Limite conhecido: PDF nao e limpo; os bytes originais sao guardados.
+    r = await _upload(client, ana, PDF)
+    async with SessionLocal() as s:
+        f = await s.get(File, UUID(r.json()["id"]))
+    assert await get_storage().get(f.storage_key) == PDF
 
 
 async def test_html_posing_as_image_is_415(client, ana):

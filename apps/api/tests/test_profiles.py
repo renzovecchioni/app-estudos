@@ -10,10 +10,11 @@ from estudos.core.text import normalize_search
 from estudos.modules.files import service as files_service
 from estudos.modules.users.models import User
 from tests.conftest import auth
+from tests.imagens import make_png
 from tests.test_follows import ADULT, MINOR, make_user
 
 PDF = b"%PDF-1.4\n%fake body\n"
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+PNG = make_png()  # imagem valida: o upload recusa assinatura + zeros
 
 PROFILE_KEYS = {
     "id",
