@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import * as WebBrowser from "expo-web-browser";
 
-import { api, baseUrl } from "./client";
+import { absoluteUrl, api } from "./client";
 import type { Flashcard, Material, MaterialKind } from "./types";
 
 function query(params: Record<string, string | undefined>): string {
@@ -80,6 +80,6 @@ export const useOpenFile = () =>
   useMutation({
     mutationFn: async (fileId: string) => {
       const link = await api<{ path: string; expires_in: number }>(`/files/${fileId}/link`);
-      await WebBrowser.openBrowserAsync(`${baseUrl()}${link.path}`);
+      await WebBrowser.openBrowserAsync(absoluteUrl(link.path));
     },
   });

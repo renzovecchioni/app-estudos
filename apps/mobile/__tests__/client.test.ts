@@ -138,3 +138,15 @@ test("upload com FormData também renova o token e repete a chamada", async () =
   expect(sent).toHaveLength(2);
   expect(sent[1][1].body).toBe(form);
 });
+
+test("o signal de cancelamento chega ao fetch e o cancelamento não vira erro de rede", async () => {
+  const controller = new AbortController();
+  globalThis.fetch = jest.fn((_url: string, init?: RequestInit) => {
+    expect(init?.signal).toBe(controller.signal);
+    return Promise.reject(new DOMException("Aborted", "AbortError"));
+  }) as never;
+  controller.abort();
+  const err = (await api("/search?q=ab", { signal: controller.signal }).catch((e) => e)) as Error;
+  expect(err).not.toBeInstanceOf(ApiError);
+  expect(err.name).toBe("AbortError");
+});

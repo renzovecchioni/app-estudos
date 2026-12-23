@@ -31,3 +31,15 @@ export function daysLeftText(daysLeft: number): string {
   if (daysLeft > 1) return `faltam ${daysLeft} dias`;
   return daysLeft === -1 ? "há 1 dia" : `há ${-daysLeft} dias`;
 }
+
+/** Há quanto tempo, curto: "agora", "há 5 min", "há 3 h", "há 2 d"; depois de uma semana, a data. */
+export function relativeTime(iso: string, now: Date = new Date()): string {
+  const seconds = (now.getTime() - new Date(iso).getTime()) / 1000;
+  if (seconds < 60) return "agora"; // inclui o relógio do aparelho adiantado (diferença negativa)
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `há ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `há ${hours} h`;
+  const days = Math.floor(hours / 24);
+  return days < 7 ? `há ${days} d` : formatBrDate(iso);
+}

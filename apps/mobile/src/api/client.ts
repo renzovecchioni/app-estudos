@@ -10,9 +10,17 @@ export class ApiError extends Error {
   }
 }
 
-type Init = { method?: string; body?: unknown };
+type Init = {
+  method?: string;
+  body?: unknown;
+  /** Cancela a requisição (o TanStack Query passa o `signal` da consulta). */
+  signal?: AbortSignal;
+};
 
 export const baseUrl = () => process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8000";
+
+/** Caminho relativo da API (ex.: link assinado de arquivo) vira URL completa; URL absoluta passa. */
+export const absoluteUrl = (path: string) => (/^https?:\/\//i.test(path) ? path : `${baseUrl()}${path}`);
 
 let expiredCallback: () => void = () => {};
 export function onSessionExpired(cb: () => void): void {
@@ -29,8 +37,11 @@ async function rawFetch(path: string, init: Init, access?: string): Promise<Resp
       method: init.method ?? "GET",
       headers,
       body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
+      signal: init.signal,
     });
-  } catch {
+  } catch (e) {
+    // Cancelar de propósito não é falta de rede: quem cancelou ignora o erro.
+    if (init.signal?.aborted) throw e;
     throw new ApiError(0, "Sem conexão com o servidor", true);
   }
 }

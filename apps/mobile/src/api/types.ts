@@ -159,6 +159,9 @@ export type Material = {
   body: string | null;
   url: string | null;
   file_id: string | null;
+  /** `post` = copiado de uma publicação da Rede (`source_label` = "@autor"). */
+  origin: "own" | "post";
+  source_label: string | null;
   created_at: string;
 };
 
@@ -179,6 +182,8 @@ export type Me = {
   bio: string | null;
   timezone: string;
   profile_visibility: "private" | "followers" | "public";
+  avatar_file_id: string | null;
+  interests: string[];
   is_restricted_minor: boolean;
 };
 
@@ -249,3 +254,178 @@ export type GlobalOverview = {
 };
 
 export type SettingsPatch = Partial<Settings>;
+
+// --- Rede (Fase 4): espelha modules/social, profiles, moderation e files -----------------------
+
+export type PostKind =
+  | "text"
+  | "doubt"
+  | "question"
+  | "summary"
+  | "material"
+  | "achievement"
+  | "routine";
+/** Audiência escolhida ao publicar. */
+export type PostVisibility = "public" | "followers";
+/** Audiência efetiva (a mais restrita entre o post e o perfil atual do autor). */
+export type PostAudience = "public" | "followers" | "only_author";
+/** `em_analise` = oculto pela moderação; só o autor chega a ver o post nesse estado. */
+export type PostStatus = "visible" | "em_analise";
+
+export type AuthorOut = {
+  id: string;
+  username: string | null;
+  display_name: string | null;
+  /** Só vem quando a foto é legível por quem vê. */
+  avatar_file_id: string | null;
+};
+
+export type NamedRef = { id: string; name: string };
+export type AttachmentOut = { file_id: string; mime: string };
+
+/** `correct_index` e `explanation` só vêm para o autor e para quem já respondeu. */
+export type QuestionView = {
+  statement: string;
+  choices: string[] | null;
+  my_answer_index: number | null;
+  correct_index: number | null;
+  explanation: string | null;
+};
+
+export type AchievementType = "streak" | "week_study";
+/** Retrato gravado pelo servidor; `unit` = "days" (sequência) ou "minutes" (estudo na semana). */
+export type Achievement = {
+  type: AchievementType;
+  value: number;
+  unit: "days" | "minutes";
+  computed_at: string;
+};
+
+export type PostOut = {
+  id: string;
+  author: AuthorOut;
+  kind: PostKind;
+  title: string | null;
+  body: string | null;
+  visibility: PostVisibility;
+  audience: PostAudience;
+  subject: NamedRef | null;
+  topic: NamedRef | null;
+  attachments: AttachmentOut[];
+  question: QuestionView | null;
+  achievement: Achievement | null;
+  support_count: number;
+  comment_count: number;
+  answer_count: number;
+  supported_by_me: boolean;
+  saved_by_me: boolean;
+  status: PostStatus;
+  created_at: string;
+};
+
+/** Perfil e lista "Salvos" (`next_cursor`). */
+export type PostPage = { items: PostOut[]; next_cursor: string | null };
+/** `following` pagina por `next_cursor`; `for_you` por `next_page` (0 a 4). */
+export type FeedPage = {
+  items: PostOut[];
+  next_cursor: string | null;
+  next_page: number | null;
+};
+export type FeedTab = "for_you" | "following";
+
+export type QuestionIn = {
+  statement: string;
+  choices?: string[];
+  correct_index?: number;
+  explanation?: string;
+};
+
+export type PostIn = {
+  kind: PostKind;
+  title?: string | null;
+  body?: string | null;
+  visibility: PostVisibility;
+  subject_id?: string | null;
+  topic_id?: string | null;
+  attachment_file_ids?: string[];
+  question?: QuestionIn;
+  achievement_type?: AchievementType;
+};
+
+export type AnswerOut = { is_correct: boolean; correct_index: number; explanation: string | null };
+
+export type CommentMark = "helpful" | "accepted";
+/** `removido`: apagado (sem autor nem texto, só aparece com respostas); `em_analise`: só o autor vê. */
+export type CommentStatus = "visible" | "removido" | "em_analise";
+
+export type CommentOut = {
+  id: string;
+  post_id: string;
+  parent_id: string | null;
+  author: AuthorOut | null;
+  body: string | null;
+  mark: CommentMark | null;
+  status: CommentStatus;
+  created_at: string;
+};
+export type CommentThread = CommentOut & { replies: CommentOut[] };
+export type CommentPage = { items: CommentThread[]; next_cursor: string | null };
+
+export type Relationship = {
+  following: "none" | "pending" | "accepted";
+  follows_me: boolean;
+  blocked_by_me: boolean;
+  is_self: boolean;
+};
+
+export type PublicProfile = {
+  id: string;
+  username: string | null;
+  display_name: string | null;
+  bio: string | null;
+  avatar_file_id: string | null;
+  interests: string[];
+  followers_count: number;
+  following_count: number;
+  /** Só os posts que quem visita pode ver. */
+  posts_count: number;
+  relationship: Relationship;
+  visibility: "private" | "followers" | "public";
+};
+
+/** Pessoa em pedidos de seguir, seguidores/seguindo e bloqueios. */
+export type PersonOut = { id: string; username: string | null; display_name: string | null };
+export type PersonPage = { items: PersonOut[]; next_cursor: string | null };
+export type FollowState = { status: "accepted" | "pending" };
+
+export type UserHit = { username: string; display_name: string | null; avatar_file_id: string | null };
+export type SubjectHit = { id: string; name: string };
+export type TopicHit = { id: string; name: string; subject_id: string; subject_name: string };
+export type QuestionHit = {
+  id: string;
+  topic_id: string;
+  statement_excerpt: string;
+  subject_name: string;
+};
+export type SearchType = "all" | "users" | "posts" | "subjects" | "topics" | "questions";
+/** Até 10 itens por tipo; o tipo não pedido vem como lista vazia. */
+export type SearchOut = {
+  users: UserHit[];
+  posts: PostOut[];
+  subjects: SubjectHit[];
+  topics: TopicHit[];
+  questions: QuestionHit[];
+};
+
+export type ReportTarget = "post" | "comment" | "user";
+export type ReportReason = "spam" | "abuso" | "inadequado" | "menor" | "outro";
+export type ReportIn = {
+  target_type: ReportTarget;
+  target_id: string;
+  reason: ReportReason;
+  details?: string;
+};
+export type ReportReceived = { status: "received" };
+
+/** `path` é relativo à API e a assinatura vence em `expires_in` segundos. */
+export type FileLink = { path: string; expires_in: number };

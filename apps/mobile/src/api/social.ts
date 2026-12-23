@@ -1,0 +1,476 @@
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
+
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
+
+import { ApiError, absoluteUrl, api } from "./client";
+import type {
+  AnswerOut,
+  CommentMark,
+  CommentOut,
+  CommentPage,
+  FeedPage,
+  FeedTab,
+  FileLink,
+  FollowState,
+  Material,
+  PersonOut,
+  PostIn,
+  PostOut,
+  PostPage,
+  PublicProfile,
+  ReportIn,
+  ReportReceived,
+  SearchOut,
+  SearchType,
+} from "./types";
+
+/** Todas as chaves da Rede começam por "social": o que não é dela nunca é tocado. */
+export const socialKeys = {
+  all: ["social"] as const,
+  /** Sem `tab`, é o prefixo dos dois feeds. */
+  feed: (tab?: FeedTab) => (tab ? (["social", "feed", tab] as const) : (["social", "feed"] as const)),
+  post: (id: string) => ["social", "post", id] as const,
+  comments: (postId: string) => ["social", "comments", postId] as const,
+  profile: (username: string) => ["social", "profile", username] as const,
+  profilePosts: (username: string) => ["social", "profile-posts", username] as const,
+  saved: ["social", "saved"] as const,
+  followRequests: ["social", "follow-requests"] as const,
+  blocks: ["social", "blocks"] as const,
+  search: (type: SearchType, q: string) => ["social", "search", type, q] as const,
+  fileUrl: (fileId: string) => ["social", "file-url", fileId] as const,
+};
+
+/** Erro 4xx é resposta da regra (404, 403, 429...): repetir não muda nada e ainda gasta o limite. */
+const retryTransient = (count: number, error: Error) =>
+  count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+
+const enc = encodeURIComponent;
+
+// --- mensagens de erro -------------------------------------------------------------------------
+
+export type SocialErrorContext = "save-to-subject";
+
+const GENERIC_DETAIL = /^Erro \d+$/; // a mensagem que o cliente inventa quando a API não manda texto
+
+/** Mensagem em português para mostrar ao usuário. O texto do servidor vale em 403/429/422. */
+export function socialErrorMessage(error: unknown, context?: SocialErrorContext): string {
+  if (!(error instanceof ApiError)) return "Não foi possível concluir. Tente de novo.";
+  if (error.network) return "Sem conexão com a internet. Verifique e tente de novo.";
+  const server = GENERIC_DETAIL.test(error.message) ? null : error.message;
+  switch (error.status) {
+    case 403:
+      return server ?? "Você não tem permissão para fazer isso.";
+    case 404:
+      return "Isto não está mais disponível.";
+    case 409:
+      if (context === "save-to-subject" && /nesta materia/i.test(error.message)) {
+        return "Já salvo nesta matéria";
+      }
+      return server ?? "Isso já foi feito.";
+    case 422:
+      if (/imagem invalida/i.test(error.message)) return "Imagem inválida. Use PNG, JPEG ou WebP.";
+      return server ?? "Confira os dados e tente de novo.";
+    case 429:
+      return server ?? "Muitas ações em pouco tempo. Aguarde um instante e tente de novo.";
+    case 503:
+      return context === "save-to-subject"
+        ? "Não foi possível copiar agora. Tente de novo em instantes."
+        : "O servidor não conseguiu responder agora. Tente de novo em instantes.";
+    default:
+      return "Não foi possível concluir. Tente de novo.";
+  }
+}
+
+// --- leitura -----------------------------------------------------------------------------------
+
+/**
+ * `following` pagina por `cursor` (`next_cursor`); `for_you` por `page` (`next_page`, 0 a 4).
+ * Cada aba tem a sua chave: trocar de aba não mistura as listas.
+ */
+export function useFeed(tab: FeedTab) {
+  return useInfiniteQuery({
+    queryKey: socialKeys.feed(tab),
+    queryFn: ({ pageParam }) =>
+      api<FeedPage>(
+        tab === "following"
+          ? `/feed?tab=following${pageParam ? `&cursor=${enc(String(pageParam))}` : ""}`
+          : `/feed?tab=for_you&page=${pageParam}`,
+      ),
+    initialPageParam: tab === "following" ? (null as string | number | null) : 0,
+    getNextPageParam: (last): string | number | undefined =>
+      (tab === "following" ? last.next_cursor : last.next_page) ?? undefined,
+    retry: retryTransient,
+  });
+}
+
+export const usePost = (id: string) =>
+  useQuery({
+    queryKey: socialKeys.post(id),
+    queryFn: () => api<PostOut>(`/posts/${enc(id)}`),
+    enabled: id !== "",
+    retry: retryTransient,
+  });
+
+/** Comentários de topo (cada um com as respostas), do mais antigo ao mais novo. */
+export const useComments = (postId: string) =>
+  useInfiniteQuery({
+    queryKey: socialKeys.comments(postId),
+    queryFn: ({ pageParam }) =>
+      api<CommentPage>(
+        `/posts/${enc(postId)}/comments${pageParam ? `?cursor=${enc(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: postId !== "",
+    retry: retryTransient,
+  });
+
+export const useProfile = (username: string) =>
+  useQuery({
+    queryKey: socialKeys.profile(username),
+    queryFn: () => api<PublicProfile>(`/profiles/${enc(username)}`),
+    enabled: username !== "",
+    retry: retryTransient,
+  });
+
+export const useProfilePosts = (username: string) =>
+  useInfiniteQuery({
+    queryKey: socialKeys.profilePosts(username),
+    queryFn: ({ pageParam }) =>
+      api<PostPage>(`/profiles/${enc(username)}/posts${pageParam ? `?cursor=${enc(pageParam)}` : ""}`),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: username !== "",
+    retry: retryTransient,
+  });
+
+/** Lista "Salvos" (marcador, não a biblioteca das matérias). */
+export const useSavedPosts = () =>
+  useInfiniteQuery({
+    queryKey: socialKeys.saved,
+    queryFn: ({ pageParam }) =>
+      api<PostPage>(`/saved-posts${pageParam ? `?cursor=${enc(pageParam)}` : ""}`),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    retry: retryTransient,
+  });
+
+export const useFollowRequests = () =>
+  useQuery({
+    queryKey: socialKeys.followRequests,
+    queryFn: () => api<PersonOut[]>("/follow-requests"),
+    retry: retryTransient,
+  });
+
+export const useBlocks = () =>
+  useQuery({
+    queryKey: socialKeys.blocks,
+    queryFn: () => api<PersonOut[]>("/blocks"),
+    retry: retryTransient,
+  });
+
+const SEARCH_DEBOUNCE_MS = 400;
+const SEARCH_MIN = 2; // a API também exige 2 a 80 caracteres depois do strip
+const SEARCH_MAX = 80;
+
+/**
+ * Só consulta com 2 a 80 caracteres (depois do strip), 400 ms depois da última tecla: a API
+ * limita a busca a 30 por minuto e `type=all` faz várias consultas. Mantém o resultado anterior
+ * enquanto o novo chega e cancela a requisição velha (o `signal` do TanStack Query).
+ */
+export function useSearch(q: string, type: SearchType = "all") {
+  const typed = q.trim();
+  const term = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
+  // Apagar o texto desliga a busca na hora, sem esperar o debounce.
+  const enabled = typed.length >= SEARCH_MIN && term.length >= SEARCH_MIN && term.length <= SEARCH_MAX;
+  const searched = typed.length >= SEARCH_MIN ? term : "";
+  return useQuery({
+    queryKey: socialKeys.search(type, searched),
+    queryFn: ({ signal }) => api<SearchOut>(`/search?q=${enc(term)}&type=${type}`, { signal }),
+    enabled,
+    placeholderData: enabled ? keepPreviousData : undefined,
+    retry: retryTransient,
+  });
+}
+
+const FILE_URL_STALE_MS = 4 * 60 * 1000; // o link assinado vence em 5 min
+
+/** URL assinada e absoluta de um arquivo (foto de perfil, anexo). Guardada por 4 minutos. */
+export const useFileUrl = (fileId: string | null | undefined) =>
+  useQuery({
+    queryKey: socialKeys.fileUrl(fileId ?? ""),
+    queryFn: async () => absoluteUrl((await api<FileLink>(`/files/${enc(fileId!)}/link`)).path),
+    enabled: !!fileId,
+    staleTime: FILE_URL_STALE_MS,
+    retry: retryTransient,
+  });
+
+// --- cache: aplicar uma mudança a um post onde quer que ele esteja ---------------------------------
+
+type PostPatch = (post: PostOut) => PostOut;
+
+const isPost = (v: unknown): v is PostOut =>
+  !!v && typeof v === "object" && "support_count" in v && "author" in v && "kind" in v;
+
+/** Mesma lista (mesma referência) quando nada mudou: o cache não notifica à toa. */
+function mapSame<T>(list: T[], fn: (item: T) => T): T[] {
+  const next = list.map(fn);
+  return next.every((item, i) => item === list[i]) ? list : next;
+}
+
+function patchPosts(data: unknown, id: string, fn: PostPatch): unknown {
+  if (isPost(data)) return data.id === id ? fn(data) : data;
+  if (!data || typeof data !== "object") return data;
+  const d = data as Record<string, unknown>;
+  for (const field of ["pages", "items", "posts"] as const) {
+    const list = d[field];
+    if (Array.isArray(list)) {
+      const next = mapSame(list, (item) => patchPosts(item, id, fn));
+      if (next !== list) return { ...d, [field]: next };
+    }
+  }
+  return data;
+}
+
+/** Consultas que guardam posts: detalhe, feeds, perfil, salvos e busca. */
+const POST_HOLDERS = new Set(["feed", "post", "profile-posts", "saved", "search"]);
+type Keyed = { queryKey: readonly unknown[] };
+const inSocial = (q: Keyed) => q.queryKey[0] === "social";
+const holdsPosts = (q: Keyed) => inSocial(q) && POST_HOLDERS.has(String(q.queryKey[1]));
+
+function patchCachedPost(queryClient: QueryClient, id: string, fn: PostPatch) {
+  queryClient.setQueriesData(
+    { predicate: holdsPosts },
+    (old: unknown) => patchPosts(old, id, fn),
+  );
+}
+
+/** Idempotente: aplicar o mesmo estado duas vezes não conta duas vezes. */
+const withSupport = (on: boolean): PostPatch => (p) =>
+  p.supported_by_me === on
+    ? p
+    : { ...p, supported_by_me: on, support_count: Math.max(0, p.support_count + (on ? 1 : -1)) };
+const withSaved = (on: boolean): PostPatch => (p) => (p.saved_by_me === on ? p : { ...p, saved_by_me: on });
+const withComments = (delta: number): PostPatch => (p) => ({
+  ...p,
+  comment_count: Math.max(0, p.comment_count + delta),
+});
+
+/** Marca como velho tudo da Rede que depende de quem eu vejo (menos as URLs de arquivo). */
+const invalidateVisibility = (queryClient: QueryClient) =>
+  queryClient.invalidateQueries({
+    predicate: (q) => inSocial(q) && q.queryKey[1] !== "file-url",
+  });
+
+// --- escrita -----------------------------------------------------------------------------------
+
+export function useCreatePost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PostIn) => api<PostOut>("/posts", { method: "POST", body }),
+    onSuccess: (created) => {
+      const username = created.author.username;
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.feed() }),
+        username ? queryClient.invalidateQueries({ queryKey: socialKeys.profilePosts(username) }) : null,
+        username ? queryClient.invalidateQueries({ queryKey: socialKeys.profile(username) }) : null,
+      ]);
+    },
+  });
+}
+
+export function useDeletePost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (postId: string) => api<void>(`/posts/${enc(postId)}`, { method: "DELETE" }),
+    onSuccess: (_data, postId) => {
+      queryClient.removeQueries({ queryKey: socialKeys.post(postId) });
+      queryClient.removeQueries({ queryKey: socialKeys.comments(postId) });
+      return Promise.all(
+        [
+          socialKeys.feed(),
+          ["social", "profile-posts"],
+          ["social", "profile"],
+          socialKeys.saved,
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      );
+    },
+  });
+}
+
+/** `supported` é o estado desejado (true = apoiar). O cartão muda na hora e volta se falhar. */
+export function useToggleSupport() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, supported }: { postId: string; supported: boolean }) =>
+      api<void>(`/posts/${enc(postId)}/support`, { method: supported ? "PUT" : "DELETE" }),
+    onMutate: async ({ postId, supported }) => {
+      await queryClient.cancelQueries({ predicate: holdsPosts });
+      patchCachedPost(queryClient, postId, withSupport(supported));
+    },
+    onError: (_error, { postId, supported }) =>
+      patchCachedPost(queryClient, postId, withSupport(!supported)),
+    onSettled: (_data, _error, { postId }) =>
+      queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
+  });
+}
+
+/** Marcador "Salvos" (não é a cópia para a matéria). `saved` é o estado desejado. */
+export function useToggleSaved() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, saved }: { postId: string; saved: boolean }) =>
+      api<void>(`/posts/${enc(postId)}/saved`, { method: saved ? "PUT" : "DELETE" }),
+    onMutate: async ({ postId, saved }) => {
+      await queryClient.cancelQueries({ predicate: holdsPosts });
+      patchCachedPost(queryClient, postId, withSaved(saved));
+    },
+    onError: (_error, { postId, saved }) => patchCachedPost(queryClient, postId, withSaved(!saved)),
+    onSettled: (_data, _error, { postId }) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.saved }),
+        queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
+      ]),
+  });
+}
+
+/** A primeira resposta vale para sempre: o gabarito chega junto e entra no post em cache. */
+export function useAnswerPost() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, choiceIndex }: { postId: string; choiceIndex: number }) =>
+      api<AnswerOut>(`/posts/${enc(postId)}/answer`, {
+        method: "POST",
+        body: { choice_index: choiceIndex },
+      }),
+    onSuccess: (out, { postId, choiceIndex }) => {
+      patchCachedPost(queryClient, postId, (p) =>
+        p.question
+          ? {
+              ...p,
+              answer_count: p.answer_count + (p.question.my_answer_index === null ? 1 : 0),
+              question: {
+                ...p.question,
+                my_answer_index: p.question.my_answer_index ?? choiceIndex,
+                correct_index: out.correct_index,
+                explanation: out.explanation,
+              },
+            }
+          : p,
+      );
+      // Se já havia resposta (outro aparelho), a do servidor vale: o detalhe é relido.
+      return queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) });
+    },
+  });
+}
+
+export function useCreateComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, body, parentId }: { postId: string; body: string; parentId?: string }) =>
+      api<CommentOut>(`/posts/${enc(postId)}/comments`, {
+        method: "POST",
+        body: parentId ? { body, parent_id: parentId } : { body },
+      }),
+    onSuccess: (_data, { postId }) => {
+      patchCachedPost(queryClient, postId, withComments(1));
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.comments(postId) }),
+        queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
+      ]);
+    },
+  });
+}
+
+export function useDeleteComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId }: { postId: string; commentId: string }) =>
+      api<void>(`/comments/${enc(commentId)}`, { method: "DELETE" }),
+    onSuccess: (_data, { postId }) => {
+      patchCachedPost(queryClient, postId, withComments(-1));
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.comments(postId) }),
+        queryClient.invalidateQueries({ queryKey: socialKeys.post(postId) }),
+      ]);
+    },
+  });
+}
+
+/** Dúvida: só o autor do post marca. `mark: null` limpa; aceitar uma tira a marca da anterior. */
+export function useMarkComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ commentId, mark }: { postId: string; commentId: string; mark: CommentMark | null }) =>
+      api<CommentOut>(`/comments/${enc(commentId)}/mark`, { method: "PUT", body: { mark } }),
+    onSuccess: (_data, { postId }) =>
+      queryClient.invalidateQueries({ queryKey: socialKeys.comments(postId) }),
+  });
+}
+
+/** Seguir e deixar de seguir mexem no perfil visto e no feed "Seguindo". */
+function useFollowMutation(method: "PUT" | "DELETE") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (username: string) =>
+      api<FollowState | undefined>(`/profiles/${enc(username)}/follow`, { method }),
+    onSuccess: (_data, username) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.profile(username) }),
+        queryClient.invalidateQueries({ queryKey: socialKeys.feed("following") }),
+      ]),
+  });
+}
+export const useFollow = () => useFollowMutation("PUT");
+export const useUnfollow = () => useFollowMutation("DELETE");
+
+export function useRespondFollowRequest() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ userId, accept }: { userId: string; accept: boolean }) =>
+      api<void>(`/follow-requests/${enc(userId)}/${accept ? "accept" : "reject"}`, { method: "POST" }),
+    // Aceitar muda a contagem de seguidores do meu perfil (que não sei qual chave é): todos os perfis.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: socialKeys.followRequests }),
+        queryClient.invalidateQueries({ queryKey: ["social", "profile"] }),
+      ]),
+  });
+}
+
+/** Bloquear e desbloquear mudam o que aparece em quase tudo na Rede. */
+function useBlockMutation(method: "PUT" | "DELETE") {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method }),
+    onSuccess: () => invalidateVisibility(queryClient),
+  });
+}
+export const useBlock = () => useBlockMutation("PUT");
+export const useUnblock = () => useBlockMutation("DELETE");
+
+/** `status: "received"` = denúncia registrada (a moderação é humana e fora do app). */
+export const useReport = () =>
+  useMutation({
+    mutationFn: (body: ReportIn) => api<ReportReceived>("/reports", { method: "POST", body }),
+  });
+
+/** Copia o post para a biblioteca da matéria (um material por anexo, ou uma nota). */
+export function useSaveToSubject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ postId, subjectId }: { postId: string; subjectId: string }) =>
+      api<Material[]>(`/posts/${enc(postId)}/save-to-subject`, {
+        method: "POST",
+        body: { subject_id: subjectId },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["materials"] }),
+  });
+}
