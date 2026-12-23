@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
@@ -9,6 +9,7 @@ from estudos.core.storage import get_storage
 from estudos.modules.materials.schemas import MaterialOut
 from estudos.modules.profiles.service import visible_profile
 from estudos.modules.social import comments, feed, library, service
+from estudos.modules.social import search as search_service
 from estudos.modules.social.schemas import (
     AnswerIn,
     AnswerOut,
@@ -21,7 +22,10 @@ from estudos.modules.social.schemas import (
     PostOut,
     PostPage,
     SaveToSubjectIn,
+    SearchOut,
 )
+
+SearchType = Literal["all", "users", "posts", "subjects", "topics", "questions"]
 
 router = APIRouter()
 posts_router = APIRouter(prefix="/posts", tags=["posts"])
@@ -29,6 +33,7 @@ profile_posts_router = APIRouter(prefix="/profiles", tags=["posts"])
 feed_router = APIRouter(prefix="/feed", tags=["feed"])
 saved_router = APIRouter(prefix="/saved-posts", tags=["posts"])
 comments_router = APIRouter(prefix="/comments", tags=["comments"])
+search_router = APIRouter(prefix="/search", tags=["search"])
 
 # Um balde so para o marcador "Salvos" e o salvar na materia: cada `rate_limit(...)` cria um
 # limitador proprio, entao a dependencia e criada uma vez e reutilizada nas duas rotas.
@@ -178,8 +183,27 @@ async def get_feed(
     return await feed.for_you_feed(session, user, page)
 
 
+@search_router.get(
+    "", response_model=SearchOut, dependencies=[Depends(rate_limit("search", 30, 60))]
+)
+async def search(
+    user: CurrentUser,
+    session: SessionDep,
+    q: Annotated[str, Query(max_length=500)],
+    kind: Annotated[SearchType, Query(alias="type")] = "all",
+):
+    """Usuarios, posts, materias, assuntos e questoes que o usuario ja pode ver (10 por tipo)."""
+    term = search_service.clean_query(q)
+    if term is None:  # a forma do pedido e validada antes de qualquer consulta
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "A busca precisa de 2 a 80 caracteres"
+        )
+    return await search_service.search(session, user, term, kind)
+
+
 router.include_router(posts_router)
 router.include_router(profile_posts_router)
 router.include_router(feed_router)
 router.include_router(saved_router)
 router.include_router(comments_router)
+router.include_router(search_router)

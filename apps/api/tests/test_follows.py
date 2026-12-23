@@ -388,7 +388,7 @@ async def test_lists_exclude_blocked_and_minors(client):
         await put_follow(client, who, "bia")
     # Quem virou menor depois de seguir e quem ficou sem username somem; Bia ainda os segue.
     # Data de nascimento direto no banco: o PATCH /me forcaria o perfil de volta a privado e o
-    # filtro de perfil privado excluiria o `kid` sozinho, sem provar o `_participant_filter`.
+    # filtro de perfil privado excluiria o `kid` sozinho, sem provar o `participant_filter`.
     async with SessionLocal() as s:
         (await s.get(User, UUID(kid["id"]))).birth_date = date.fromisoformat(MINOR)
         s.add(

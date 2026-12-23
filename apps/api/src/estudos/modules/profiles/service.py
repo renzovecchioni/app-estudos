@@ -98,7 +98,7 @@ def _adult_cutoff(today: date | None = None) -> date:
         return today.replace(year=today.year - ADULT_AGE, day=28)
 
 
-def _participant_filter(today: date | None = None):
+def participant_filter(today: date | None = None):
     """SQL de `can_participate`: username preenchido e maior de idade com data conhecida."""
     return and_(
         User.username.is_not(None),
@@ -178,7 +178,7 @@ async def pending_requests(session: AsyncSession, owner_id: UUID) -> list[User]:
     query = (
         select(User)
         .join(Follow, Follow.follower_id == User.id)
-        .where(Follow.followee_id == owner_id, Follow.status == "pending", _participant_filter())
+        .where(Follow.followee_id == owner_id, Follow.status == "pending", participant_filter())
         .order_by(Follow.created_at.desc(), User.id.desc())
         .limit(MAX_REQUESTS)
     )
@@ -285,7 +285,7 @@ async def _connections_query(
     query = (
         select(User, Follow.created_at)
         .join(Follow, other_col == User.id)
-        .where(owner_col == target.id, Follow.status == "accepted", _participant_filter())
+        .where(owner_col == target.id, Follow.status == "accepted", participant_filter())
     )
     if target.id != viewer.id:
         # Perfil privado nao aparece nas listas dos outros; o dono ve todos os seus vinculos

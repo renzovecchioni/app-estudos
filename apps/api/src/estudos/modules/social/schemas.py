@@ -263,3 +263,38 @@ class CommentThread(CommentOut):
 class CommentPage(BaseModel):
     items: list[CommentThread]
     next_cursor: str | None
+
+
+class UserHit(BaseModel):
+    username: str
+    display_name: str | None
+    avatar_file_id: UUID | None
+
+
+class SubjectHit(BaseModel):
+    id: UUID
+    name: str
+
+
+class TopicHit(BaseModel):
+    id: UUID
+    name: str
+    subject_id: UUID
+    subject_name: str
+
+
+class QuestionHit(BaseModel):
+    id: UUID
+    topic_id: UUID
+    statement_excerpt: str  # uma linha, ate 160 caracteres; nunca alternativas nem gabarito
+    subject_name: str
+
+
+class SearchOut(BaseModel):
+    """Ate 10 itens por tipo; o tipo nao pedido vem como lista vazia."""
+
+    users: list[UserHit]
+    posts: list[PostOut]
+    subjects: list[SubjectHit]
+    topics: list[TopicHit]
+    questions: list[QuestionHit]
