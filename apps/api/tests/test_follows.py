@@ -1,0 +1,459 @@
+import asyncio
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+
+from estudos.core.db import SessionLocal
+from estudos.modules.profiles import service
+from estudos.modules.profiles.models import Block, Follow
+from estudos.modules.users.models import User
+from estudos.modules.users.policy import is_restricted_minor
+from tests.conftest import auth
+
+ADULT = "2000-01-01"
+MINOR = "2015-01-01"
+
+
+async def make_user(
+    client,
+    username: str | None,
+    visibility: str = "private",
+    birth_date: str | None = ADULT,
+) -> dict:
+    """Cadastra e configura o perfil. Devolve os tokens e `id`/`username`."""
+    body = {"email": f"{username or uuid4().hex}@example.com", "password": "senha-forte-123"}
+    if birth_date:
+        body["birth_date"] = birth_date
+    r = await client.post("/auth/register", json=body)
+    assert r.status_code == 201, r.text
+    tokens = r.json()
+    patch: dict = {}
+    if username:
+        patch["username"] = username
+    if visibility != "private":
+        patch["profile_visibility"] = visibility
+    if patch:
+        r = await client.patch("/me", json=patch, headers=auth(tokens))
+        assert r.status_code == 200, r.text
+    me = (await client.get("/me", headers=auth(tokens))).json()
+    return {**tokens, "id": me["id"], "username": username}
+
+
+async def rows() -> dict[tuple[str, str], str]:
+    async with SessionLocal() as s:
+        found = await s.execute(select(Follow.follower_id, Follow.followee_id, Follow.status))
+        return {(str(a), str(b)): st for a, b, st in found}
+
+
+async def put_follow(client, who: dict, target: str):
+    return await client.put(f"/profiles/{target}/follow", headers=auth(who))
+
+
+# --- seguir ---------------------------------------------------------------------------------
+
+
+async def test_follow_public_profile_is_accepted(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "public")
+    r = await put_follow(client, ana, "bia")
+    assert r.status_code == 200 and r.json() == {"status": "accepted"}
+    assert await rows() == {(ana["id"], bia["id"]): "accepted"}
+
+
+async def test_follow_followers_profile_is_pending_then_accept(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    r = await put_follow(client, ana, "bia")
+    assert r.json() == {"status": "pending"}
+    reqs = await client.get("/follow-requests", headers=auth(bia))
+    assert reqs.json() == [{"id": ana["id"], "username": "ana", "display_name": None}]
+    assert (
+        await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(bia))
+    ).status_code == 204
+    assert await rows() == {(ana["id"], bia["id"]): "accepted"}
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+    # Repetir depois de aceito devolve o estado atual, sem voltar para pendente.
+    assert (await put_follow(client, ana, "bia")).json() == {"status": "accepted"}
+
+
+async def test_reject_request_removes_the_row(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    await put_follow(client, ana, "bia")
+    r = await client.post(f"/follow-requests/{ana['id']}/reject", headers=auth(bia))
+    assert r.status_code == 204
+    assert await rows() == {}
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+
+
+async def test_follow_private_profile_is_404(client):
+    ana = await make_user(client, "ana")
+    await make_user(client, "bia", "private")
+    assert (await put_follow(client, ana, "bia")).status_code == 404
+    assert await rows() == {}
+
+
+async def test_follow_unknown_username_is_404(client):
+    ana = await make_user(client, "ana")
+    assert (await put_follow(client, ana, "ninguem")).status_code == 404
+
+
+async def test_follow_is_case_insensitive(client):
+    ana = await make_user(client, "ana")
+    await make_user(client, "bia", "public")
+    assert (await put_follow(client, ana, "BIA")).json() == {"status": "accepted"}
+
+
+async def test_follow_self_is_422(client):
+    ana = await make_user(client, "ana", "public")
+    assert (await put_follow(client, ana, "ana")).status_code == 422
+    assert await rows() == {}
+
+
+async def test_minor_follower_is_403(client):
+    kid = await make_user(client, "kid", birth_date=MINOR)
+    await make_user(client, "bia", "public")
+    r = await put_follow(client, kid, "bia")
+    assert r.status_code == 403
+    assert "18 anos" in r.json()["detail"]
+    assert await rows() == {}
+
+
+async def test_follower_without_birth_date_is_403(client):
+    nodate = await make_user(client, "semdata", birth_date=None)
+    await make_user(client, "bia", "public")
+    assert (await put_follow(client, nodate, "bia")).status_code == 403
+
+
+async def test_follower_without_username_is_403(client):
+    nameless = await make_user(client, None)
+    await make_user(client, "bia", "public")
+    assert (await put_follow(client, nameless, "bia")).status_code == 403
+    assert await rows() == {}
+
+
+async def test_minor_target_is_404(client):
+    ana = await make_user(client, "ana")
+    kid = await make_user(client, "kid", birth_date=MINOR)
+    # Perfil de menor nunca e publico pela API; forca o estado ruim no banco (idade mudou).
+    async with SessionLocal() as s:
+        u = await s.get(User, UUID(kid["id"]))
+        u.profile_visibility = "public"
+        await s.commit()
+    assert (await put_follow(client, ana, "kid")).status_code == 404
+    assert await rows() == {}
+
+
+async def test_target_without_birth_date_is_404(client):
+    ana = await make_user(client, "ana")
+    nodate = await make_user(client, "semdata", birth_date=None)
+    async with SessionLocal() as s:
+        u = await s.get(User, UUID(nodate["id"]))
+        u.profile_visibility = "public"
+        await s.commit()
+    assert (await put_follow(client, ana, "semdata")).status_code == 404
+
+
+async def test_follow_blocked_either_direction_is_404(client):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia", "public")
+    # Ana bloqueou Bia.
+    await client.put(f"/blocks/{bia['id']}", headers=auth(ana))
+    assert (await put_follow(client, ana, "bia")).status_code == 404
+    assert (await put_follow(client, bia, "ana")).status_code == 404
+    assert await rows() == {}
+
+
+async def test_follow_after_block_creates_no_row(client):
+    # Corrida: o bloqueio ja existe quando o PUT chega; a rota confere na hora de gravar.
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia", "public")
+    async with SessionLocal() as s:
+        await service.block(s, UUID(bia["id"]), UUID(ana["id"]))
+        await s.commit()
+    assert (await put_follow(client, ana, "bia")).status_code == 404
+    assert await rows() == {}
+
+
+async def test_follow_twice_keeps_one_row(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    assert (await put_follow(client, ana, "bia")).json() == {"status": "pending"}
+    assert (await put_follow(client, ana, "bia")).json() == {"status": "pending"}
+    assert await rows() == {(ana["id"], bia["id"]): "pending"}
+
+
+async def test_concurrent_follow_creates_one_row(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "public")
+    results = await asyncio.gather(*[put_follow(client, ana, "bia") for _ in range(2)])
+    assert [r.status_code for r in results] == [200, 200], [r.text for r in results]
+    assert all(r.json() == {"status": "accepted"} for r in results)
+    assert await rows() == {(ana["id"], bia["id"]): "accepted"}
+
+
+async def test_follow_is_rate_limited(client):
+    ana = await make_user(client, "ana")
+    await make_user(client, "bia", "public")
+    codes = [(await put_follow(client, ana, "bia")).status_code for _ in range(31)]
+    assert codes[:30] == [200] * 30 and codes[30] == 429
+
+
+# --- deixar de seguir -------------------------------------------------------------------------
+
+
+async def test_unfollow_accepted(client):
+    ana = await make_user(client, "ana")
+    await make_user(client, "bia", "public")
+    await put_follow(client, ana, "bia")
+    r = await client.delete("/profiles/bia/follow", headers=auth(ana))
+    assert r.status_code == 204
+    assert await rows() == {}
+    # Idempotente, e igual para perfil inexistente (nada a revelar).
+    assert (await client.delete("/profiles/bia/follow", headers=auth(ana))).status_code == 204
+    assert (await client.delete("/profiles/ninguem/follow", headers=auth(ana))).status_code == 204
+
+
+async def test_unfollow_cancels_pending_request(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    await put_follow(client, ana, "bia")
+    assert (await client.delete("/profiles/bia/follow", headers=auth(ana))).status_code == 204
+    assert await rows() == {}
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+
+
+async def test_unfollow_only_touches_my_own_follow(client):
+    ana = await make_user(client, "ana")
+    cris = await make_user(client, "cris")
+    bia = await make_user(client, "bia", "public")
+    await put_follow(client, ana, "bia")
+    await put_follow(client, cris, "bia")
+    await client.delete("/profiles/bia/follow", headers=auth(ana))
+    assert await rows() == {(cris["id"], bia["id"]): "accepted"}
+
+
+# --- pedidos ----------------------------------------------------------------------------------
+
+
+async def test_requests_are_only_visible_and_actionable_by_the_owner(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    cris = await make_user(client, "cris")
+    await put_follow(client, ana, "bia")
+    # Cris nao ve o pedido e nao pode aceitar nem recusar: 404, e nada muda.
+    assert (await client.get("/follow-requests", headers=auth(cris))).json() == []
+    for action in ("accept", "reject"):
+        r = await client.post(f"/follow-requests/{ana['id']}/{action}", headers=auth(cris))
+        assert r.status_code == 404
+    # A propria Ana (quem pediu) tambem nao responde ao proprio pedido.
+    assert (
+        await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(ana))
+    ).status_code == 404
+    assert await rows() == {(ana["id"], bia["id"]): "pending"}
+
+
+async def test_answer_without_request_is_404(client):
+    bia = await make_user(client, "bia", "followers")
+    ghost = "00000000-0000-4000-8000-000000000000"
+    for action in ("accept", "reject"):
+        r = await client.post(f"/follow-requests/{ghost}/{action}", headers=auth(bia))
+        assert r.status_code == 404
+
+
+async def test_answer_accepted_row_is_404(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "public")
+    await put_follow(client, ana, "bia")  # ja aceito: nao ha pedido pendente
+    r = await client.post(f"/follow-requests/{ana['id']}/reject", headers=auth(bia))
+    assert r.status_code == 404
+    assert await rows() == {(ana["id"], bia["id"]): "accepted"}
+
+
+async def test_request_from_blocked_user_is_404_and_unchanged(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    await put_follow(client, ana, "bia")
+    # Bloqueio que sobrou sem apagar a linha (corrida): insere direto, sem service.block.
+    async with SessionLocal() as s:
+        s.add(Block(blocker_id=UUID(bia["id"]), blocked_id=UUID(ana["id"])))
+        await s.commit()
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+    for action in ("accept", "reject"):
+        r = await client.post(f"/follow-requests/{ana['id']}/{action}", headers=auth(bia))
+        assert r.status_code == 404
+    assert await rows() == {(ana["id"], bia["id"]): "pending"}
+
+
+async def test_request_from_user_who_became_minor_cannot_be_accepted(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    await put_follow(client, ana, "bia")
+    await client.patch("/me", json={"birth_date": MINOR}, headers=auth(ana))
+    assert (await client.get("/follow-requests", headers=auth(bia))).json() == []
+    r = await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(bia))
+    assert r.status_code == 404
+    assert await rows() == {(ana["id"], bia["id"]): "pending"}
+    # Recusar continua possivel: so apaga o pedido.
+    r = await client.post(f"/follow-requests/{ana['id']}/reject", headers=auth(bia))
+    assert r.status_code == 204 and await rows() == {}
+
+
+# --- listas -----------------------------------------------------------------------------------
+
+
+async def test_lists_show_accepted_only(client):
+    ana = await make_user(client, "ana")
+    cris = await make_user(client, "cris")
+    bia = await make_user(client, "bia", "public")
+    await put_follow(client, ana, "bia")
+    await put_follow(client, cris, "bia")
+    r = await client.get("/profiles/bia/followers", headers=auth(ana))
+    assert r.status_code == 200
+    assert {p["username"] for p in r.json()["items"]} == {"ana", "cris"}
+    assert r.json()["next_cursor"] is None
+    r = await client.get("/profiles/ana/following", headers=auth(bia))
+    # Ana tem perfil privado: Bia nao ve a lista dela.
+    assert r.status_code == 404
+    r = await client.get("/profiles/ana/following", headers=auth(ana))
+    assert [p["username"] for p in r.json()["items"]] == ["bia"]
+
+
+async def test_pending_is_not_listed_as_follower(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    await put_follow(client, ana, "bia")
+    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    assert r.json() == {"items": [], "next_cursor": None}
+
+
+async def test_followers_list_hidden_from_strangers_on_followers_profile(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "followers")
+    cris = await make_user(client, "cris")
+    await put_follow(client, ana, "bia")
+    await client.post(f"/follow-requests/{ana['id']}/accept", headers=auth(bia))
+    await put_follow(client, cris, "bia")  # pendente: ainda nao e seguidor aceito
+    for path in ("followers", "following"):
+        assert (await client.get(f"/profiles/bia/{path}", headers=auth(cris))).status_code == 404
+        assert (await client.get(f"/profiles/bia/{path}", headers=auth(ana))).status_code == 200
+        assert (await client.get(f"/profiles/bia/{path}", headers=auth(bia))).status_code == 200
+
+
+async def test_private_profile_lists_only_for_owner(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia")
+    assert (await client.get("/profiles/ana/followers", headers=auth(bia))).status_code == 404
+    assert (await client.get("/profiles/ana/followers", headers=auth(ana))).status_code == 200
+
+
+async def test_list_of_unknown_profile_is_404(client):
+    ana = await make_user(client, "ana")
+    assert (await client.get("/profiles/ninguem/followers", headers=auth(ana))).status_code == 404
+
+
+async def test_lists_exclude_blocked_and_minors(client):
+    bia = await make_user(client, "bia", "public")
+    viewer = await make_user(client, "viewer")
+    blocked = await make_user(client, "blocked")
+    blocker = await make_user(client, "blocker")
+    kid = await make_user(client, "kid")
+    okay = await make_user(client, "okay")
+    nameless = await make_user(client, None)
+    for who in (blocked, blocker, kid, okay):
+        await put_follow(client, who, "bia")
+    # Quem virou menor depois de seguir e quem ficou sem username somem; Bia ainda os segue.
+    await client.patch("/me", json={"birth_date": MINOR}, headers=auth(kid))
+    async with SessionLocal() as s:
+        s.add(
+            Follow(follower_id=UUID(nameless["id"]), followee_id=UUID(bia["id"]), status="accepted")
+        )
+        s.add(Block(blocker_id=UUID(viewer["id"]), blocked_id=UUID(blocked["id"])))
+        s.add(Block(blocker_id=UUID(blocker["id"]), blocked_id=UUID(viewer["id"])))
+        await s.commit()
+    r = await client.get("/profiles/bia/followers", headers=auth(viewer))
+    assert [p["username"] for p in r.json()["items"]] == ["okay"]
+    # Para outra pessoa que nao bloqueou ninguem, os adultos continuam na lista.
+    r = await client.get("/profiles/bia/followers", headers=auth(bia))
+    assert {p["username"] for p in r.json()["items"]} == {"blocked", "blocker", "okay"}
+
+
+async def test_blocked_viewer_cannot_see_the_list(client):
+    ana = await make_user(client, "ana")
+    bia = await make_user(client, "bia", "public")
+    await client.put(f"/blocks/{ana['id']}", headers=auth(bia))
+    assert (await client.get("/profiles/bia/followers", headers=auth(ana))).status_code == 404
+
+
+async def test_list_pagination_with_cursor(client):
+    bia = await make_user(client, "bia", "public")
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    ids: list[UUID] = []
+    async with SessionLocal() as s:
+        for i in range(25):
+            u = User(
+                email=f"u{i}@example.com",
+                password_hash="x",
+                username=f"u{i:02d}",
+                birth_date=date(2000, 1, 1),
+            )
+            s.add(u)
+            await s.flush()
+            ids.append(u.id)
+            # Dois seguem no mesmo instante: o desempate e o id.
+            when = base + timedelta(minutes=min(i, 23))
+            s.add(
+                Follow(
+                    follower_id=u.id,
+                    followee_id=UUID(bia["id"]),
+                    status="accepted",
+                    created_at=when,
+                )
+            )
+        await s.commit()
+    first = (await client.get("/profiles/bia/followers", headers=auth(bia))).json()
+    assert len(first["items"]) == 20 and first["next_cursor"]
+    second = (
+        await client.get(
+            "/profiles/bia/followers", params={"cursor": first["next_cursor"]}, headers=auth(bia)
+        )
+    ).json()
+    assert len(second["items"]) == 5 and second["next_cursor"] is None
+    got = [p["id"] for p in first["items"] + second["items"]]
+    assert len(set(got)) == 25  # sem repetir nem pular, mesmo com data empatada
+    assert {UUID(i) for i in got} == set(ids)
+    # Mais recentes primeiro.
+    assert first["items"][0]["username"] in {"u23", "u24"}
+    assert second["items"][-1]["username"] == "u00"
+
+
+async def test_list_rejects_bad_cursor(client):
+    ana = await make_user(client, "ana")
+    r = await client.get("/profiles/ana/followers", params={"cursor": "lixo"}, headers=auth(ana))
+    assert r.status_code == 422
+
+
+# --- regras auxiliares ------------------------------------------------------------------------
+
+
+def test_adult_cutoff_matches_is_restricted_minor():
+    for today in (date(2026, 12, 23), date(2028, 2, 29), date(2024, 2, 29), date(2026, 3, 1)):
+        cutoff = service._adult_cutoff(today)
+        for delta in (-2, -1, 0, 1, 2):
+            born = cutoff + timedelta(days=delta)
+            assert (born > cutoff) == is_restricted_minor(born, today), (today, born)
+
+
+async def test_requires_login(client):
+    ghost = "00000000-0000-4000-8000-000000000000"
+    for method, path in (
+        ("PUT", "/profiles/ana/follow"),
+        ("DELETE", "/profiles/ana/follow"),
+        ("GET", "/follow-requests"),
+        ("POST", f"/follow-requests/{ghost}/accept"),
+        ("POST", f"/follow-requests/{ghost}/reject"),
+        ("GET", "/profiles/ana/followers"),
+        ("GET", "/profiles/ana/following"),
+    ):
+        assert (await client.request(method, path)).status_code == 401, (method, path)

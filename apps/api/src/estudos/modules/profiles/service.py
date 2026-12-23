@@ -1,10 +1,20 @@
+from datetime import date
+from typing import Literal
 from uuid import UUID
 
-from sqlalchemy import and_, delete, or_, select
+from fastapi import HTTPException, status
+from sqlalchemy import and_, delete, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from estudos.core.pagination import decode_cursor, encode_cursor
+from estudos.modules.profiles import policy
 from estudos.modules.profiles.models import Block, Follow
+from estudos.modules.users.models import User
+from estudos.modules.users.policy import ADULT_AGE, is_restricted_minor
+
+PAGE_SIZE = 20
+MAX_REQUESTS = 100
 
 
 async def blocked_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
@@ -52,3 +62,188 @@ async def unblock(session: AsyncSession, blocker_id: UUID, blocked_id: UUID) -> 
         delete(Block).where(Block.blocker_id == blocker_id, Block.blocked_id == blocked_id)
     )
     await session.flush()
+
+
+def _adult_cutoff(today: date | None = None) -> date:
+    """Quem nasceu nesta data ou antes ja tem 18 anos (mesma conta de `is_restricted_minor`)."""
+    today = today or date.today()
+    try:
+        return today.replace(year=today.year - ADULT_AGE)
+    except ValueError:  # 29 de fevereiro em ano sem 29/02 18 anos atras
+        return today.replace(year=today.year - ADULT_AGE, day=28)
+
+
+def _participant_filter(today: date | None = None):
+    """SQL de `can_participate`: username preenchido e maior de idade com data conhecida."""
+    return and_(
+        User.username.is_not(None),
+        User.birth_date.is_not(None),
+        User.birth_date <= _adult_cutoff(today),
+    )
+
+
+async def _target_by_username(session: AsyncSession, username: str) -> User | None:
+    return await session.scalar(select(User).where(User.username == username.strip().lower()))
+
+
+async def follow(
+    session: AsyncSession, follower: User, username: str
+) -> Literal["accepted", "pending"]:
+    """Segue (idempotente: repetir devolve o estado atual). Recusas viram 404, sem revelar nada."""
+    if not policy.can_participate(follower.birth_date, follower.username):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Informe seu nome de usuario e sua data de nascimento (18 anos ou mais) para seguir",
+        )
+    not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Perfil nao encontrado")
+    target = await _target_by_username(session, username)
+    if target is None:
+        raise not_found
+    if target.id == follower.id:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Voce nao pode seguir a si mesmo"
+        )
+    # O bloqueio e checado aqui, na hora de gravar (e nao so na leitura do perfil).
+    initial = policy.can_follow(
+        target_visibility=target.profile_visibility,
+        target_has_username=bool(target.username),
+        target_is_minor=is_restricted_minor(target.birth_date),
+        follower_can_participate=True,
+        blocked=await is_blocked_between(session, follower.id, target.id),
+        is_self=False,
+    )
+    if initial is None:
+        raise not_found
+    # Dois pedidos simultaneos criam uma linha so; o segundo nao faz nada e le o estado atual.
+    await session.execute(
+        insert(Follow)
+        .values(follower_id=follower.id, followee_id=target.id, status=initial)
+        .on_conflict_do_nothing()
+    )
+    current = await session.scalar(
+        select(Follow.status).where(
+            Follow.follower_id == follower.id, Follow.followee_id == target.id
+        )
+    )
+    if current is None:  # o alvo bloqueou no meio do caminho e o bloqueio apagou a linha
+        raise not_found
+    return current
+
+
+async def unfollow(session: AsyncSession, follower_id: UUID, username: str) -> None:
+    """Deixa de seguir e cancela pedido pendente. Sempre igual para quem existe ou nao."""
+    target = await _target_by_username(session, username)
+    if target is not None:
+        await session.execute(
+            delete(Follow).where(Follow.follower_id == follower_id, Follow.followee_id == target.id)
+        )
+
+
+async def pending_requests(session: AsyncSession, owner_id: UUID) -> list[User]:
+    hidden = await blocked_ids(session, owner_id)
+    query = (
+        select(User)
+        .join(Follow, Follow.follower_id == User.id)
+        .where(Follow.followee_id == owner_id, Follow.status == "pending", _participant_filter())
+        .order_by(Follow.created_at.desc(), User.id.desc())
+        .limit(MAX_REQUESTS)
+    )
+    if hidden:
+        query = query.where(User.id.not_in(hidden))
+    return list(await session.scalars(query))
+
+
+async def answer_request(
+    session: AsyncSession, owner_id: UUID, follower_id: UUID, *, accept: bool
+) -> None:
+    """Aceita ou recusa um pedido pendente recebido. Qualquer outra situacao e 404."""
+    not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Pedido nao encontrado")
+    row = await session.execute(
+        select(User.birth_date, User.username)
+        .join(Follow, Follow.follower_id == User.id)
+        .where(
+            Follow.follower_id == follower_id,
+            Follow.followee_id == owner_id,
+            Follow.status == "pending",
+        )
+    )
+    found = row.first()
+    if found is None or await is_blocked_between(session, owner_id, follower_id):
+        raise not_found
+    if accept:
+        if not policy.can_participate(found.birth_date, found.username):
+            raise not_found
+        result = await session.execute(
+            update(Follow)
+            .where(
+                Follow.follower_id == follower_id,
+                Follow.followee_id == owner_id,
+                Follow.status == "pending",
+            )
+            .values(status="accepted")
+        )
+    else:
+        result = await session.execute(
+            delete(Follow).where(
+                Follow.follower_id == follower_id,
+                Follow.followee_id == owner_id,
+                Follow.status == "pending",
+            )
+        )
+    if result.rowcount == 0:  # outra requisicao respondeu primeiro
+        raise not_found
+
+
+async def list_connections(
+    session: AsyncSession,
+    viewer: User,
+    username: str,
+    *,
+    direction: Literal["followers", "following"],
+    cursor: str | None,
+) -> tuple[list[User], str | None]:
+    """Seguidores ou seguindo de um perfil visivel ao visitante, so vinculos aceitos."""
+    not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Perfil nao encontrado")
+    target = await _target_by_username(session, username)
+    if target is None:
+        raise not_found
+    is_self = target.id == viewer.id
+    blocked = not is_self and await is_blocked_between(session, viewer.id, target.id)
+    if not policy.can_view_profile(
+        is_self=is_self, profile_visibility=target.profile_visibility, blocked=blocked
+    ):
+        raise not_found
+    if target.profile_visibility == "followers" and not is_self:
+        accepted = await session.scalar(
+            select(Follow.follower_id).where(
+                Follow.follower_id == viewer.id,
+                Follow.followee_id == target.id,
+                Follow.status == "accepted",
+            )
+        )
+        if accepted is None:
+            raise not_found
+
+    if direction == "followers":
+        owner_col, other_col = Follow.followee_id, Follow.follower_id
+    else:
+        owner_col, other_col = Follow.follower_id, Follow.followee_id
+    query = (
+        select(User, Follow.created_at)
+        .join(Follow, other_col == User.id)
+        .where(owner_col == target.id, Follow.status == "accepted", _participant_filter())
+    )
+    hidden = await blocked_ids(session, viewer.id)
+    if hidden:
+        query = query.where(User.id.not_in(hidden))
+    if cursor is not None:
+        before_at, before_id = decode_cursor(cursor)
+        query = query.where(tuple_(Follow.created_at, User.id) < tuple_(before_at, before_id))
+    query = query.order_by(Follow.created_at.desc(), User.id.desc()).limit(PAGE_SIZE + 1)
+    rows = (await session.execute(query)).all()
+    page = rows[:PAGE_SIZE]
+    next_cursor = None
+    if len(rows) > PAGE_SIZE:
+        last_user, last_at = page[-1]
+        next_cursor = encode_cursor(last_at, last_user.id)
+    return [user for user, _ in page], next_cursor
