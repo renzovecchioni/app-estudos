@@ -1,7 +1,7 @@
 """Regras puras da Rede: participacao, audiencia, seguir, ranking do feed e cursor."""
 
 import base64
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -284,3 +284,31 @@ def test_cursor_decodifica_uuid_tipado():
     ts = datetime(2026, 1, 1, tzinfo=UTC)
     _, uid = decode_cursor(encode_cursor(ts, UUID(int=7)))
     assert isinstance(uid, UUID)
+
+
+def _crafted(texto: str) -> str:
+    return base64.urlsafe_b64encode(texto.encode()).decode().rstrip("=")
+
+
+@pytest.mark.parametrize(
+    "created_at",
+    ["2026-12-21T10:00:00", "2026-12-21"],  # sem fuso: datetime ingenuo e so data
+)
+def test_cursor_sem_fuso_da_422(created_at):
+    with pytest.raises(HTTPException) as exc:
+        decode_cursor(_crafted(f"{created_at}|{uuid4()}"))
+    assert exc.value.status_code == 422
+    assert exc.value.detail == "Cursor invalido"
+
+
+def test_encode_cursor_recusa_data_sem_fuso():
+    with pytest.raises(ValueError):
+        encode_cursor(datetime(2026, 12, 21, 10, 0, 0), uuid4())
+
+
+def test_cursor_ida_e_volta_com_fuso_nao_utc():
+    ts = datetime(2026, 12, 21, 10, 30, tzinfo=timezone(timedelta(hours=-3)))
+    uid = uuid4()
+    got_ts, got_uid = decode_cursor(encode_cursor(ts, uid))
+    assert got_ts == ts and got_ts.tzinfo is not None
+    assert got_uid == uid
