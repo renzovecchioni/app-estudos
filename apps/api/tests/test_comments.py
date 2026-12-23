@@ -90,6 +90,11 @@ async def row(comment_id: str) -> Comment:
         return await s.get(Comment, UUID(comment_id))
 
 
+async def rows_of_post(post_id: str) -> list[Comment]:
+    async with SessionLocal() as s:
+        return list(await s.scalars(select(Comment).where(Comment.post_id == UUID(post_id))))
+
+
 async def seed(
     post_id: str, author_id: str, n: int, *, parent_id=None, start=START, prefix="c"
 ) -> list[str]:
@@ -191,6 +196,48 @@ async def test_cannot_reply_to_a_deleted_hidden_or_blocked_parent(client):
         assert r.status_code == 422 and r.json() == {"detail": INVALID_PARENT}, parent
     # O proprio autor de um comentario oculto ainda pode responder a ele.
     assert (await comment(client, bia, post_id, parent_id=hidden["id"])).status_code == 201
+
+
+async def reply_to_reply_setup(client):
+    ana, bia, carol = await trio(client)
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, bia, post_id, "topo")
+    reply = await new_comment(client, carol, post_id, "resposta", top["id"])
+    return ana, bia, carol, post_id, top, reply
+
+
+async def test_reply_to_a_reply_under_a_hidden_top_is_422(client):
+    ana, bia, carol, post_id, top, reply = await reply_to_reply_setup(client)
+    await set_comment(top["id"], hidden_at=START)
+    r = await comment(client, ana, post_id, "nao deve entrar", reply["id"])
+    assert r.status_code == 422 and r.json() == {"detail": INVALID_PARENT}
+    # O autor do topo oculto ainda enxerga o proprio topo: pode responder.
+    assert (await comment(client, bia, post_id, "ok", reply["id"])).status_code == 201
+    assert await comment_count(client, carol, post_id) == 2  # topo oculto fora; resposta + nova
+
+
+@pytest.mark.parametrize("direction", ["viewer_blocked_author", "author_blocked_viewer"])
+async def test_reply_to_a_reply_under_a_blocked_authors_top_is_422(client, direction):
+    ana, bia, carol, post_id, top, reply = await reply_to_reply_setup(client)
+    if direction == "viewer_blocked_author":
+        await block(client, ana, bia)
+    else:
+        await block(client, bia, ana)
+    # (a Ana tambem perde o post se bloqueada pelo autor do post; aqui o autor do post e ela)
+    r = await comment(client, ana, post_id, "nao deve entrar", reply["id"])
+    assert r.status_code == 422 and r.json() == {"detail": INVALID_PARENT}
+    assert (await row(top["id"])).deleted_at is None
+    assert len(await rows_of_post(post_id)) == 2
+
+
+async def test_reply_to_a_reply_under_a_deleted_top_is_allowed(client):
+    ana, bia, carol, post_id, top, reply = await reply_to_reply_setup(client)
+    assert (await delete(client, bia, top["id"])).status_code == 204
+    created = await new_comment(client, ana, post_id, "ainda posso", reply["id"])
+    assert created["parent_id"] == top["id"]
+    page = await items(client, carol, post_id)
+    assert placeholder(page[0]) == REMOVED
+    assert [r["id"] for r in page[0]["replies"]] == [reply["id"], created["id"]]
 
 
 @pytest.mark.parametrize("bad", ["", "   ", "\n\t "])
@@ -390,9 +437,14 @@ async def test_blocked_authors_vanish_in_both_directions(client):
     ana_sees = await items(client, ana, post_id)
     assert [c["id"] for c in ana_sees] == [mine["id"], theirs["id"], other["id"]]
     assert [r["id"] for r in ana_sees[0]["replies"]] == [reply["id"]]
-    # Carol (bloqueada por bia) tambem nao ve o da bia.
-    carol_sees = [c["id"] for c in await items(client, carol, post_id)]
-    assert mine["id"] not in carol_sees and theirs["id"] in carol_sees
+    # Carol (bloqueada por bia) tambem nao le o texto da bia: o topo vira "removido" porque a
+    # resposta dela esta embaixo (o topo da propria carol continua normal).
+    carol_page = await items(client, carol, post_id)
+    assert [c["id"] for c in carol_page] == [mine["id"], theirs["id"], other["id"]]
+    assert carol_page[0]["status"] == "removido" and carol_page[0]["body"] is None
+    assert carol_page[0]["author"] is None and carol_page[1]["body"] == "da carol"
+    assert [r["id"] for r in carol_page[0]["replies"]] == [reply["id"]]
+    assert "da bia" not in (await thread(client, carol, post_id)).text
 
 
 async def test_hidden_comment_shows_only_to_its_author_as_em_analise(client):
@@ -480,6 +532,183 @@ async def test_deleted_reply_disappears_from_the_thread(client):
     reply = await new_comment(client, bia, post_id, "r", top["id"])
     assert (await delete(client, bia, reply["id"])).status_code == 204
     assert (await items(client, ana, post_id))[0]["replies"] == []
+
+
+PLACEHOLDER_FIELDS = ("parent_id", "author", "body", "mark", "status")
+
+
+def placeholder(c: dict) -> dict:
+    """O que o "removido" mostra, sem o que e proprio de cada linha (id, post, data)."""
+    assert set(c) == THREAD_KEYS, set(c) ^ THREAD_KEYS
+    return {k: c[k] for k in PLACEHOLDER_FIELDS}
+
+
+REMOVED = {"parent_id": None, "author": None, "body": None, "mark": None, "status": "removido"}
+
+
+async def test_top_by_blocked_author_becomes_removido_and_keeps_third_party_replies(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, bia, post_id, "texto da bia")
+    reply = await new_comment(client, carol, post_id, "resposta da carol", top["id"])
+    await block(client, dave, bia)  # o visitante (dave) bloqueou o autor do topo
+    page = await items(client, dave, post_id)
+    assert [c["id"] for c in page] == [top["id"]]
+    assert placeholder(page[0]) == REMOVED
+    assert [r["id"] for r in page[0]["replies"]] == [reply["id"]]
+    assert "texto da bia" not in (await thread(client, dave, post_id)).text
+    # Quem nao bloqueou continua vendo o comentario original, normalmente.
+    original = (await items(client, ana, post_id))[0]
+    assert original["body"] == "texto da bia" and original["status"] == "visible"
+    assert original["author"]["id"] == bia["id"]
+
+
+async def test_top_by_author_who_blocked_the_viewer_becomes_removido_too(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, bia, post_id, "texto da bia")
+    reply = await new_comment(client, carol, post_id, "resposta da carol", top["id"])
+    await block(client, bia, dave)  # o autor do topo bloqueou o visitante
+    page = await items(client, dave, post_id)
+    assert [c["id"] for c in page] == [top["id"]]
+    assert placeholder(page[0]) == REMOVED
+    assert [r["id"] for r in page[0]["replies"]] == [reply["id"]]
+    assert "texto da bia" not in (await thread(client, dave, post_id)).text
+    assert (await items(client, ana, post_id))[0]["body"] == "texto da bia"
+
+
+async def test_hidden_top_is_removido_for_others_and_em_analise_for_its_author(client):
+    ana, bia, carol = await trio(client)
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, bia, post_id, "texto oculto")
+    reply = await new_comment(client, carol, post_id, "resposta", top["id"])
+    await set_comment(top["id"], hidden_at=START)
+    for viewer in (ana, carol):
+        page = await items(client, viewer, post_id)
+        assert [c["id"] for c in page] == [top["id"]]
+        assert placeholder(page[0]) == REMOVED
+        assert [r["id"] for r in page[0]["replies"]] == [reply["id"]]
+        assert "texto oculto" not in (await thread(client, viewer, post_id)).text
+    own = (await items(client, bia, post_id))[0]
+    assert own["status"] == "em_analise" and own["body"] == "texto oculto"
+    assert own["author"]["id"] == bia["id"]
+    assert [r["id"] for r in own["replies"]] == [reply["id"]]
+
+
+async def test_accepted_solution_under_a_blocked_top_is_still_shown(client):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    carol = await make_user(client, "carol")
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana, kind="doubt")
+    top = await new_comment(client, bia, post_id, "a duvida continua")
+    solution = await new_comment(client, carol, post_id, "a solucao", top["id"])
+    assert (await mark(client, ana, solution["id"], "accepted")).status_code == 200
+    await block(client, dave, bia)
+    page = await items(client, dave, post_id)
+    assert placeholder(page[0]) == REMOVED
+    [shown] = page[0]["replies"]
+    assert shown["id"] == solution["id"] and shown["mark"] == "accepted"
+    assert shown["body"] == "a solucao" and shown["author"]["id"] == carol["id"]
+
+
+async def test_replies_of_a_blocked_author_stay_hidden_under_the_placeholder(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, carol, post_id, "topo")
+    mine = await new_comment(client, bia, post_id, "da bia", top["id"])
+    other = await new_comment(client, ana, post_id, "da ana", top["id"])
+    await block(client, dave, bia)
+    page = await items(client, dave, post_id)
+    assert page[0]["body"] == "topo"  # o topo e da carol: normal
+    assert [r["id"] for r in page[0]["replies"]] == [other["id"]]
+    assert mine["id"] not in (await thread(client, dave, post_id)).text
+
+
+async def test_hidden_tops_without_replies_take_no_page_slot(client):
+    ana, bia, carol = await trio(client)
+    post_id = await post_of(client, ana)
+    for cid in await seed(post_id, bia["id"], 5, start=START, prefix="oculto"):
+        await set_comment(cid, hidden_at=START)
+    visible = await seed(post_id, bia["id"], 21, start=START + timedelta(hours=1), prefix="ok")
+    first = (await thread(client, carol, post_id)).json()
+    assert [c["id"] for c in first["items"]] == visible[:20]
+    assert first["next_cursor"] is not None
+    second = (await thread(client, carol, post_id, first["next_cursor"])).json()
+    assert [c["id"] for c in second["items"]] == visible[20:] and second["next_cursor"] is None
+
+
+async def test_dropped_tops_do_not_consume_page_slots(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    # 5 topos de uma autora que o dave bloqueou (sem respostas) vem ANTES de 21 visiveis.
+    await seed(post_id, bia["id"], 5, start=START, prefix="bloq")
+    visible = await seed(post_id, carol["id"], 21, start=START + timedelta(hours=1), prefix="ok")
+    await block(client, dave, bia)
+    first = (await thread(client, dave, post_id)).json()
+    assert [c["id"] for c in first["items"]] == visible[:20]  # a pagina 1 se enche
+    assert first["next_cursor"] is not None
+    second = (await thread(client, dave, post_id, first["next_cursor"])).json()
+    assert [c["id"] for c in second["items"]] == visible[20:] and second["next_cursor"] is None
+
+
+async def test_unreadable_placeholder_is_identical_to_the_deleted_one(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    deleted = await new_comment(client, bia, post_id, "apagado")
+    hidden = await new_comment(client, bia, post_id, "oculto")
+    blocked = await new_comment(client, carol, post_id, "bloqueado")
+    for top in (deleted, hidden, blocked):
+        await new_comment(client, ana, post_id, "resposta", top["id"])
+    assert (await delete(client, bia, deleted["id"])).status_code == 204
+    await set_comment(hidden["id"], hidden_at=START)
+    await block(client, dave, carol)
+    page = await items(client, dave, post_id)
+    assert [c["id"] for c in page] == [deleted["id"], hidden["id"], blocked["id"]]
+    shapes = [placeholder(c) for c in page]
+    assert shapes[0] == shapes[1] == shapes[2] == REMOVED
+    assert [set(c) for c in page] == [THREAD_KEYS] * 3
+    assert [set(c["replies"][0]) for c in page] == [COMMENT_KEYS] * 3
+
+
+async def test_list_query_count_stays_constant_with_placeholders(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave")
+    post_id = await post_of(client, ana)
+    await block(client, dave, carol)
+
+    async def fill(n: int, offset: int) -> None:
+        start = START + timedelta(days=offset)
+        tops = await seed(post_id, bia["id"], n, start=start)
+        for i, top in enumerate(tops):
+            await seed(post_id, ana["id"], 2, parent_id=top, start=start + timedelta(hours=i))
+        # Um terco dos topos e de uma autora bloqueada ou oculto, ainda com respostas legiveis.
+        for i, top in enumerate(tops[::3]):
+            if i % 2:
+                await set_comment(top, hidden_at=START)
+            else:
+                await set_comment(top, author_id=UUID(carol["id"]))
+
+    async def measure() -> tuple[int, int]:
+        total, r = await count_queries(thread(client, dave, post_id))
+        assert r.status_code == 200, r.text
+        page = r.json()["items"]
+        assert all(len(c["replies"]) == 2 for c in page)
+        assert any(c["status"] == "removido" for c in page)
+        return total, len(page)
+
+    await fill(6, 0)
+    with_6, _ = await measure()
+    await fill(14, 1)
+    with_20, n = await measure()
+    assert n == 20
+    print(f"consultas com removidos: {with_6} (6 topos), {with_20} (20 topos)")
+    assert with_20 <= 5 and with_20 == with_6, (with_6, with_20)
 
 
 async def test_bad_cursor_is_422(client):

@@ -7,8 +7,10 @@ de `visibility.visible_posts`, nunca por outro caminho.
 Ordem da lista: comentarios de topo do mais ANTIGO ao mais novo (leitura de conversa, como numa
 discussao); as respostas tambem. Um comentario apagado com respostas visiveis fica na lista como
 "removido" (sem texto e sem autor, para nao identificar quem escreveu nem quem apagou); sem
-respostas visiveis, some. Comentario oculto ou de autor bloqueado nao aparece, e as respostas
-dele (quando e de topo) saem junto da lista: o visitante nao deve ver essa conversa.
+respostas visiveis, some. O mesmo vale para um topo que o visitante nao pode ler (oculto pela
+moderacao, ou de autor bloqueado em qualquer sentido): vira EXATAMENTE o mesmo "removido" (nenhum
+campo a mais: nao denuncia o bloqueio) e as respostas legiveis continuam sob ele; as respostas
+em si sao filtradas por visitante.
 """
 
 from collections.abc import Sequence
@@ -95,17 +97,24 @@ async def get_visible_comment(session: AsyncSession, viewer: User, comment_id: U
 
 
 async def build_comment_outs(
-    session: AsyncSession, viewer: User, comments: Sequence[Comment]
+    session: AsyncSession,
+    viewer: User,
+    comments: Sequence[Comment],
+    unreadable: frozenset[UUID] = frozenset(),
 ) -> list[CommentOut]:
-    """`CommentOut` de cada comentario, na ordem recebida, com UMA consulta de autores."""
-    author_ids = {c.author_id for c in comments if c.deleted_at is None}
+    """`CommentOut` de cada comentario, na ordem recebida, com UMA consulta de autores.
+
+    Apagado ou ilegivel para o visitante (`unreadable`: oculto, ou autor bloqueado) vira o
+    mesmo marcador "removido": sem autor, sem texto e sem marca.
+    """
+    author_ids = {c.author_id for c in comments if c.deleted_at is None and c.id not in unreadable}
     authors: dict[UUID, User] = {}
     if author_ids:
         rows = await session.scalars(select(User).where(User.id.in_(author_ids)))
         authors = {u.id: u for u in rows}
     out = []
     for c in comments:
-        removed = c.deleted_at is not None
+        removed = c.deleted_at is not None or c.id in unreadable
         author = None
         if not removed:
             u = authors[c.author_id]
@@ -154,6 +163,17 @@ async def create_comment(
         if parent is None:  # de outro post, inexistente, apagado ou invisivel: mesma recusa
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, INVALID_PARENT)
         parent_id = parent.parent_id or parent.id  # um nivel so: resposta a resposta anexa ao topo
+        if parent.parent_id is not None:
+            # O topo precisa ser legivel ao comentarista (ou apagado: segue sob "removido");
+            # senao o comentario cairia numa conversa que ele nao ve.
+            top_ok = await session.scalar(
+                select(Comment.id).where(
+                    Comment.id == parent.parent_id,
+                    or_(_readable(viewer, Comment), Comment.deleted_at.is_not(None)),
+                )
+            )
+            if top_ok is None:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, INVALID_PARENT)
     comment = Comment(post_id=post.id, author_id=viewer.id, parent_id=parent_id, body=data.body)
     session.add(comment)
     await session.commit()
@@ -173,17 +193,21 @@ async def list_comments(
         .correlate(Comment)
         .exists()
     )
-    query = select(Comment).where(
+    readable = _readable(viewer, Comment)
+    query = select(Comment, readable.label("readable")).where(
         Comment.post_id == post.id,
         Comment.parent_id.is_(None),
-        # Apagado so entra como "removido", se ainda tiver resposta que o visitante le.
-        or_(_readable(viewer, Comment), and_(Comment.deleted_at.is_not(None), has_visible_reply)),
+        # Um topo ilegivel (apagado, oculto, de bloqueado) so entra como "removido", se ainda
+        # tiver resposta que o visitante le: filtrado no SQL, nao ocupa vaga da pagina.
+        or_(readable, has_visible_reply),
     )
     if cursor is not None:
         after_at, after_id = decode_cursor(cursor)
         query = query.where(tuple_(Comment.created_at, Comment.id) > tuple_(after_at, after_id))
     query = query.order_by(Comment.created_at, Comment.id).limit(PAGE_SIZE + 1)
-    tops = list(await session.scalars(query))
+    rows = (await session.execute(query)).all()
+    tops = [c for c, _ in rows]
+    unreadable = frozenset(c.id for c, ok in rows if not ok)
     page = tops[:PAGE_SIZE]
     next_cursor = None
     if len(tops) > PAGE_SIZE:
@@ -211,7 +235,7 @@ async def list_comments(
             replies_by_top[r.parent_id].append(r)
 
     flat = page + [r for top in page for r in replies_by_top[top.id]]
-    outs = {o.id: o for o in await build_comment_outs(session, viewer, flat)}
+    outs = {o.id: o for o in await build_comment_outs(session, viewer, flat, unreadable)}
     items = [
         CommentThread(
             **outs[top.id].model_dump(),
