@@ -8,9 +8,19 @@ from estudos.modules.exams.models import Exam
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Flashcard, Material
 from estudos.modules.mistakes.models import Mistake
+from estudos.modules.moderation.models import Report
+from estudos.modules.profiles.models import Block, Follow
 from estudos.modules.questions.models import Question, SavedQuestion
 from estudos.modules.reviews.models import Review
 from estudos.modules.settings.models import UserSettings
+from estudos.modules.social.models import (
+    Comment,
+    Post,
+    PostAnswer,
+    PostAttachment,
+    PostSupport,
+    SavedPost,
+)
 from estudos.modules.study.models import StudySession
 from estudos.modules.subjects.models import Enrollment, Subject, Topic
 from estudos.modules.users.models import User
@@ -19,15 +29,24 @@ __all__ = [
     "ActivityDay",
     "Attempt",
     "Base",
+    "Block",
+    "Comment",
     "Enrollment",
     "Exam",
     "File",
     "Flashcard",
+    "Follow",
     "Material",
     "Mistake",
+    "Post",
+    "PostAnswer",
+    "PostAttachment",
+    "PostSupport",
     "Question",
     "RefreshToken",
+    "Report",
     "Review",
+    "SavedPost",
     "SavedQuestion",
     "StudySession",
     "Subject",

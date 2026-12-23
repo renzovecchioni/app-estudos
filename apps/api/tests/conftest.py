@@ -26,7 +26,13 @@ assert models.Base is Base
 @pytest.fixture(scope="session", autouse=True)
 async def _schema():
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        # Recria o schema do zero: `users` <-> `files` formam um ciclo de FKs (use_alter) e o
+        # `drop_all` falharia contra um banco criado antes dessa FK existir.
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+        # Busca da rede: o indice GIN `gin_trgm_ops` e a normalizacao precisam delas.
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS unaccent"))
         await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()

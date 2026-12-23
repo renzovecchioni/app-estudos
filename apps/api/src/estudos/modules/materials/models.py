@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from estudos.core.db import Base, CreatedAtMixin, IdMixin
@@ -13,6 +13,16 @@ class Material(IdMixin, CreatedAtMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('note','link','pdf','image')", name="ck_materials_kind"),
         Index("ix_materials_user_subject", "user_id", "subject_id"),
+        CheckConstraint("origin IN ('own','post')", name="ck_materials_origin"),
+        # Salvar o mesmo post duas vezes na mesma materia nao duplica o material.
+        Index(
+            "uq_materials_post_per_subject",
+            "user_id",
+            "source_post_id",
+            "subject_id",
+            unique=True,
+            postgresql_where=text("source_post_id IS NOT NULL"),
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -23,6 +33,10 @@ class Material(IdMixin, CreatedAtMixin, Base):
     url: Mapped[str | None] = mapped_column(String(2000))
     # Se a linha de `files` sumir, o material continua existindo, so sem anexo.
     file_id: Mapped[UUID | None] = mapped_column(ForeignKey("files.id", ondelete="SET NULL"))
+    # Material salvo da rede: guarda de onde veio (o post pode sumir, a copia fica).
+    origin: Mapped[str] = mapped_column(String(10), server_default="own")
+    source_post_id: Mapped[UUID | None] = mapped_column(ForeignKey("posts.id", ondelete="SET NULL"))
+    source_label: Mapped[str | None] = mapped_column(String(100))
 
 
 class Flashcard(IdMixin, CreatedAtMixin, Base):

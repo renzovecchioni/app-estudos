@@ -1,6 +1,8 @@
 from datetime import date
+from uuid import UUID
 
-from sqlalchemy import Date, String
+from sqlalchemy import Date, ForeignKey, String, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from estudos.core.db import Base, CreatedAtMixin, IdMixin
@@ -20,3 +22,10 @@ class User(IdMixin, CreatedAtMixin, Base):
     timezone: Mapped[str] = mapped_column(String(64), server_default="America/Sao_Paulo")
     # Privacidade por padrao: o perfil so e publico se o proprio usuario (adulto) escolher.
     profile_visibility: Mapped[str] = mapped_column(String(16), server_default="private")
+    # Rede: avatar (arquivo proprio), interesses livres e texto normalizado para a busca.
+    # `use_alter`: `files.owner_id` aponta para `users`, entao esta FK fecha um ciclo.
+    avatar_file_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("files.id", ondelete="SET NULL", use_alter=True, name="fk_users_avatar_file_id")
+    )
+    interests: Mapped[list] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
+    search_text: Mapped[str | None] = mapped_column(String(400))
