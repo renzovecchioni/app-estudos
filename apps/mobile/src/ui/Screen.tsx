@@ -12,7 +12,7 @@ export function Screen({ children, scroll }: Props) {
   return (
     <SafeAreaView style={styles.safe}>
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.content}>{children}</ScrollView>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       ) : (
         <View style={styles.content}>{children}</View>
       )}

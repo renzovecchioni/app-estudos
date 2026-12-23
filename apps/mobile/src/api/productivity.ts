@@ -97,11 +97,12 @@ export const useCalendar = (month: string, enabled = true) =>
   });
 
 /** Todas as matérias matriculadas, no período escolhido. */
-export const useGlobalOverview = (period: OverviewPeriod) =>
+export const useGlobalOverview = (period: OverviewPeriod, enabled = true) =>
   useQuery({
     queryKey: ["learn", "overview", "global", period],
     queryFn: () => api<GlobalOverview>(`/learn/overview?period=${period}`),
     placeholderData: (previous) => previous,
+    enabled,
   });
 
 /** A meta muda o cartão do dia, o calendário e o cumprimento das metas: tudo isso é recarregado. */
