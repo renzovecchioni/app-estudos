@@ -31,7 +31,7 @@ A Fase 2 mostra desempenho por matéria, registra tempo de estudo e guarda mater
 
 ## Consequências / limites conhecidos
 - ~~Fechar o app no meio de uma sessão de estudo perde o tempo~~ — resolvido na Fase 3: snapshot local, retomada e fila de pendentes (ADR 0007). O cronômetro livre ganhou os métodos Pomodoro e personalizado.
-- Se o envio do arquivo der certo e a criação do material falhar, o arquivo fica **órfão** (não há `DELETE /files`). Para o abuso não encher o disco, cada usuário pode ter no máximo **20 arquivos enviados e ainda sem material** (`MAX_UNATTACHED`; acima disso, 429). A checagem é serializada por usuário com `pg_advisory_xact_lock`. O que sobrar ainda precisa de uma varredura de órfãos.
+- Se o envio do arquivo der certo e a criação do material falhar, o arquivo fica **órfão**; o dono libera o que não usa com `DELETE /files/{id}` (204; 404 se não é dele; 409 se um material, a foto de perfil ou um post usa o arquivo; a linha é travada com `FOR UPDATE`, e os bytes saem depois do commit, best-effort: se falhar, sobram bytes órfãos). Para o abuso não encher o disco, cada usuário pode ter no máximo **20 arquivos enviados e ainda sem material** (`MAX_UNATTACHED`; acima disso, 429). A checagem é serializada por usuário com `pg_advisory_xact_lock`. O que sobrar ainda precisa de uma varredura de órfãos.
 - O link de arquivo leva o token na URL (`?token=`), então ele pode aparecer em logs de proxy; por isso vale só 5 minutos.
 - As listas de questões por escopo paginam por `offset` (20 por página, "Ver mais questões" no app); a ordem é por id, estável.
 - Sessão de estudo acima de 12 h não é enviada pelo app (quase sempre cronômetro esquecido) e uma recusa 4xx definitiva do servidor oferece descartar, em vez de repetir.

@@ -1,11 +1,13 @@
 """Upload validado por conteudo: o tipo vem da assinatura dos bytes, nunca do cliente."""
 
 import hashlib
+import logging
 from collections.abc import Awaitable, Callable
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.imagemeta import InvalidImage, strip_image_metadata
@@ -17,11 +19,14 @@ from estudos.modules.social.models import Post, PostAttachment
 from estudos.modules.social.visibility import visible_posts
 from estudos.modules.users.models import User
 
+log = logging.getLogger(__name__)
+
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # Arquivos enviados que ainda nao foram usados. O fluxo normal usa logo apos o envio;
-# so falhas e abuso acumulam, e nao ha DELETE /files nem varredura (ADR 0006).
+# so falhas e abuso acumulam; o dono libera o que nao usa com `DELETE /files/{id}`.
 MAX_UNATTACHED = 20
 FILE_NOT_FOUND = "Arquivo nao encontrado"
+FILE_IN_USE = "Arquivo em uso"
 
 
 def in_use():
@@ -113,12 +118,47 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
     return record
 
 
-async def get_owned_file(session: AsyncSession, user: User, file_id: UUID) -> File:
-    record = await session.get(File, file_id)
+async def get_owned_file(
+    session: AsyncSession, user: User, file_id: UUID, *, lock: bool = False
+) -> File:
+    """Arquivo do proprio usuario (404 se nao existe ou e de outro). `lock` trava a linha
+    (`FOR UPDATE`) ate o fim da transacao: use quando vai passar a REFERENCIAR o arquivo, para
+    nao correr contra `delete_unused_file`."""
+    record = await session.get(File, file_id, with_for_update=lock)
     if record is None or record.owner_id != user.id:
         # 404 tambem para arquivo de outro usuario: nao revela que existe.
         raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND)
     return record
+
+
+async def delete_unused_file(
+    session: AsyncSession, storage: Storage, user: User, file_id: UUID
+) -> None:
+    """Apaga um arquivo do proprio usuario que nenhum material, foto ou post usa.
+
+    Quem passa a referenciar o arquivo (post, material, foto de perfil) trava a mesma linha com
+    `FOR UPDATE` antes de checar `in_use`, entao so um dos dois vence. Os bytes saem depois do
+    commit e sao best-effort: se falharem, ficam orfaos (limite conhecido do ADR 0006), mas o
+    arquivo ja saiu do banco e da cota de nao usados.
+    """
+    record = await session.scalar(
+        select(File).where(File.id == file_id, File.owner_id == user.id).with_for_update()
+    )
+    if record is None:  # inexistente, de outro usuario ou apagado agora por outra requisicao
+        raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND)
+    if await session.scalar(select(File.id).where(File.id == record.id, in_use())):
+        raise HTTPException(status.HTTP_409_CONFLICT, FILE_IN_USE)
+    key = record.storage_key
+    await session.delete(record)
+    try:
+        await session.commit()
+    except IntegrityError:  # uma FK ainda aponta para o arquivo: ele esta em uso
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, FILE_IN_USE) from None
+    try:
+        await storage.delete(key)
+    except Exception:  # a exclusao ja valeu; bytes orfaos ficam para uma limpeza futura
+        log.exception("nao foi possivel apagar os bytes de %s", key)
 
 
 async def _is_visible_avatar(session: AsyncSession, viewer: User, record: File) -> bool:

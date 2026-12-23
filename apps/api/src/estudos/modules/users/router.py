@@ -72,7 +72,7 @@ async def set_avatar(body: AvatarIn, user: CurrentUser, session: SessionDep):
                 status.HTTP_403_FORBIDDEN,
                 "Foto de perfil so para maiores de 18 anos com data de nascimento informada",
             )
-        record = await get_owned_file(session, user, body.file_id)
+        record = await get_owned_file(session, user, body.file_id, lock=True)
         if not record.mime.startswith("image/"):
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,

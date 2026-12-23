@@ -13,17 +13,29 @@ from estudos.modules.files.schemas import FileLink, FileOut
 router = APIRouter(prefix="/files", tags=["files"])
 
 _LINK_MINUTES = 5
+# Envio e exclusao dividem o mesmo balde: apagar e reenviar em laco nao abre um segundo limite.
+_upload_limit = rate_limit("upload", 30, 60)
 
 
 @router.post(
     "",
     response_model=FileOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(rate_limit("upload", 30, 60))],
+    dependencies=[Depends(_upload_limit)],
 )
 async def upload_file(file: UploadFile, user: CurrentUser, session: SessionDep):
     data = await service.read_upload(file)
     return await service.store_upload(session, get_storage(), user, data)
+
+
+@router.delete(
+    "/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_upload_limit)],
+)
+async def delete_file(file_id: UUID, user: CurrentUser, session: SessionDep):
+    """Libera um arquivo enviado e nao usado. Em uso (material, foto, post): 409."""
+    await service.delete_unused_file(session, get_storage(), user, file_id)
 
 
 @router.get("/{file_id}/link", response_model=FileLink)
