@@ -311,8 +311,13 @@ export function useDeletePost() {
 /** Leituras de posts que valem reconciliar com o servidor (a busca fica com o patch: tem limite). */
 const reconcilable = (q: Keyed) => holdsPosts(q) && q.queryKey[1] !== "search";
 
-/** Paginação em andamento (`fetchNextPage`/`fetchPreviousPage`): nunca é cancelada por um toque. */
-const isPaging = (q: { state: { fetchMeta: unknown } }) =>
+/**
+ * Paginação em andamento AGORA (`fetchNextPage`/`fetchPreviousPage`): nunca é cancelada por um
+ * toque. O TanStack não limpa `fetchMeta` quando o fetch termina, então `fetchMore` sozinho
+ * continuaria "verdadeiro" num feed que já paginou e está ocioso; só vale com fetch em curso.
+ */
+const isPaging = (q: { state: { fetchStatus: string; fetchMeta: unknown } }) =>
+  q.state.fetchStatus !== "idle" &&
   !!(q.state.fetchMeta as { fetchMore?: unknown } | null)?.fetchMore;
 
 /**

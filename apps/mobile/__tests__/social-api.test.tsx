@@ -502,6 +502,145 @@ test("um toque durante a PRIMEIRA busca de um termo não a cancela", async () =>
   await waitFor(() => expect(result.current.search.data).toEqual(result0));
 });
 
+/**
+ * Feed "Seguindo" com 2 páginas, já paginado até o fim e ocioso. O TanStack não limpa
+ * `fetchMeta.fetchMore` quando a paginação termina: o toque não pode confundir isso com
+ * "paginando agora". `others` = apoios de outras pessoas (o servidor diverge do patch otimista).
+ */
+async function pagedIdleFeed<T>(useToggle: () => T) {
+  const state = { supported: false, saved: false, others: 0 };
+  const calls = { feed: 0 };
+  let hold: ReturnType<typeof deferred> | null = null;
+  const view = (id = "p1") =>
+    post({
+      id,
+      supported_by_me: id === "p1" && state.supported,
+      support_count: id === "p1" ? 2 + state.others + (state.supported ? 1 : 0) : 2,
+      saved_by_me: id === "p1" && state.saved,
+    });
+  apiMock.mockImplementation((path: string, init?: { method?: string }) => {
+    if (init?.method === "PUT" || init?.method === "DELETE") {
+      const on = init.method === "PUT";
+      if (path.endsWith("/support")) state.supported = on;
+      else state.saved = on;
+      return Promise.resolve();
+    }
+    if (path.startsWith("/feed?tab=following")) {
+      calls.feed += 1;
+      const page = path.includes("cursor=")
+        ? { items: [view("p2")], next_cursor: null, next_page: null }
+        : { items: [view()], next_cursor: "c1", next_page: null };
+      // Uma leitura "presa" devolve o estado do momento em que foi ENVIADA.
+      const gate = hold;
+      return gate ? gate.promise.then(() => page) : Promise.resolve(page);
+    }
+    return Promise.resolve(view());
+  });
+  const rendered = await setup(withFeed(useToggle));
+  const { result, client } = rendered;
+  await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+  await act(async () => {
+    await result.current.feed.fetchNextPage();
+  });
+  await waitFor(() => expect(result.current.feed.data?.pages).toHaveLength(2));
+  const query = () => client.getQueryCache().find({ queryKey: socialKeys.feed("following") })!;
+  await waitFor(() => {
+    expect(query().state.fetchStatus).toBe("idle");
+    expect(query().promise).toBeUndefined();
+  });
+  return {
+    ...rendered,
+    state,
+    calls,
+    query,
+    holdReads: () => (hold = deferred()),
+    freeReads: () => {
+      const gate = hold;
+      hold = null;
+      gate?.resolve();
+    },
+  };
+}
+
+test("apoiar em feed já paginado e ocioso relê o servidor e termina igual a ele", async () => {
+  const { result, client, state, calls } = await pagedIdleFeed(useToggleSupport);
+  const before = calls.feed;
+  state.others = 5; // alguém apoiou nesse meio-tempo: o servidor terá 8, o patch daria 3
+
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", supported: true });
+  });
+  await waitFor(() => expect(calls.feed).toBeGreaterThan(before));
+  await waitFor(() => {
+    expect(feedPost(client).supported_by_me).toBe(true);
+    expect(feedPost(client).support_count).toBe(8);
+  });
+  expect(result.current.feed.data?.pages).toHaveLength(2);
+});
+
+test("salvar em feed já paginado e ocioso relê o servidor e termina igual a ele", async () => {
+  const { result, client, state, calls } = await pagedIdleFeed(useToggleSaved);
+  const before = calls.feed;
+  state.others = 5;
+
+  await act(async () => {
+    await result.current.toggle.mutateAsync({ postId: "p1", saved: true });
+  });
+  await waitFor(() => expect(calls.feed).toBeGreaterThan(before));
+  await waitFor(() => {
+    expect(feedPost(client).saved_by_me).toBe(true);
+    expect(feedPost(client).support_count).toBe(7);
+  });
+  expect(result.current.feed.data?.pages).toHaveLength(2);
+});
+
+test.each([
+  ["apoiar", useToggleSupport, { postId: "p1", supported: true }],
+  ["salvar", useToggleSaved, { postId: "p1", saved: true }],
+] as const)(
+  "%s cancela a releitura normal em voo de um feed já paginado",
+  async (_name, useToggle, vars) => {
+    const env = await pagedIdleFeed(useToggle as () => ReturnType<typeof useToggleSupport>);
+    const { result, client, query } = env;
+    env.holdReads();
+    let refetch!: Promise<unknown>;
+    await act(async () => {
+      refetch = client.refetchQueries({ queryKey: socialKeys.feed("following") });
+    });
+    await waitFor(() => expect(query().state.fetchStatus).toBe("fetching"));
+    const spy = jest.spyOn(query(), "cancel");
+    // O PUT/DELETE fica preso: o que cancelar a releitura aqui é o `onMutate`, não o `onSettled`.
+    const write = deferred();
+    const serverImpl = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((path: string, init?: { method?: string }) =>
+      init?.method ? write.promise.then(() => serverImpl(path, init)) : serverImpl(path, init),
+    );
+
+    let mutation!: Promise<unknown>;
+    await act(async () => {
+      mutation = result.current.toggle.mutateAsync(vars as never);
+    });
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "PUT" })));
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    await act(async () => {
+      write.resolve();
+      await mutation;
+    });
+    await act(async () => {
+      env.freeReads(); // a resposta velha (pré-toque) chega depois do toque
+      await refetch.catch(() => {});
+    });
+    await waitFor(() => {
+      const p = feedPost(client);
+      expect(p.supported_by_me).toBe(env.state.supported);
+      expect(p.saved_by_me).toBe(env.state.saved);
+      expect(p.support_count).toBe(env.state.supported ? 3 : 2);
+    });
+    expect(result.current.feed.data?.pages).toHaveLength(2);
+  },
+);
+
 test("um toque de apoio em outro post não cancela a paginação do feed em andamento", async () => {
   const nextPage = deferred();
   apiMock.mockImplementation((path: string) => {
