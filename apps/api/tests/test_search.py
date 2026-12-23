@@ -272,9 +272,8 @@ async def test_users_exclusion_rules(client):
     await make_user(client, "zeta_followers", "followers")
     await make_user(client, "zeta_private", "private")
     await make_user(client, "zeta_minor", "public", birth_date=MINOR)
-    # Sem data de nascimento: menor restrito. Sem username nunca casa.
+    # Sem data de nascimento: menor restrito.
     await make_user(client, "zeta_nodate", "public", birth_date=None)
-    await make_user(client, None)
     blocked_by_me = await make_user(client, "zeta_blocked", "public")
     blocker = await make_user(client, "zeta_blocker", "public")
     assert (
@@ -282,6 +281,21 @@ async def test_users_exclusion_rules(client):
     ).status_code == 204
     assert (await client.put(f"/blocks/{viewer['id']}", headers=auth(blocker))).status_code == 204
     assert await usernames(client, viewer, "zeta") == ["zeta_followers", "zeta_ok"]
+
+
+async def test_user_who_cleared_the_username_is_not_found_by_display_name(client):
+    """Limpar o username mantem o `search_text` do nome: so o filtro de `username` o exclui."""
+    viewer = await make_user(client, "viewer", "public")
+    cleared = await make_user(client, "zeta_cleared", "public")
+    control = await make_user(client, "zeta_control", "public")
+    for who in (cleared, control):
+        r = await client.patch("/me", json={"display_name": "Zeta Sem Username"}, headers=auth(who))
+        assert r.status_code == 200, r.text
+    r = await client.patch("/me", json={"username": None}, headers=auth(cleared))
+    assert r.status_code == 200 and r.json()["username"] is None, r.text
+    # Controle positivo: com username, o mesmo nome casa (e o do `cleared` tambem casaria).
+    assert await usernames(client, viewer, "sem username") == ["zeta_control"]
+    assert await usernames(client, viewer, "zeta") == ["zeta_control"]
 
 
 async def test_users_never_includes_self(client):
