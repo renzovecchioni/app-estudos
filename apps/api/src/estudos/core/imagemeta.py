@@ -1,13 +1,16 @@
 """Remocao de metadados de imagem (EXIF, XMP, IPTC, comentarios) no upload.
 
-Fotos de camera trazem localizacao (GPS), modelo do aparelho e data. Esta funcao remove os
-segmentos/chunks de metadados SEM recodificar os pixels (sem perda, sem dependencias) e valida
-a estrutura do arquivo no caminho.
+Fotos de camera trazem localizacao (GPS), modelo do aparelho e data. Esta funcao usa LISTA
+BRANCA: so os segmentos/chunks conhecidos e necessarios para exibir a imagem sao copiados;
+todo o resto (EXIF, XMP, IPTC, C2PA/JUMBF, MPF, notas de fabricante, desconhecidos) e descartado.
+Nao recodifica os pixels (sem perda, sem dependencias) e valida a estrutura do arquivo.
 
 Limites conhecidos:
 - PDF NAO e limpo (autor, produtor e datas continuam no arquivo).
 - A tag EXIF Orientation tambem some: uma foto que dependia dela pode aparecer girada. O
   seletor de imagens do app (Expo) ja devolve os pixels orientados.
+- PNG animado (APNG) vira PNG estatico: acTL/fcTL/fdAT saem juntos e o primeiro quadro (IDAT)
+  fica intacto. No WebP animado os chunks ANIM/ANMF sao mantidos.
 - Dados depois do fim da imagem (EOI do JPEG, IEND do PNG, tamanho RIFF do WebP) sao
   descartados: e onde ficam miniaturas e segundas imagens com EXIF proprio (ex.: MPF).
 
@@ -42,14 +45,26 @@ def strip_image_metadata(data: bytes, mime: str) -> bytes:
 
 
 # --- JPEG ----------------------------------------------------------------------------------
-_JPEG_DROP = frozenset({0xE1, 0xED, 0xFE})  # APP1 (EXIF e XMP), APP13 (IPTC), COM
 _JPEG_SOF = frozenset(
     {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
 )
+# Marcadores estruturais mantidos: DHT, DAC, DQT, DRI, SOS, DNL, EXP (alem dos SOFn acima).
+_JPEG_KEEP = _JPEG_SOF | frozenset({0xC4, 0xCC, 0xDB, 0xDD, 0xDA, 0xDC, 0xDF})
+# APPn mantidos so quando o inicio do conteudo prova o que e (JFIF, perfil ICC, Adobe: sem o
+# Adobe, imagens CMYK/YCCK mudam de cor). Qualquer outro APPn, COM e marcador desconhecido sai.
+_JPEG_APP_KEEP = {0xE0: b"JFIF\x00", 0xE2: b"ICC_PROFILE\x00", 0xEE: b"Adobe"}
 _FILL = re.compile(rb"\xff+")  # bytes de preenchimento antes de um marcador
 # Dentro do scan, FF 00 (stuffing) e FF D0-D7 (reinicio) sao dados; qualquer outro FF xx e um
 # marcador. O lookahead mantem a busca linear (sem retrocesso).
 _SCAN_MARKER = re.compile(rb"\xff(?=[\x02-\xcf\xd8-\xfe])")
+
+
+def _jpeg_keeps(marker: int, data: bytes, start: int, end: int) -> bool:
+    """Lista branca de segmentos; `data[start:end]` e o conteudo do segmento."""
+    if marker in _JPEG_KEEP:
+        return True
+    prefix = _JPEG_APP_KEEP.get(marker)
+    return prefix is not None and data.startswith(prefix, start, end)
 
 
 def _strip_jpeg(data: bytes) -> bytes:
@@ -93,7 +108,7 @@ def _strip_jpeg(data: bytes) -> bytes:
             raise InvalidImage("JPEG sem SOF antes do scan")
         if marker in _JPEG_SOF:
             saw_sof = True
-        if marker not in _JPEG_DROP:
+        if _jpeg_keeps(marker, data, pos + 2, end):
             out.append(bytes((0xFF, marker)))
             out.append(view[pos:end])
         if marker == 0xDA:
@@ -104,7 +119,24 @@ def _strip_jpeg(data: bytes) -> bytes:
 
 # --- PNG -----------------------------------------------------------------------------------
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_PNG_DROP = frozenset({b"eXIf", b"tEXt", b"zTXt", b"iTXt", b"tIME"})
+_PNG_CRITICAL = frozenset({b"IHDR", b"PLTE", b"IDAT", b"IEND"})
+# Chunks de renderizacao mantidos. Todo outro ancilar (eXIf, textos, tIME, caBX/C2PA, privados,
+# animacao acTL/fcTL/fdAT, ...) e descartado; critico desconhecido invalida o arquivo.
+_PNG_KEEP = _PNG_CRITICAL | frozenset(
+    {
+        b"tRNS",
+        b"gAMA",
+        b"cHRM",
+        b"sRGB",
+        b"iCCP",
+        b"sBIT",
+        b"pHYs",
+        b"bKGD",
+        b"cICP",
+        b"mDCv",
+        b"cLLi",
+    }
+)
 _PNG_TYPE = re.compile(rb"[A-Za-z]{4}")
 
 
@@ -132,8 +164,10 @@ def _strip_png(data: bytes) -> bytes:
         if zlib.crc32(view[pos + 4 : data_end]) != crc:
             raise InvalidImage("CRC de chunk PNG incorreto")
         end = data_end + 4
-        if kind not in _PNG_DROP:
+        if kind in _PNG_KEEP:
             out.append(view[pos:end])
+        elif not kind[0] & 0x20:  # bit 5 da 1a letra: minuscula = ancilar, maiuscula = critico
+            raise InvalidImage("chunk PNG critico desconhecido")
         if kind == b"IEND":  # o que vier depois e descartado
             if length != 0:
                 raise InvalidImage("IEND com dados")
@@ -144,9 +178,11 @@ def _strip_png(data: bytes) -> bytes:
 
 
 # --- WebP ----------------------------------------------------------------------------------
-_WEBP_DROP = frozenset({b"EXIF", b"XMP "})
 _WEBP_IMAGE = frozenset({b"VP8 ", b"VP8L", b"VP8X"})
+# Chunks de nivel superior mantidos (ANMF inteiro: EXIF/XMP so existem no nivel superior).
+_WEBP_KEEP = _WEBP_IMAGE | frozenset({b"ALPH", b"ANIM", b"ANMF", b"ICCP"})
 _VP8X_EXIF_AND_XMP = 0x08 | 0x04
+_VP8X_ICC = 0x20
 
 
 def _strip_webp(data: bytes) -> bytes:
@@ -161,6 +197,8 @@ def _strip_webp(data: bytes) -> bytes:
     out: list[bytes | memoryview] = []
     pos = 12
     kept = 0
+    vp8x: tuple[bytes, int, memoryview] | None = None  # (cabecalho, flags, resto dos dados)
+    has_icc = False
     for index in range(_MAX_PIECES):
         if pos == stop:
             break
@@ -182,20 +220,25 @@ def _strip_webp(data: bytes) -> bytes:
         if kind == b"VP8X":
             if index != 0 or size < 10:
                 raise InvalidImage("VP8X invalido")
-            flags = data[body] & ~_VP8X_EXIF_AND_XMP
-            piece = bytes(view[pos:body]) + bytes((flags,)) + bytes(view[body + 1 : padded_end])
-            out.append(piece)
-            kept += len(piece)
-        elif kind not in _WEBP_DROP:
-            piece = view[pos:padded_end]
-            out.append(piece)
-            kept += len(piece)
+            vp8x = (bytes(view[pos:body]), data[body], view[body + 1 : padded_end])
+        elif kind in _WEBP_KEEP and (kind != b"ICCP" or vp8x is not None):
+            out.append(view[pos:padded_end])
+            kept += padded_end - pos
+            has_icc = has_icc or kind == b"ICCP"
             if padded_end == end and size & 1:
                 out.append(b"\x00")
                 kept += 1
         pos = padded_end
     else:
         raise InvalidImage("chunks demais")
+    if vp8x is not None:
+        head, flags, rest = vp8x
+        # EXIF e XMP nunca sobrevivem; a flag de ICC acompanha a presenca do chunk ICCP.
+        flags &= ~(_VP8X_EXIF_AND_XMP | _VP8X_ICC)
+        if has_icc:
+            flags |= _VP8X_ICC
+        out.insert(0, head + bytes((flags,)) + bytes(rest))
+        kept += len(out[0])
     if kept == 0:
         raise InvalidImage("WebP sem chunks")
     return b"RIFF" + struct.pack("<I", 4 + kept) + b"WEBP" + b"".join(out)

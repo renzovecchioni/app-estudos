@@ -23,6 +23,19 @@ IPTC_APP13 = jpeg_segment(0xED, b"Photoshop 3.0\x00" + GPS)
 COMMENT = jpeg_segment(0xFE, b"comentario " + GPS)
 JFIF = jpeg_segment(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
 ICC = jpeg_segment(0xE2, b"ICC_PROFILE\x00\x01\x01" + b"\x07" * 24)
+# Segmentos que a lista branca descarta (todos com texto reconhecivel) e o unico APP14 mantido.
+APP11_C2PA = jpeg_segment(0xEB, b"JP\x00\x00jumb c2pa exif " + GPS)
+APP3_META = jpeg_segment(0xE3, b"Meta\x00\x00" + GPS)
+APP4_VENDOR = jpeg_segment(0xE4, b"serial 12345 " + GPS)
+APP12_PICTURE_INFO = jpeg_segment(0xEC, b"Ducky\x00 Picture Info " + GPS)
+APP15_VENDOR = jpeg_segment(0xEF, b"vendor " + GPS)
+APP2_MPF = jpeg_segment(0xE2, b"MPF\x00" + GPS)
+APP2_FPXR = jpeg_segment(0xE2, b"FPXR\x00" + GPS)
+JFXX = jpeg_segment(0xE0, b"JFXX\x00\x10" + GPS)
+APP0_OTHER = jpeg_segment(0xE0, b"AVI1\x00" + GPS)
+APP1_OTHER = jpeg_segment(0xE1, b"qualquer coisa " + GPS)
+ADOBE = jpeg_segment(0xEE, b"Adobe\x00\x64\x00\x00\x00\x00\x02")
+APP14_OTHER = jpeg_segment(0xEE, b"Outro " + GPS)
 DQT = jpeg_segment(0xDB, b"\x00" + bytes(range(1, 65)))
 SOF0 = jpeg_segment(0xC0, b"\x08\x00\x08\x00\x08\x01\x01\x11\x00")
 DHT = jpeg_segment(0xC4, b"\x00" + b"\x01" + b"\x00" * 15 + b"\x00")
@@ -84,6 +97,17 @@ def make_png(extras: tuple[bytes, ...] = ()) -> bytes:
     return PNG_SIGNATURE + PNG_IHDR + PNG_ICCP + b"".join(extras) + PNG_IDAT + PNG_IEND
 
 
+PNG_CABX = png_chunk(b"caBX", b"jumb c2pa " + GPS)
+PNG_PRIVATE = png_chunk(b"prVt", b"privado " + GPS)  # ancilar desconhecido (1a letra minuscula)
+PNG_UNKNOWN_CRITICAL = png_chunk(b"XTRA", b"critico desconhecido")
+PNG_CICP = png_chunk(b"cICP", b"\x01\x0d\x00\x01")
+PNG_GAMA = png_chunk(b"gAMA", struct.pack(">I", 45455))
+PNG_PHYS = png_chunk(b"pHYs", struct.pack(">IIB", 2835, 2835, 1))
+PNG_ACTL = png_chunk(b"acTL", struct.pack(">II", 2, 0))
+PNG_FCTL = png_chunk(b"fcTL", struct.pack(">IIIIIHHBB", 0, 1, 1, 0, 0, 1, 10, 0, 0))
+PNG_FDAT = png_chunk(b"fdAT", struct.pack(">I", 1) + zlib.compress(b"\x00\x80"))
+
+
 def make_png_with_metadata() -> bytes:
     return make_png((PNG_EXIF, PNG_TEXT, PNG_ZTXT, PNG_ITXT, PNG_TIME))
 
@@ -110,6 +134,13 @@ WEBP_IMAGE = riff_chunk(b"VP8L", VP8L_DATA)
 WEBP_ICCP = riff_chunk(b"ICCP", b"icc")
 WEBP_EXIF = riff_chunk(b"EXIF", b"Exif\x00\x00" + GPS)
 WEBP_XMP = riff_chunk(b"XMP ", b"<x:xmpmeta>" + GPS + b"</x:xmpmeta>")
+
+
+WEBP_UNKNOWN = riff_chunk(b"JUNK", b"desconhecido " + GPS)
+WEBP_ALPH = riff_chunk(b"ALPH", b"\x00\x01\x02")
+WEBP_ANIM = riff_chunk(b"ANIM", b"\x00\x00\x00\x00\x00\x00")
+# ANMF: posicao/tamanho/duracao (16 bytes) e depois o quadro (copiado inteiro).
+WEBP_ANMF = riff_chunk(b"ANMF", b"\x00" * 16 + WEBP_IMAGE)
 
 
 def make_webp() -> bytes:

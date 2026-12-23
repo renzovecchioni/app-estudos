@@ -96,6 +96,50 @@ def test_jpeg_without_soi_is_invalid():
         strip(b"\x00" + im.make_jpeg(), JPEG)
 
 
+def test_jpeg_allowlist_drops_every_other_app_segment():
+    dropped = (
+        im.APP11_C2PA,
+        im.APP3_META,
+        im.APP4_VENDOR,
+        im.APP12_PICTURE_INFO,
+        im.APP15_VENDOR,
+        im.APP2_MPF,
+        im.APP2_FPXR,
+        im.JFXX,
+        im.APP0_OTHER,
+        im.APP1_OTHER,
+        im.APP14_OTHER,
+    )
+    data = im.make_jpeg(dropped[:5] + (im.ADOBE,) + dropped[5:])
+    out = strip(data, JPEG)
+    assert im.GPS not in out
+    for marker in (b"jumb", b"Meta", b"serial", b"Ducky", b"vendor", b"MPF", b"FPXR", b"JFXX"):
+        assert marker not in out
+    # JFIF (APP0), ICC (APP2) e Adobe (APP14) ficam, byte a byte e na mesma ordem.
+    assert out == im.make_jpeg((im.ADOBE,))
+    assert im.JFIF in out and im.ICC in out and im.ADOBE in out
+
+
+@pytest.mark.parametrize(
+    "segment",
+    [im.APP11_C2PA, im.APP3_META, im.APP12_PICTURE_INFO, im.JFXX, im.APP2_MPF],
+    ids=["app11", "app3", "app12", "jfxx", "mpf"],
+)
+def test_jpeg_each_unlisted_segment_is_dropped_between_scans_too(segment):
+    out = strip(im.make_progressive_jpeg((segment,)), JPEG)
+    assert im.GPS not in out and out == im.make_progressive_jpeg()
+
+
+def test_jpeg_allowlist_keeps_structural_markers():
+    dri = im.jpeg_segment(0xDD, b"\x00\x10")
+    dnl = im.jpeg_segment(0xDC, b"\x00\x08")
+    dac = im.jpeg_segment(0xCC, b"\x00\x01")
+    exp = im.jpeg_segment(0xDF, b"\x11")
+    data = im.make_jpeg((dri, dac, exp)).replace(im.EOI, dnl + im.EOI)
+    # DNL aparece depois do scan (fora do SOS): marcador estrutural, mantido.
+    assert strip(data, JPEG) == data
+
+
 # --- PNG -----------------------------------------------------------------------------------
 def test_png_removes_exif_text_chunks_and_time():
     out = strip(im.make_png_with_metadata(), PNG)
@@ -118,6 +162,44 @@ def test_png_is_idempotent():
 def test_png_drops_trailing_bytes_after_iend():
     out = strip(im.make_png() + b"extra " + im.GPS, PNG)
     assert out == im.make_png()
+
+
+def test_png_allowlist_drops_c2pa_and_private_chunks_and_keeps_rendering_ones():
+    data = im.make_png((im.PNG_CABX, im.PNG_CICP, im.PNG_PRIVATE, im.PNG_GAMA, im.PNG_PHYS))
+    out = strip(data, PNG)
+    assert im.GPS not in out and b"caBX" not in out and b"prVt" not in out
+    assert out == im.make_png((im.PNG_CICP, im.PNG_GAMA, im.PNG_PHYS))  # intactos, mesma ordem
+
+
+def test_png_animation_chunks_are_dropped_together():
+    # Decisao: APNG vira PNG estatico (primeiro quadro = IDAT intacto). Nunca sobra fcTL/fdAT
+    # sem acTL (nem o contrario).
+    data = (
+        im.PNG_SIGNATURE
+        + im.PNG_IHDR
+        + im.PNG_ACTL
+        + im.PNG_FCTL
+        + im.PNG_IDAT
+        + im.png_chunk(b"fcTL", im.PNG_FCTL[8:-4])
+        + im.PNG_FDAT
+        + im.PNG_IEND
+    )
+    out = strip(data, PNG)
+    for kind in (b"acTL", b"fcTL", b"fdAT"):
+        assert kind not in out
+    assert out == im.PNG_SIGNATURE + im.PNG_IHDR + im.PNG_IDAT + im.PNG_IEND
+
+
+def test_png_unknown_critical_chunk_is_invalid():
+    with pytest.raises(InvalidImage):
+        strip(im.make_png((im.PNG_UNKNOWN_CRITICAL,)), PNG)
+
+
+def test_png_plte_and_trns_are_kept():
+    plte = im.png_chunk(b"PLTE", b"\x00\x00\x00\xff\xff\xff")
+    trns = im.png_chunk(b"tRNS", b"\x00\xff")
+    data = im.make_png((plte, trns))
+    assert strip(data, PNG) == data
 
 
 def _png(*chunks: bytes) -> bytes:
@@ -181,6 +263,36 @@ def test_webp_keeps_icc_and_image_chunks_byte_for_byte():
 def test_webp_without_vp8x_and_without_metadata_is_returned_identical():
     clean = im.make_webp()
     assert strip(clean, WEBP) == clean
+
+
+def test_webp_allowlist_drops_unknown_exif_and_xmp_and_keeps_the_rest():
+    data = im.riff_file(
+        im.vp8x(0x20 | 0x10 | 0x08 | 0x04),
+        im.WEBP_ICCP,
+        im.WEBP_UNKNOWN,
+        im.WEBP_ALPH,
+        im.WEBP_IMAGE,
+        im.WEBP_EXIF,
+        im.WEBP_XMP,
+        im.riff_chunk(b"abcd", b"x"),
+    )
+    out = strip(data, WEBP)
+    assert im.GPS not in out and b"JUNK" not in out and b"abcd" not in out
+    assert out == im.riff_file(im.vp8x(0x20 | 0x10), im.WEBP_ICCP, im.WEBP_ALPH, im.WEBP_IMAGE)
+    assert int.from_bytes(out[4:8], "little") == len(out) - 8
+
+
+def test_webp_icc_flag_follows_the_iccp_chunk():
+    # Flag ligada sem ICCP: desliga. ICCP sem a flag: liga.
+    no_chunk = strip(im.riff_file(im.vp8x(0x20), im.WEBP_IMAGE), WEBP)
+    assert no_chunk == im.riff_file(im.vp8x(0x00), im.WEBP_IMAGE)
+    no_flag = strip(im.riff_file(im.vp8x(0x00), im.WEBP_ICCP, im.WEBP_IMAGE), WEBP)
+    assert no_flag == im.riff_file(im.vp8x(0x20), im.WEBP_ICCP, im.WEBP_IMAGE)
+
+
+def test_webp_animation_chunks_are_kept_whole():
+    data = im.riff_file(im.vp8x(0x02), im.WEBP_ANIM, im.WEBP_ANMF, im.WEBP_ANMF)
+    assert strip(data, WEBP) == data
 
 
 def test_webp_is_idempotent():
