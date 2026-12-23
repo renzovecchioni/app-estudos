@@ -736,3 +736,50 @@ async def test_author_can_delete_even_after_becoming_unable_to_publish(client):
         await s.execute(update(User).where(User.username == "ana").values(birth_date=None))
         await s.commit()
     assert (await client.delete(f"/posts/{pid}", headers=auth(ana))).status_code == 204
+
+
+# --- minimo aceito por tipo (fix round 1) ----------------------------------------------------
+
+
+async def _bare(client, who, kind, **fields):
+    return await client.post(
+        "/posts", json={"kind": kind, "visibility": "public", **fields}, headers=auth(who)
+    )
+
+
+async def test_question_kind_requires_the_question_object(client):
+    ana = await author(client)
+    r = await _bare(client, ana, "question", title="Desafio", body="Tente resolver")
+    assert r.status_code == 422, r.text
+    img = await upload(client, ana)
+    r = await _bare(client, ana, "question", attachment_file_ids=[img])
+    assert r.status_code == 422, r.text
+    assert await count_posts() == 0
+
+
+async def test_question_object_alone_is_enough_content(client):
+    ana = await author(client)
+    r = await _bare(client, ana, "question", question={"statement": "Explique o limite."})
+    assert r.status_code == 201, r.text
+    r = await _bare(client, ana, "question", question=QUESTION)
+    assert r.status_code == 201, r.text
+
+
+async def test_text_needs_body_or_attachment_not_just_a_title(client):
+    ana = await author(client)
+    assert (await _bare(client, ana, "text", title="So titulo")).status_code == 422
+    assert (await _bare(client, ana, "text", title="Titulo", body="  ")).status_code == 422
+    assert (await _bare(client, ana, "text", body="So corpo")).status_code == 201
+    img = await upload(client, ana)
+    assert (await _bare(client, ana, "text", attachment_file_ids=[img])).status_code == 201
+
+
+@pytest.mark.parametrize("kind", ["doubt", "summary", "material"])
+async def test_minimum_content_of_doubt_summary_material(client, kind):
+    ana = await author(client)
+    assert (await _bare(client, ana, kind, title="So titulo")).status_code == 201
+    assert (await _bare(client, ana, kind, body="So corpo")).status_code == 201
+    img = await upload(client, ana)
+    assert (await _bare(client, ana, kind, attachment_file_ids=[img])).status_code == 201
+    assert (await _bare(client, ana, kind)).status_code == 422  # totalmente vazio
+    assert (await _bare(client, ana, kind, title=" ", body="\n")).status_code == 422

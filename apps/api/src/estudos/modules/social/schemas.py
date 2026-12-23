@@ -99,7 +99,16 @@ class PostIn(BaseModel):
         if self.achievement_type is not None:
             raise ValueError("so uma conquista leva tipo de conquista")
         if self.kind == "question":
-            has_text = has_text or self.question is not None
+            # O enunciado e o conteudo do post; titulo e corpo sao opcionais.
+            if self.question is None:
+                raise ValueError("informe a questao")
+            return self
+        if self.kind == "text":
+            # Texto simples: corpo ou anexo (so o titulo nao basta).
+            if not (self.body and self.body.strip()) and not self.attachment_file_ids:
+                raise ValueError("escreva um texto ou anexe um arquivo")
+            return self
+        # doubt, summary, material e routine: titulo, corpo ou anexo (uniao das definicoes).
         # `routine` exige imagem (verificado com os arquivos, no service).
         if not (has_text or self.attachment_file_ids):
             raise ValueError("escreva um texto ou anexe um arquivo")
