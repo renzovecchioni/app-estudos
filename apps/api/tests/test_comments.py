@@ -6,10 +6,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.db import SessionLocal
+from estudos.modules.moderation.models import Report
 from estudos.modules.profiles.models import Block
 from estudos.modules.social.comments import get_visible_comment
 from estudos.modules.social.models import Comment
@@ -1055,12 +1056,19 @@ async def test_every_comment_route_returns_404_when_not_visible(client, route, s
     method, path, body = route
     viewer = people[viewer_name]
     r = await client.request(
-        method, path.format(comment_id=comment_id), json=body, headers=auth(viewer)
+        method,
+        path.format(comment_id=comment_id),
+        json=_fill(body, comment_id=comment_id),
+        headers=auth(viewer),
     )
     assert r.status_code == 404, r.text
     # Mesma resposta de um comentario que nao existe: nada revela o motivo.
+    other = uuid4()
     missing = await client.request(
-        method, path.format(comment_id=uuid4()), json=body, headers=auth(viewer)
+        method,
+        path.format(comment_id=other),
+        json=_fill(body, comment_id=other),
+        headers=auth(viewer),
     )
     assert missing.status_code == 404 and r.json() == missing.json() == NOT_FOUND
     assert "bloq" not in r.text.lower()
@@ -1068,3 +1076,12 @@ async def test_every_comment_route_returns_404_when_not_visible(client, route, s
     stored = await row(comment_id)
     assert stored.mark is None
     assert (stored.deleted_at is not None) == (scenario == "comment_deleted")
+    async with SessionLocal() as s:  # e nenhuma denuncia ficou gravada
+        assert await s.scalar(select(func.count()).select_from(Report)) == 0
+
+
+def _fill(body: dict | None, **ids) -> dict | None:
+    """Preenche `{comment_id}` nos textos do corpo (o alvo da denuncia vai no corpo)."""
+    if body is None:
+        return None
+    return {k: v.format(**ids) if isinstance(v, str) else v for k, v in body.items()}

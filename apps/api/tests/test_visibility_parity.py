@@ -9,9 +9,10 @@ from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 
 from estudos.core.db import SessionLocal
+from estudos.modules.moderation.models import Report
 from estudos.modules.profiles.models import Block, Follow
 from estudos.modules.profiles.policy import can_participate, can_view_post, effective_audience
 from estudos.modules.social.models import Post
@@ -205,13 +206,26 @@ async def test_every_post_route_returns_404_when_not_visible(client, route, scen
         own = subject.json()["id"]
         body = {k: own if v == OWN_SUBJECT else v for k, v in body.items()}
     r = await client.request(
-        method, path.format(post_id=post_id, file_id=file_id), json=body, headers=auth(bia)
+        method,
+        path.format(post_id=post_id, file_id=file_id),
+        json=_fill(body, post_id=post_id, file_id=file_id),
+        headers=auth(bia),
     )
     assert r.status_code == 404, r.text
     # Mesma resposta de um post/arquivo que nao existe: nada revela o motivo.
+    ids = {"post_id": uuid4(), "file_id": uuid4()}
     missing = await client.request(
-        method, path.format(post_id=uuid4(), file_id=uuid4()), json=body, headers=auth(bia)
+        method, path.format(**ids), json=_fill(body, **ids), headers=auth(bia)
     )
     assert missing.status_code == 404 and r.json() == missing.json()
     assert r.json()["detail"] != "Not Found"  # a rota existe: o 404 e nosso, nao do roteador
     assert "bloq" not in r.text.lower()
+    async with SessionLocal() as s:  # e nenhuma denuncia ficou gravada
+        assert await s.scalar(select(func.count()).select_from(Report)) == 0
+
+
+def _fill(body: dict | None, **ids) -> dict | None:
+    """Preenche `{post_id}`/`{file_id}` nos textos do corpo (o alvo da denuncia vai no corpo)."""
+    if body is None:
+        return None
+    return {k: v.format(**ids) if isinstance(v, str) else v for k, v in body.items()}

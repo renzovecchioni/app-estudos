@@ -1,0 +1,142 @@
+"""Denuncias e ocultacao (Fase 4, Task 12).
+
+Denunciar e um canal sem oraculo: o alvo precisa ser VISIVEL ao denunciante pelas mesmas portas
+da leitura (`get_visible_post`, `get_visible_comment`, `can_see_profile`); senao o mesmo 404 de
+um alvo inexistente. So depois disso o "e o proprio?" (422). Denuncias nunca sao lidas por
+rota nenhuma: so o operador as ve (`scripts/reports.py`).
+
+Ocultacao automatica: 3 denunciantes DISTINTOS com denuncia aberta ocultam o post/comentario,
+na mesma transacao do INSERT. A linha do alvo e travada (`FOR UPDATE`) antes de inserir e
+contar: denuncias simultaneas se enfileiram e a ultima ve as outras (sem a trava, cada uma so
+contaria a propria e o alvo nunca seria ocultado). Usuario denunciado so acumula a fila.
+"""
+
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from estudos.modules.moderation.models import Report
+from estudos.modules.moderation.schemas import ReportIn
+from estudos.modules.profiles.service import PROFILE_NOT_FOUND, can_see_profile
+from estudos.modules.social.comments import get_visible_comment
+from estudos.modules.social.models import Comment, Post
+from estudos.modules.social.visibility import get_visible_post
+from estudos.modules.users import clock
+from estudos.modules.users.models import User
+
+HIDE_THRESHOLD = 3
+OWN_CONTENT = "Nao e possivel denunciar o proprio conteudo"
+SELF_REPORT = "Nao e possivel denunciar a si mesmo"
+_CONTENT = {"post": Post, "comment": Comment}
+
+
+class ModerationError(ValueError):
+    """Pedido invalido do operador (alvo inexistente/apagado, status ou denuncia invalida)."""
+
+
+async def _visible_author(session: AsyncSession, viewer: User, data: ReportIn) -> UUID:
+    """Autor do alvo (ou o proprio usuario denunciado), se o alvo e visivel; senao 404."""
+    if data.target_type == "post":
+        return (await get_visible_post(session, viewer, data.target_id)).author_id
+    if data.target_type == "comment":
+        return (await get_visible_comment(session, viewer, data.target_id)).author_id
+    target = await session.get(User, data.target_id)
+    if target is None or not await can_see_profile(session, viewer, target):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, PROFILE_NOT_FOUND)
+    return target.id
+
+
+async def _lock(session: AsyncSession, model, target_id: UUID):
+    """Trava a linha do alvo ate o commit e a devolve atualizada."""
+    return await session.scalar(
+        select(model)
+        .where(model.id == target_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _open_reporters(session: AsyncSession, target_type: str, target_id: UUID) -> int:
+    return await session.scalar(
+        select(func.count(func.distinct(Report.reporter_id))).where(
+            Report.target_type == target_type,
+            Report.target_id == target_id,
+            Report.status == "open",
+        )
+    )
+
+
+async def create_report(session: AsyncSession, viewer: User, data: ReportIn) -> None:
+    """Registra a denuncia (idempotente por denunciante e alvo) e oculta no limite."""
+    author_id = await _visible_author(session, viewer, data)  # visibilidade ANTES de tudo
+    if author_id == viewer.id:
+        detail = SELF_REPORT if data.target_type == "user" else OWN_CONTENT
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
+    model = _CONTENT.get(data.target_type)
+    target = await _lock(session, model, data.target_id) if model is not None else None
+    # Repetir o mesmo alvo nao cria outra linha. A restricao unica resolve tambem a corrida de
+    # duas requisicoes iguais: a segunda espera a primeira e nao insere (sem IntegrityError).
+    await session.execute(
+        insert(Report)
+        .values(
+            reporter_id=viewer.id,
+            target_type=data.target_type,
+            target_id=data.target_id,
+            reason=data.reason,
+            details=data.details,
+        )
+        .on_conflict_do_nothing(constraint="uq_reports_reporter_target")
+    )
+    if target is not None and target.hidden_at is None:
+        if await _open_reporters(session, data.target_type, data.target_id) >= HIDE_THRESHOLD:
+            target.hidden_at = clock.utcnow()
+    await session.commit()
+
+
+# --- operador (scripts/reports.py) ----------------------------------------------------------
+
+
+async def set_hidden(
+    session: AsyncSession, target_type: str, target_id: UUID, hidden: bool
+) -> None:
+    """Oculta (sem precisar de denuncias) ou restaura um post/comentario.
+
+    Ocultar marca as denuncias abertas do alvo como `actioned`; restaurar limpa `hidden_at` e
+    as marca como `dismissed`, para que nao voltem a somar na proxima denuncia. Nunca mexe em
+    `deleted_at`: alvo apagado ou inexistente e `ModerationError`.
+    """
+    model = _CONTENT.get(target_type)
+    if model is None:
+        raise ModerationError("Tipo invalido: use post ou comment")
+    target = await _lock(session, model, target_id)
+    if target is None or target.deleted_at is not None:
+        raise ModerationError(f"{target_type} {target_id} nao existe ou foi apagado")
+    if hidden:
+        if target.hidden_at is None:
+            target.hidden_at = clock.utcnow()
+    else:
+        target.hidden_at = None
+    await session.execute(
+        update(Report)
+        .where(
+            Report.target_type == target_type,
+            Report.target_id == target_id,
+            Report.status == "open",
+        )
+        .values(status="actioned" if hidden else "dismissed")
+    )
+    await session.commit()
+
+
+async def resolve(session: AsyncSession, report_id: UUID, status: str) -> None:
+    """Marca uma denuncia como `dismissed` ou `actioned`, sem tocar no conteudo."""
+    if status not in ("dismissed", "actioned"):
+        raise ModerationError("Status invalido: use dismissed ou actioned")
+    report = await session.get(Report, report_id)
+    if report is None:
+        raise ModerationError(f"Denuncia {report_id} nao encontrada")
+    report.status = status
+    await session.commit()
