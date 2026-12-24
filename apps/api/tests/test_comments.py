@@ -80,6 +80,12 @@ async def comment_count(client, who, post_id) -> int:
     return (await get_post(client, who, post_id)).json()["comment_count"]
 
 
+async def set_birth_date(client, who, birth_date) -> None:
+    """Pela rota real: `PATCH /me` tambem torna o perfil privado e desfaz os seguimentos."""
+    r = await client.patch("/me", json={"birth_date": birth_date}, headers=auth(who))
+    assert r.status_code == 200 and r.json()["is_restricted_minor"] is True, r.text
+
+
 async def set_comment(comment_id: str, **values) -> None:
     async with SessionLocal() as s:
         await s.execute(update(Comment).where(Comment.id == UUID(comment_id)).values(**values))
@@ -996,6 +1002,105 @@ async def test_get_visible_comment_is_the_single_door(client):
                 await get_visible_comment(s, await _viewer(s, who), UUID(created["id"]))
 
 
+# --- autor que virou menor restrito (ADR 0005 e 0008) ----------------------------------------
+
+BECAME_MINOR = pytest.mark.parametrize("birth_date", [MINOR, None], ids=["menor", "sem_data"])
+
+
+async def named_commenter(client) -> dict:
+    mia = await make_user(client, "mia", "public")
+    r = await client.patch("/me", json={"display_name": "Mia Souza"}, headers=auth(mia))
+    assert r.status_code == 200, r.text
+    return mia
+
+
+@BECAME_MINOR
+async def test_comment_of_an_adult_who_became_minor_vanishes_for_others(client, birth_date):
+    ana, bia, _ = await trio(client)
+    mia = await named_commenter(client)
+    post_id = await post_of(client, ana)
+    created = await new_comment(client, mia, post_id, "texto da mia")
+    before = (await thread(client, bia, post_id)).text
+    assert "Mia Souza" in before and "texto da mia" in before
+
+    await set_birth_date(client, mia, birth_date)
+    for viewer in (ana, bia):  # nem o autor do post
+        r = await thread(client, viewer, post_id)
+        assert r.status_code == 200 and r.json()["items"] == []
+        for leaked in ("texto da mia", "Mia Souza", "mia", mia["id"]):
+            assert leaked not in r.text
+    # O proprio autor continua lendo o seu.
+    assert [(c["id"], c["body"]) for c in await items(client, mia, post_id)] == [
+        (created["id"], "texto da mia")
+    ]
+
+
+@BECAME_MINOR
+async def test_top_of_an_author_who_became_minor_is_removido_with_readable_replies(
+    client, birth_date
+):
+    ana, bia, _ = await trio(client)
+    mia = await named_commenter(client)
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, mia, post_id, "texto da mia")
+    reply = await new_comment(client, bia, post_id, "resposta da bia", top["id"])
+    await set_birth_date(client, mia, birth_date)
+
+    page = await items(client, ana, post_id)
+    assert [c["id"] for c in page] == [top["id"]]
+    assert placeholder(page[0]) == REMOVED
+    assert [r["id"] for r in page[0]["replies"]] == [reply["id"]]
+    text = (await thread(client, ana, post_id)).text
+    assert "Mia Souza" not in text and mia["id"] not in text
+    # Responder ao topo, ou a resposta sob ele, tem a mesma recusa de um topo oculto.
+    for parent in (top, reply):
+        r = await comment(client, ana, post_id, parent_id=parent["id"])
+        assert r.status_code == 422 and r.json() == {"detail": INVALID_PARENT}
+    own = (await items(client, mia, post_id))[0]
+    assert own["body"] == "texto da mia" and own["author"]["id"] == mia["id"]
+
+
+@BECAME_MINOR
+async def test_reply_of_an_author_who_became_minor_is_hidden_from_others(client, birth_date):
+    ana, bia, _ = await trio(client)
+    mia = await named_commenter(client)
+    post_id = await post_of(client, ana)
+    top = await new_comment(client, bia, post_id, "topo")
+    reply = await new_comment(client, mia, post_id, "resposta da mia", top["id"])
+    await set_birth_date(client, mia, birth_date)
+    assert (await items(client, ana, post_id))[0]["replies"] == []
+    # Topo apagado cuja unica resposta e a dela: some por inteiro (vale no alias da consulta).
+    assert (await delete(client, bia, top["id"])).status_code == 204
+    assert await items(client, ana, post_id) == []
+    assert [r["id"] for r in (await items(client, mia, post_id))[0]["replies"]] == [reply["id"]]
+
+
+@BECAME_MINOR
+async def test_get_visible_comment_refuses_an_author_who_became_minor(client, birth_date):
+    ana, bia, _ = await trio(client)
+    mia = await named_commenter(client)
+    post_id = await post_of(client, ana)
+    created = await new_comment(client, mia, post_id)
+    await set_birth_date(client, mia, birth_date)
+    async with SessionLocal() as s:
+        for who in (ana, bia):
+            with pytest.raises(HTTPException) as exc:
+                await get_visible_comment(s, await _viewer(s, who), UUID(created["id"]))
+            assert exc.value.status_code == 404 and exc.value.detail == NOT_FOUND["detail"]
+        assert await get_visible_comment(s, await _viewer(s, mia), UUID(created["id"]))
+
+
+async def test_comment_of_an_adult_without_username_stays_readable(client):
+    ana, bia, _ = await trio(client)
+    post_id = await post_of(client, ana)
+    created = await new_comment(client, bia, post_id, "continua")
+    r = await client.patch("/me", json={"username": None}, headers=auth(bia))
+    assert r.status_code == 200
+    [shown] = await items(client, ana, post_id)
+    assert shown["id"] == created["id"] and shown["body"] == "continua"
+    assert shown["author"]["username"] is None
+
+
 # --- matriz de rotas com {comment_id} -------------------------------------------------------
 
 
@@ -1020,6 +1125,8 @@ SCENARIOS = {
     "viewer_blocked_the_comment_author": ("ana", "carol"),
     "comment_deleted": ("ana", "bia"),
     "comment_hidden": ("ana", "carol"),
+    "comment_author_became_minor": ("ana", "carol"),
+    "comment_author_erased_birth_date": ("ana", "carol"),
 }
 
 
@@ -1052,6 +1159,10 @@ async def test_every_comment_route_returns_404_when_not_visible(client, route, s
         assert (await delete(client, people["bia"], comment_id)).status_code == 204
     elif scenario == "comment_hidden":
         await set_comment(comment_id, hidden_at=START)
+    elif scenario == "comment_author_became_minor":
+        await set_birth_date(client, people["carol"], MINOR)
+    elif scenario == "comment_author_erased_birth_date":
+        await set_birth_date(client, people["carol"], None)
 
     method, path, body = route
     viewer = people[viewer_name]

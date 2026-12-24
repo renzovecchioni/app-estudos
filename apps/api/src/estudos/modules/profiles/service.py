@@ -98,13 +98,14 @@ def _adult_cutoff(today: date | None = None) -> date:
         return today.replace(year=today.year - ADULT_AGE, day=28)
 
 
+def adult_filter(today: date | None = None):
+    """SQL de `not is_restricted_minor`: maior de idade com data de nascimento conhecida."""
+    return and_(User.birth_date.is_not(None), User.birth_date <= _adult_cutoff(today))
+
+
 def participant_filter(today: date | None = None):
     """SQL de `can_participate`: username preenchido e maior de idade com data conhecida."""
-    return and_(
-        User.username.is_not(None),
-        User.birth_date.is_not(None),
-        User.birth_date <= _adult_cutoff(today),
-    )
+    return and_(User.username.is_not(None), adult_filter(today))
 
 
 async def _target_by_username(session: AsyncSession, username: str) -> User | None:

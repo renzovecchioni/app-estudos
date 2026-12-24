@@ -8,9 +8,9 @@ Ordem da lista: comentarios de topo do mais ANTIGO ao mais novo (leitura de conv
 discussao); as respostas tambem. Um comentario apagado com respostas visiveis fica na lista como
 "removido" (sem texto e sem autor, para nao identificar quem escreveu nem quem apagou); sem
 respostas visiveis, some. O mesmo vale para um topo que o visitante nao pode ler (oculto pela
-moderacao, ou de autor bloqueado em qualquer sentido): vira EXATAMENTE o mesmo "removido" (nenhum
-campo a mais: nao denuncia o bloqueio) e as respostas legiveis continuam sob ele; as respostas
-em si sao filtradas por visitante.
+moderacao, de autor bloqueado em qualquer sentido, ou de autor que virou menor restrito): vira
+EXATAMENTE o mesmo "removido" (nenhum campo a mais: nao denuncia o motivo) e as respostas
+legiveis continuam sob ele; as respostas em si sao filtradas por visitante.
 """
 
 from collections.abc import Sequence
@@ -24,7 +24,7 @@ from sqlalchemy.orm import aliased
 from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.modules.profiles.models import Block
 from estudos.modules.profiles.policy import can_participate
-from estudos.modules.profiles.service import require_participation
+from estudos.modules.profiles.service import adult_filter, require_participation
 from estudos.modules.social.models import Comment, Post
 from estudos.modules.social.schemas import CommentIn, CommentOut, CommentPage, CommentThread
 from estudos.modules.social.visibility import get_visible_post, visible_posts
@@ -41,7 +41,9 @@ INVALID_PARENT = "Comentario pai invalido"
 def _readable(viewer: User, model) -> ColumnElement[bool]:
     """Condicao sobre `model` (`Comment` ou um alias): o visitante pode ler este comentario.
 
-    Nao apagado; e o autor, ou (nao oculto e sem bloqueio com o autor em nenhum sentido).
+    Nao apagado; e o autor, ou (nao oculto, sem bloqueio com o autor em nenhum sentido e o autor
+    e maior de idade com data de nascimento conhecida HOJE: quem comentou como adulto e depois
+    virou menor restrito some para os outros). Adulto sem username continua legivel.
     """
     blocked = (
         select(Block.blocker_id)
@@ -54,9 +56,15 @@ def _readable(viewer: User, model) -> ColumnElement[bool]:
         .correlate(model)
         .exists()
     )
+    author_is_adult = (
+        select(User.id).where(User.id == model.author_id, adult_filter()).correlate(model).exists()
+    )
     return and_(
         model.deleted_at.is_(None),
-        or_(model.author_id == viewer.id, and_(model.hidden_at.is_(None), ~blocked)),
+        or_(
+            model.author_id == viewer.id,
+            and_(model.hidden_at.is_(None), ~blocked, author_is_adult),
+        ),
     )
 
 
@@ -85,9 +93,10 @@ async def get_visible_comment(session: AsyncSession, viewer: User, comment_id: U
     - o POST dele nao e visivel ao visitante (`visible_posts`: audiencia, perfil privado,
       bloqueio com o autor do post, apagado, oculto);
     - o autor do comentario tem bloqueio com o visitante, em qualquer sentido;
+    - o autor do comentario e hoje menor restrito (menor de 18 ou sem data de nascimento);
     - o comentario esta OCULTO pela moderacao e o visitante nao e o autor dele (comentario
       oculto e post oculto sao independentes: o autor do post tambem recebe 404).
-    O proprio autor do comentario passa pelas duas ultimas regras. Quem apaga ou marca ainda
+    O proprio autor do comentario passa pelas tres ultimas regras. Quem apaga ou marca ainda
     precisa de papel (autor do comentario ou do post) conferido por quem chama.
     """
     return (await _get_visible(session, viewer, comment_id))[0]
@@ -104,8 +113,8 @@ async def build_comment_outs(
 ) -> list[CommentOut]:
     """`CommentOut` de cada comentario, na ordem recebida, com UMA consulta de autores.
 
-    Apagado ou ilegivel para o visitante (`unreadable`: oculto, ou autor bloqueado) vira o
-    mesmo marcador "removido": sem autor, sem texto e sem marca.
+    Apagado ou ilegivel para o visitante (`unreadable`: oculto, autor bloqueado ou menor
+    restrito) vira o mesmo marcador "removido": sem autor, sem texto e sem marca.
     """
     author_ids = {c.author_id for c in comments if c.deleted_at is None and c.id not in unreadable}
     authors: dict[UUID, User] = {}
