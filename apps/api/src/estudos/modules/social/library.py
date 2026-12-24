@@ -4,31 +4,25 @@ Diferente do marcador "Salvos": aqui o conteudo e COPIADO. Cada anexo vira um ma
 arquivo novo do usuario (bytes copiados no storage com chave nova); post sem anexo vira uma
 nota. Apagar o post ou o arquivo original depois nao afeta a copia.
 
-Tudo ou nada: os arquivos e materiais entram numa unica transacao, e qualquer falha (storage,
-imagem invalida, corrida do indice unico) desfaz o banco e apaga do storage as chaves que esta
-requisicao gravou.
+A copia em si, tudo ou nada, esta em `materials/copy.py` (compartilhada).
 """
 
-import hashlib
-import logging
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from estudos.core.imagemeta import InvalidImage, strip_image_metadata
 from estudos.core.storage import Storage
 from estudos.modules.files.models import File
+from estudos.modules.materials.copy import copy_files_to_materials
 from estudos.modules.materials.models import Material
 from estudos.modules.social.models import Post, PostAnswer, PostAttachment
 from estudos.modules.social.service import question_view
 from estudos.modules.social.visibility import get_visible_post
 from estudos.modules.subjects.service import get_visible_subject
 from estudos.modules.users.models import User
-
-log = logging.getLogger(__name__)
 
 ALREADY_SAVED = "Este post ja esta nesta materia"
 TITLE_MAX = 200  # tamanho da coluna `materials.title`
@@ -55,23 +49,6 @@ def _note_text(post: Post, *, reveal: bool) -> str | None:
         parts.append("\n".join(lines))
     text = "\n\n".join(parts).strip()
     return text or post.title
-
-
-async def _discard(storage: Storage, keys: list[str]) -> None:
-    """Compensacao: apaga as chaves gravadas. Nunca levanta (nao mascara o erro original)."""
-    for key in keys:
-        try:
-            await storage.delete(key)
-        except Exception:  # bytes orfaos ficam registrados no log para limpeza manual
-            log.exception("nao foi possivel apagar a copia %s", key)
-
-
-async def _copy_bytes(storage: Storage, original: File) -> bytes:
-    data = await storage.get(original.storage_key)
-    if original.mime.startswith("image/"):
-        # Arquivos anteriores a limpeza no upload ainda podem ter EXIF/GPS: limpa de novo.
-        data = strip_image_metadata(data, original.mime)
-    return data
 
 
 async def save_to_subject(
@@ -109,63 +86,19 @@ async def save_to_subject(
         )
     )
     common = {
-        "user_id": viewer.id,
         "subject_id": subject_id,
         "title": title[:TITLE_MAX],
-        "body": text,
+        "body": text,  # acompanha tambem cada anexo
         "origin": "post",
         "source_post_id": post.id,
         "source_label": handle or "@estudante",
     }
-
-    written: list[str] = []
     try:
-        materials = []
-        if not originals:
-            materials.append(Material(kind="note", source_position=0, **common))
-        for position, original in enumerate(originals):
-            data = await _copy_bytes(storage, original)
-            ext = original.storage_key.rsplit(".", 1)[-1]
-            key = f"{viewer.id}/{uuid4()}.{ext}"
-            written.append(key)  # antes do put: uma gravacao pela metade tambem e apagada
-            await storage.put(key, data)
-            copy = File(
-                id=uuid4(),  # o material referencia o arquivo antes do flush
-                owner_id=viewer.id,
-                storage_key=key,
-                mime=original.mime,
-                size_bytes=len(data),
-                sha256=hashlib.sha256(data).hexdigest(),
-            )
-            session.add(copy)
-            kind = "pdf" if original.mime == "application/pdf" else "image"
-            materials.append(
-                Material(kind=kind, file_id=copy.id, source_position=position, **common)
-            )
-        session.add_all(materials)
-        await session.commit()
-    except BaseException as exc:
-        try:
-            await session.rollback()
-        except Exception:
-            log.exception("rollback falhou ao salvar o post %s", post_id)
-        await _discard(storage, written)
-        if isinstance(exc, IntegrityError):
-            # Outra requisicao salvou o mesmo post nesta materia ao mesmo tempo.
-            raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
-        if isinstance(exc, InvalidImage):
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Imagem invalida") from None
-        if isinstance(exc, FileNotFoundError):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "Um dos anexos do post nao esta mais disponivel"
-            ) from None
-        if isinstance(exc, OSError):
-            log.exception("falha no storage ao salvar o post %s", post_id)
-            raise HTTPException(
-                status.HTTP_503_SERVICE_UNAVAILABLE,
-                "Nao foi possivel copiar o material agora. Tente de novo.",
-            ) from None
-        raise
-    for material in materials:
-        await session.refresh(material)
-    return materials
+        return await copy_files_to_materials(session, storage, viewer, originals, common, text)
+    except IntegrityError:
+        # Outra requisicao salvou o mesmo post nesta materia ao mesmo tempo.
+        raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
+    except FileNotFoundError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Um dos anexos do post nao esta mais disponivel"
+        ) from None
