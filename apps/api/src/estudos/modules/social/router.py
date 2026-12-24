@@ -195,7 +195,8 @@ async def search(
 ):
     """Usuarios, posts, materias, assuntos e questoes que o usuario ja pode ver (10 por tipo).
 
-    `type=communities` traz so comunidades publicas; `all` nao as inclui."""
+    `type=communities` traz so comunidades publicas (nada para quem nao participa da rede);
+    `all` nao as inclui."""
     term = search_service.clean_query(q)
     if term is None:  # a forma do pedido e validada antes de qualquer consulta
         raise HTTPException(

@@ -5,7 +5,7 @@ do `LIMIT`. Item invisivel nunca ocupa vaga, nunca muda a ordem e nunca gera err
 (sem oraculo de existencia). A visibilidade vem das portas unicas: `visible_posts` (posts),
 `visible_subjects` (materias, assuntos e questoes) e `blocked_ids` + `participant_filter`
 (usuarios); nada e reimplementado aqui. Comunidades: so as publicas e nao apagadas
-(`listed_communities`), iguais para todos.
+(`listed_communities`), e so para quem participa da rede (`can_participate`), como em descobrir.
 
 O termo chega normalizado de `normalize_search` (Python); `users.search_text` e
 `posts.search_text` foram gravados com a mesma funcao. Materias, assuntos, questoes e comunidades
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from estudos.core.text import LIKE_ESCAPE, escape_like, normalize_search
 from estudos.modules.communities.models import Community
 from estudos.modules.communities.visibility import active_member_count, listed_communities
+from estudos.modules.profiles.policy import can_participate
 from estudos.modules.profiles.service import blocked_ids, participant_filter
 from estudos.modules.questions.models import Question
 from estudos.modules.social.models import Post
@@ -161,8 +162,11 @@ async def search_questions(session: AsyncSession, viewer: User, term: str) -> li
     ]
 
 
-async def search_communities(session: AsyncSession, term: str) -> list[CommunityHit]:
-    """So pelo nome. Nao depende de quem busca: abrir a comunidade tem a propria regra."""
+async def search_communities(session: AsyncSession, viewer: User, term: str) -> list[CommunityHit]:
+    """So pelo nome. Vazia para quem nao participa da rede, como `communities.service.discover`:
+    o menor restrito nunca descobre uma comunidade publica."""
+    if not can_participate(viewer.birth_date, viewer.username):
+        return []
     query = select(
         Community.id, Community.name, Community.category, active_member_count().label("members")
     ).where(listed_communities(), _contains(_folded(Community.name), term))
@@ -187,5 +191,5 @@ async def search(session: AsyncSession, viewer: User, term: str, kind: str = "al
     if kind in ("all", "questions"):
         out.questions = await search_questions(session, viewer, term)
     if kind == "communities":
-        out.communities = await search_communities(session, term)
+        out.communities = await search_communities(session, viewer, term)
     return out

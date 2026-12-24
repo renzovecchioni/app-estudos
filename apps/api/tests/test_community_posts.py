@@ -15,7 +15,7 @@ from tests.conftest import auth
 from tests.queries import count_queries
 from tests.test_communities import created, seed, set_member
 from tests.test_feed import enroll, get_feed, ids, make_fans, make_subject, one_post
-from tests.test_follows import MINOR, make_user
+from tests.test_follows import ADULT, MINOR, make_user
 from tests.test_posts_create import count_posts, post_row, publish, upload
 from tests.test_posts_read import add_rows, follow, seed_rich_posts, set_post
 from tests.test_search import found, search
@@ -410,6 +410,12 @@ async def test_feed_with_communities_has_no_n_plus_one(client, tab):
 # --- busca ----------------------------------------------------------------------------------
 
 
+@pytest.fixture
+async def ana(client):
+    """Quem busca comunidades precisa participar da rede (a `ana` do conftest nao participa)."""
+    return await make_user(client, "ana")
+
+
 async def names(client, who, q) -> list[str]:
     body = await found(client, who, q, type="communities")
     return [c["name"] for c in body["communities"]]
@@ -503,14 +509,29 @@ async def test_search_communities_order_and_limit(client, ana):
     assert got == sorted(got) and len(set(got) & set(same)) >= 9  # empate de nome: pelo id
 
 
-async def test_search_communities_is_the_same_for_a_restricted_minor(client):
-    ana = await make_user(client, "ana")
-    davi = await make_user(client, "davi", birth_date=MINOR)
+@pytest.mark.parametrize("who", ["minor", "no_birth_date", "no_username"])
+async def test_search_communities_is_empty_for_who_does_not_participate(client, who):
+    """Como em `scope=discover`: o menor restrito nunca descobre uma comunidade publica."""
+    viewer = await make_user(
+        client,
+        None if who == "no_username" else "davi",
+        birth_date={"minor": MINOR, "no_birth_date": None, "no_username": ADULT}[who],
+    )
+    (community_id,) = await seed(name="Turma aberta")
+    existing = await search(client, viewer, "turma", type="communities")
+    missing = await search(client, viewer, "zzzz", type="communities")
+    # Sem oraculo: a comunidade que existe responde igual a uma busca sem resultado.
+    assert existing.status_code == missing.status_code == 200
+    assert existing.json() == missing.json()
+    assert existing.json()["communities"] == []
+    # Nem o vinculo ativo que sobrou muda a resposta.
+    await set_member(community_id, viewer)
+    assert await names(client, viewer, "turma") == []
+
+
+async def test_search_communities_works_for_an_adult_who_participates(client, ana):
     await seed(name="Turma aberta")
-    await seed(name="Turma secreta", visibility="private")
-    adult = await found(client, ana, "turma", type="communities")
-    assert await found(client, davi, "turma", type="communities") == adult
-    assert len(adult["communities"]) == 1
+    assert await names(client, ana, "turma") == ["Turma aberta"]
 
 
 async def test_search_communities_shares_the_search_limit(client, ana):

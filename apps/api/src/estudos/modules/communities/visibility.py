@@ -127,8 +127,9 @@ def active_member_count():
 
 
 def listed_communities() -> ColumnElement[bool]:
-    """Condicao sobre `Community`: publica e nao apagada, o que a Rede pode citar a qualquer um
-    (selo do post e busca). NAO da acesso: abrir a comunidade continua em `visible_communities`.
+    """Condicao sobre `Community`: publica e nao apagada, o que a Rede pode citar no selo do
+    post e na busca (que ainda exige participar da rede). NAO da acesso: abrir a comunidade
+    continua em `visible_communities`.
     """
     return and_(Community.visibility == "public", Community.deleted_at.is_(None))
 
