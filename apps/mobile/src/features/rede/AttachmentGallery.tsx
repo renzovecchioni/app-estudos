@@ -1,6 +1,6 @@
 import { FileText } from "lucide-react-native";
 import { useState } from "react";
-import { Image, StyleSheet, View } from "react-native";
+import { Image, Platform, Pressable, StyleSheet, View } from "react-native";
 
 import { useOpenFile } from "@/api/materials";
 import { useFileUrl } from "@/api/social";
@@ -11,12 +11,31 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-type ImageProps = { fileId: string; index: number; total: number; authorName: string };
+/** Abre o arquivo inteiro pelo link assinado (o mesmo caminho para imagem e PDF). */
+function useOpenAttachment(fileId: string) {
+  const open = useOpenFile();
+  const [error, setError] = useState<string | null>(null);
+  async function openFile() {
+    setError(null);
+    try {
+      await open.mutateAsync(fileId);
+    } catch {
+      setError("Não foi possível abrir o arquivo. Tente de novo.");
+    }
+  }
+  return { openFile, opening: open.isPending, error };
+}
 
-/** Uma imagem anexada: espaço acessível enquanto carrega, texto se não puder ser exibida. */
-function GalleryImage({ fileId, index, total, authorName }: ImageProps) {
+type ImageProps = { fileId: string; index: number; total: number; authorName: string; cropped: boolean };
+
+/**
+ * Uma imagem anexada: espaço acessível enquanto carrega, texto se não puder ser exibida. O toque abre
+ * o arquivo inteiro; na lista (`cropped`) ela preenche o espaço e pode ser cortada, no detalhe não.
+ */
+function GalleryImage({ fileId, index, total, authorName, cropped }: ImageProps) {
   const { colors } = useTheme();
   const url = useFileUrl(fileId);
+  const { openFile, opening, error } = useOpenAttachment(fileId);
   // A falha vale só para a URL que falhou: a renovada (a anterior venceu) tem nova chance.
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const box = [styles.image, { backgroundColor: colors.surface }];
@@ -32,31 +51,31 @@ function GalleryImage({ fileId, index, total, authorName }: ImageProps) {
     return <View accessibilityLabel={`Carregando imagem ${index} de ${total}`} style={box} />;
   }
   return (
-    <Image
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={`Imagem ${index} de ${total} da publicação de ${authorName}`}
-      source={{ uri: url.data }}
-      resizeMode="cover"
-      onError={() => setFailedUrl(url.data)}
-      style={box}
-    />
+    <View>
+      <Pressable
+        // O react-native-web não traduz "imagebutton": sem isto a imagem ficaria sem papel na web.
+        accessibilityRole={Platform.OS === "web" ? "button" : "imagebutton"}
+        accessibilityLabel={`Abrir imagem ${index} de ${total} da publicação de ${authorName}`}
+        accessibilityState={{ disabled: opening }}
+        disabled={opening}
+        onPress={openFile}
+      >
+        <Image
+          testID={`gallery-image-${fileId}`}
+          source={{ uri: url.data }}
+          resizeMode={cropped ? "cover" : "contain"}
+          onError={() => setFailedUrl(url.data)}
+          style={box}
+        />
+      </Pressable>
+      <ErrorText>{error}</ErrorText>
+    </View>
   );
 }
 
 function PdfRow({ fileId, label }: { fileId: string; label: string }) {
   const { colors } = useTheme();
-  const open = useOpenFile();
-  const [error, setError] = useState<string | null>(null);
-
-  async function openFile() {
-    setError(null);
-    try {
-      await open.mutateAsync(fileId);
-    } catch {
-      setError("Não foi possível abrir o arquivo. Tente de novo.");
-    }
-  }
+  const { openFile, opening, error } = useOpenAttachment(fileId);
 
   return (
     <View>
@@ -69,7 +88,7 @@ function PdfRow({ fileId, label }: { fileId: string; label: string }) {
           label="Abrir"
           variant="ghost"
           accessibilityLabel={`Abrir ${label}`}
-          disabled={open.isPending}
+          disabled={opening}
           onPress={openFile}
         />
       </View>
@@ -82,9 +101,12 @@ function PdfRow({ fileId, label }: { fileId: string; label: string }) {
 export function AttachmentGallery({
   attachments,
   authorName,
+  cropped = false,
 }: {
   attachments: AttachmentOut[];
   authorName: string;
+  /** Lista: a imagem preenche o espaço 4:3 (pode cortar). Sem isto aparece inteira. */
+  cropped?: boolean;
 }) {
   if (attachments.length === 0) return null;
   const isImage = (a: AttachmentOut) => a.mime.startsWith("image/");
@@ -97,7 +119,14 @@ export function AttachmentGallery({
   return (
     <View style={styles.wrap}>
       {images.map((a, i) => (
-        <GalleryImage key={a.file_id} fileId={a.file_id} index={i + 1} total={images.length} authorName={authorName} />
+        <GalleryImage
+          key={a.file_id}
+          fileId={a.file_id}
+          index={i + 1}
+          total={images.length}
+          authorName={authorName}
+          cropped={cropped}
+        />
       ))}
       {others.map((a, i) => (
         <PdfRow key={a.file_id} fileId={a.file_id} label={nameFor(a, i)} />

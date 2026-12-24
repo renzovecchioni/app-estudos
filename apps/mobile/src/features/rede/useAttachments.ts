@@ -7,8 +7,8 @@ import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./
 
 /**
  * Anexos da publicação: cada arquivo sobe na hora por `POST /files` e a tela guarda o `file_id`.
- * Remover da lista NÃO apaga o arquivo no servidor: ele fica sem uso e conta no teto de arquivos
- * sem uso do usuário (ver `MAX_UNATTACHED` da API).
+ * Remover da lista (ou cancelar o rascunho) também APAGA o arquivo no servidor (`DELETE /files/{id}`),
+ * sem travar a tela: se falhar, ele fica sem uso e conta no teto do usuário (`MAX_UNATTACHED` da API).
  */
 export function useAttachments() {
   const upload = useUploadFile();

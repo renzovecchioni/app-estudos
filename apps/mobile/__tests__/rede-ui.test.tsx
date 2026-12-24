@@ -31,6 +31,10 @@ jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: j
 const apiMock = api as jest.Mock;
 const openBrowser = WebBrowser.openBrowserAsync as jest.Mock;
 
+// A imagem fica fora da árvore de acessibilidade: quem tem o rótulo é o botão que a envolve.
+const HIDDEN = { includeHiddenElements: true };
+const photo = (fileId: string) => screen.getByTestId(`gallery-image-${fileId}`, HIDDEN);
+
 const author = { id: "u1", username: "ana", display_name: "Ana Souza", avatar_file_id: null };
 const post = (over: Partial<PostOut> = {}): PostOut => ({
   id: "p1",
@@ -196,10 +200,10 @@ describe("PostCard", () => {
       { file_id: "f2", mime: "image/jpeg" },
     ];
     await renderScreen(<PostCard post={post({ attachments })} />);
-    expect(await screen.findByLabelText("Imagem 1 de 2 da publicação de Ana Souza")).toBeTruthy();
-    expect(await screen.findByLabelText("Imagem 2 de 2 da publicação de Ana Souza")).toBeTruthy();
-    const images = screen.getAllByRole("image");
-    expect(images[0].props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t" });
+    expect(await screen.findByLabelText("Abrir imagem 1 de 2 da publicação de Ana Souza")).toBeTruthy();
+    expect(await screen.findByLabelText("Abrir imagem 2 de 2 da publicação de Ana Souza")).toBeTruthy();
+    expect(screen.getAllByRole("imagebutton")).toHaveLength(2);
+    expect(photo("f1").props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t" });
   });
 
   test("PDF vira uma linha com 'Abrir' que abre pelo link assinado", async () => {
@@ -385,9 +389,34 @@ describe("AttachmentGallery", () => {
 
   test("imagem que não carrega no aparelho também vira 'Imagem indisponível'", async () => {
     await renderScreen(<AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />);
-    const img = await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    const img = await screen.findByTestId("gallery-image-f1", HIDDEN);
     await fireEvent(img, "error");
     expect(await screen.findByText("Imagem indisponível")).toBeTruthy();
+  });
+
+  test("tocar na imagem abre o arquivo inteiro pelo link assinado", async () => {
+    await renderScreen(<AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />);
+    await fireEvent.press(await screen.findByRole("imagebutton", { name: "Abrir imagem 1 de 1 da publicação de Ana" }));
+    await waitFor(() => expect(openBrowser).toHaveBeenCalledWith("http://api.test/files/f1/content?token=t"));
+  });
+
+  test("falha ao abrir a imagem mostra mensagem e mantém a imagem", async () => {
+    openBrowser.mockRejectedValue(new Error("falhou"));
+    await renderScreen(<AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />);
+    await fireEvent.press(await screen.findByRole("imagebutton"));
+    expect(await screen.findByText("Não foi possível abrir o arquivo. Tente de novo.")).toBeTruthy();
+    expect(photo("f1")).toBeTruthy();
+  });
+
+  test.each([
+    ["no detalhe a imagem aparece inteira", false, "contain"],
+    ["na lista a imagem pode ser cortada", true, "cover"],
+  ] as const)("%s", async (_caso, compact, mode) => {
+    await renderScreen(
+      <PostCard post={post({ attachments: [{ file_id: "f1", mime: "image/png" }] })} compact={compact} />,
+    );
+    await screen.findByRole("imagebutton");
+    expect(photo("f1").props.resizeMode).toBe(mode);
   });
 
   test("vários PDFs são numerados e falha ao abrir mostra mensagem", async () => {
@@ -433,14 +462,14 @@ describe("URL de arquivo renovada", () => {
     const { client } = await renderScreen(
       <AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />,
     );
-    const img = await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    const img = await screen.findByTestId("gallery-image-f1", HIDDEN);
     expect(img.props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t1" });
     await fireEvent(img, "error");
     expect(await screen.findByText("Imagem indisponível")).toBeTruthy();
 
     token = "t2";
     await refetchLink(client);
-    const again = await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    const again = await screen.findByTestId("gallery-image-f1", HIDDEN);
     expect(again.props.source).toEqual({ uri: "http://api.test/files/f1/content?token=t2" });
     expect(screen.queryByText("Imagem indisponível")).toBeNull();
   });
@@ -460,11 +489,11 @@ describe("URL de arquivo renovada", () => {
     const { client } = await renderScreen(
       <AttachmentGallery attachments={[{ file_id: "f1", mime: "image/png" }]} authorName="Ana" />,
     );
-    await screen.findByLabelText("Imagem 1 de 1 da publicação de Ana");
+    await screen.findByTestId("gallery-image-f1", HIDDEN);
     linkFails = true;
     await refetchLink(client);
     await waitFor(() => expect(calls("GET", "/files/f1/link").length).toBeGreaterThan(1));
-    expect(screen.getByLabelText("Imagem 1 de 1 da publicação de Ana")).toBeTruthy();
+    expect(screen.getByLabelText("Abrir imagem 1 de 1 da publicação de Ana")).toBeTruthy();
     expect(screen.queryByText("Imagem indisponível")).toBeNull();
   });
 

@@ -115,7 +115,7 @@ export function PostCard({ post, onOpen, onOpenAuthor, compact }: Props) {
           </Text>
         </Card>
       ) : null}
-      <AttachmentGallery attachments={post.attachments} authorName={name} />
+      <AttachmentGallery attachments={post.attachments} authorName={name} cropped={compact} />
       {post.question ? (
         <QuestionBlock postId={post.id} question={post.question} answerCount={post.answer_count} />
       ) : null}
