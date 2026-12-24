@@ -190,13 +190,66 @@ async function settled(client: QueryClient, queryKey: QueryKey) {
   }
 }
 
+type ReactionTap = { code: ReactionCode; on: boolean };
+
+const reactionKey = (messageId: string) => ["communities", "reaction", messageId];
+const reactionsOf = ({ reactions, my_reactions }: ReactionsOut): ReactionsOut => ({ reactions, my_reactions });
+
+/** Liga ou desliga a MINHA reação; se já está no estado pedido, nada muda. */
+function withMyReaction(m: ReactionsOut, code: ReactionCode, on: boolean): ReactionsOut {
+  if (m.my_reactions.includes(code) === on) return m;
+  const { [code]: count = 0, ...others } = m.reactions;
+  const next = count + (on ? 1 : -1);
+  return {
+    reactions: next > 0 ? { ...others, [code]: next } : others,
+    my_reactions: on ? [...m.my_reactions, code] : m.my_reactions.filter((c) => c !== code),
+  };
+}
+
+const withTaps = (m: ReactionsOut, taps: ReactionTap[]) =>
+  taps.reduce((state, { code, on }) => withMyReaction(state, code, on), reactionsOf(m));
+
+/** Os toques sem resposta numa mensagem, na ordem (o primeiro é o que está em voo). */
+const pendingTaps = (client: QueryClient, messageId: string) =>
+  client
+    .getMutationCache()
+    .findAll({ mutationKey: reactionKey(messageId), exact: true, status: "pending" })
+    .map((m) => m.state.variables as ReactionTap);
+
+/** Por mensagem, as reações que o servidor confirmou por último, e em que ordem (`at`). */
+type Confirmed = Map<string, { reactions: ReactionsOut; at: number }>;
+const confirmedByClient = new WeakMap<QueryClient, Confirmed>();
+let confirmations = 0;
+
+function confirmedReactions(client: QueryClient): Confirmed {
+  const found = confirmedByClient.get(client) ?? new Map();
+  confirmedByClient.set(client, found);
+  return found;
+}
+
+/**
+ * As mensagens de uma leitura começada quando havia `since` confirmações: a reação confirmada depois
+ * disso vence a resposta, que pode ser de antes dela, e os toques em voo continuam valendo.
+ */
+function keepMyReactions(client: QueryClient, items: MessageOut[], since: number): MessageOut[] {
+  const confirmed = confirmedReactions(client);
+  return items.map((m) => {
+    const state = confirmed.get(m.id);
+    if (!state) return m;
+    if (state.at <= since) confirmed.set(m.id, { reactions: reactionsOf(m), at: state.at });
+    return { ...m, ...withTaps(state.at > since ? state.reactions : m, pendingTaps(client, m.id)) };
+  });
+}
+
 /** Relê só a primeira página do canal e a junta à lista em cache. Lança o erro da API. */
 export async function refreshMessages(client: QueryClient, channelId: string, signal: AbortSignal) {
   const queryKey = communityKeys.messages(channelId);
   const before = new Set(cachedMessages(client, channelId).map((m) => m.id));
-  const first = await api<MessagePage>(messagesPath(channelId), { signal });
+  const since = confirmations;
+  const page = await api<MessagePage>(messagesPath(channelId), { signal });
   await settled(client, queryKey);
   if (signal.aborted) return;
+  const first = { ...page, items: keepMyReactions(client, page.items, since) };
   client.setQueryData<MessagePages>(queryKey, (old) => {
     // O que entrou na lista durante esta leitura e é mais novo que ela (a mensagem que acabei de
     // enviar): a resposta é de antes e não pode apagá-lo.
@@ -519,38 +572,55 @@ const patchReactions = (
     },
   );
 
-/** Liga ou desliga a MINHA reação; se já está no estado pedido, nada muda. */
-function withMyReaction(m: ReactionsOut, code: ReactionCode, on: boolean): ReactionsOut {
-  if (m.my_reactions.includes(code) === on) return m;
-  const { [code]: count = 0, ...others } = m.reactions;
-  const next = count + (on ? 1 : -1);
-  return {
-    reactions: next > 0 ? { ...others, [code]: next } : others,
-    my_reactions: on ? [...m.my_reactions, code] : m.my_reactions.filter((c) => c !== code),
-  };
-}
-
-/** `on` é o estado desejado. Muda na hora, volta se falhar; as de uma mensagem vão uma por vez. */
+/**
+ * Minha reação numa mensagem. `on` é o estado desejado; `toggle` o inverte a partir do estado atual,
+ * não do que a tela desenhou. Muda na hora; os pedidos de uma mensagem vão um por vez e, quando cada
+ * um termina, a lista mostra o último estado confirmado mais os toques que ainda estão na fila.
+ */
 export function useReaction(channelId: string, messageId: string) {
   const client = useQueryClient();
-  const mutationKey = ["communities", "reaction", messageId];
-  return useMutation({
-    mutationKey,
-    scope: { id: mutationKey.join("/") },
-    mutationFn: ({ code, on }: { code: ReactionCode; on: boolean }) =>
+  const confirmed = confirmedReactions(client);
+
+  const show = (done?: ReactionTap) => {
+    const state = confirmed.get(messageId);
+    if (!state) return;
+    const taps = pendingTaps(client, messageId).filter((tap) => tap !== done);
+    patchReactions(client, channelId, messageId, () => withTaps(state.reactions, taps));
+  };
+  /** Uma página antiga que termine de carregar grava por cima do que mudou enquanto carregava. */
+  const finish = async (tap: ReactionTap) => {
+    await settled(client, communityKeys.messages(channelId));
+    show(tap);
+  };
+
+  const mutation = useMutation({
+    mutationKey: reactionKey(messageId),
+    scope: { id: reactionKey(messageId).join("/") },
+    mutationFn: ({ code, on }: ReactionTap) =>
       api<ReactionsOut>(`/messages/${enc(messageId)}/reactions/${code}`, { method: on ? "PUT" : "DELETE" }),
-    onMutate: ({ code, on }) => {
-      patchReactions(client, channelId, messageId, (m) => withMyReaction(m, code, on));
+    onMutate: (tap) => {
+      // Fila vazia antes deste toque: o que está na lista é o que o servidor confirmou.
+      if (pendingTaps(client, messageId)[0] === tap) {
+        const message = cachedMessages(client, channelId).find((m) => m.id === messageId);
+        if (message) confirmed.set(messageId, { reactions: reactionsOf(message), at: confirmations });
+        else confirmed.delete(messageId);
+      }
+      show();
     },
-    onError: (_error, { code, on }) => {
-      patchReactions(client, channelId, messageId, (m) => withMyReaction(m, code, !on));
+    onSuccess: (reactions, tap) => {
+      confirmed.set(messageId, { reactions, at: (confirmations += 1) });
+      return finish(tap);
     },
-    onSuccess: ({ reactions, my_reactions }) => {
-      // Com outro toque na fila, este resumo já nasceu velho (1 = só esta em andamento).
-      if (client.isMutating({ mutationKey }) > 1) return;
-      patchReactions(client, channelId, messageId, () => ({ reactions, my_reactions }));
-    },
+    onError: (_error, tap) => finish(tap),
   });
+
+  const toggle = (code: ReactionCode) => {
+    const queued = pendingTaps(client, messageId).filter((tap) => tap.code === code);
+    const message = cachedMessages(client, channelId).find((m) => m.id === messageId);
+    const on = queued.length ? queued[queued.length - 1].on : !!message?.my_reactions.includes(code);
+    mutation.mutate({ code, on: !on });
+  };
+  return { ...mutation, toggle };
 }
 
 /** Põe (`inChannel: true`) ou tira uma pessoa de um canal privado. */

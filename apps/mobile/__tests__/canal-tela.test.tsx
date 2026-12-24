@@ -1,10 +1,11 @@
-import { act, fireEvent, screen, within } from "@testing-library/react-native";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, renderHook, screen, within } from "@testing-library/react-native";
 import { cloneElement, isValidElement, type ReactElement } from "react";
 import { FlatList, StyleSheet, type FlatListProps } from "react-native";
 
 import CanalScreen from "@/app/(tabs)/comunidades/[id]/canal/[channelId]";
 import { ApiError, api, getAccessToken } from "@/api/client";
-import { communityKeys } from "@/api/communities";
+import { communityKeys, useReaction } from "@/api/communities";
 import type { CommunityDetail, Me, MessageIn, MessageOut, ReactionCode } from "@/api/types";
 
 import { FakeWebSocket, installFakeWebSocket } from "../__mocks__/fakeWebSocket";
@@ -720,6 +721,129 @@ describe("reações", () => {
     expect(button("Amei").props.accessibilityState.selected).toBe(false);
     expect(button("Curtir, 1").props.accessibilityState.selected).toBe(true);
     expect(world.messages[0].my_reactions).toEqual(["like"]);
+  });
+});
+
+describe("reações: o estado confirmado pelo servidor vale no fim", () => {
+  const FAIL = new ApiError(500, "Erro 500");
+  const selected = (name: string) => button(name).props.accessibilityState.selected;
+  const isReaction = (path: string) => path.includes("/reactions/");
+  const reactionMethods = () =>
+    apiMock.mock.calls.filter(([p]) => isReaction(p)).map(([, i]) => i.method);
+
+  /** Segura as chamadas que casam até `open()`; `after` decide o que cada uma faz depois. */
+  function hold(matches: (path: string, method: string) => boolean, after: (n: number) => Error | null = () => null) {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const real = apiMock.getMockImplementation()!;
+    let n = 0;
+    apiMock.mockImplementation(async (path, init) => {
+      if (!matches(path, init?.method ?? "GET")) return real(path, init);
+      const error = after(n++);
+      await gate;
+      if (error) throw error;
+      return real(path, init);
+    });
+    return async () => {
+      await act(async () => open());
+      await tick(1);
+      await tick(1);
+    };
+  }
+
+  test("liga e desliga, e as duas falham: volta ao que o servidor tem", async () => {
+    serve({ messages: [message(1)] });
+    await show();
+    const open = hold(isReaction, () => FAIL);
+    await press("Curtir");
+    await press("Curtir, 1");
+    await open();
+    expect(reactionMethods()).toEqual(["PUT", "DELETE"]);
+    expect(selected("Curtir")).toBe(false);
+  });
+
+  test("dois pedidos para ligar, o primeiro vale e o segundo falha: continua ligada", async () => {
+    serve({ messages: [message(1)] });
+    const view = await show();
+    const open = hold(isReaction, (n) => (n === 1 ? FAIL : null));
+    const { result } = await renderHook(() => useReaction("c1", "m1"), {
+      wrapper: ({ children }) => <QueryClientProvider client={view.client}>{children}</QueryClientProvider>,
+    });
+    await act(async () => {
+      result.current.mutate({ code: "like", on: true });
+      result.current.mutate({ code: "like", on: true });
+    });
+    await open();
+    expect(reactionMethods()).toEqual(["PUT", "PUT"]);
+    expect(world.messages[0].my_reactions).toEqual(["like"]);
+    // `screen` agora é a árvore do `renderHook`: consulta a da tela.
+    expect(view.getByRole("button", { name: "Curtir, 1" }).props.accessibilityState.selected).toBe(true);
+  });
+
+  test("dois toques no mesmo instante ligam e desligam, sem repetir o pedido", async () => {
+    serve({ messages: [message(1)] });
+    await show();
+    const { onClick } = button("Curtir").props;
+    const touch = { stopPropagation() {}, preventDefault() {}, nativeEvent: {} };
+    await act(async () => {
+      onClick(touch);
+      onClick(touch);
+    });
+    await tick(1);
+    expect(reactionMethods()).toEqual(["PUT", "DELETE"]);
+    expect(selected("Curtir")).toBe(false);
+  });
+
+  test.each([
+    ["confirmada", null, true],
+    ["recusada", FAIL, false],
+  ])("reação %s durante a carga das antigas não se perde quando a carga termina", async (_name, error, on) => {
+    serve({ messages: [message(2), message(1)], pageSize: 1, reactError: error });
+    await show();
+    const open = hold((path) => path.includes("cursor="));
+    await press("Carregar mensagens anteriores");
+    await press("Curtir");
+    await tick(1);
+    expect(reactionMethods()).toEqual(["PUT"]);
+    await open();
+    expect(keys()).toEqual(["m2", "m1"]);
+    expect(screen.queryAllByRole("button", { name: "Curtir, 1" })).toHaveLength(on ? 1 : 0);
+  });
+
+  test.each([
+    ["dá certo", null, "Curtir, 6", true],
+    ["falha", FAIL, "Curtir, 5", false],
+  ])("releitura com a reação em voo não a apaga; depois ela %s", async (_name, error, label, on) => {
+    serve({ messages: [message(1)] });
+    await show();
+    await goLive();
+    const open = hold(isReaction, () => error);
+    await press("Curtir");
+    world.messages = [message(1, { reactions: { like: 5 } })]; // outras pessoas reagiram
+    await liveEvent();
+    expect(selected("Curtir, 6")).toBe(true);
+    await open();
+    expect(selected(label)).toBe(on);
+  });
+
+  test("releitura pedida antes da reação e respondida depois não a apaga", async () => {
+    serve({ messages: [message(1)] });
+    await show();
+    await goLive();
+    const old = { items: world.messages, next_cursor: null };
+    const real = apiMock.getMockImplementation()!;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    apiMock.mockImplementation(async (path, init) => {
+      if (path !== "/channels/c1/messages") return real(path, init);
+      await gate;
+      return old;
+    });
+    await liveEvent();
+    await press("Curtir");
+    await act(async () => open());
+    await tick(1);
+    expect(selected("Curtir, 1")).toBe(true);
   });
 });
 

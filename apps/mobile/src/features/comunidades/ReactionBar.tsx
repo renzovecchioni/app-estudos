@@ -46,7 +46,7 @@ export function ReactionBar({ message, blockedReason }: Props) {
               accessibilityHint={disabled ? blockedReason : undefined}
               accessibilityState={{ selected: mine, disabled }}
               disabled={disabled}
-              onPress={() => reaction.mutate({ code, on: !mine })}
+              onPress={() => reaction.toggle(code)}
               style={[
                 styles.button,
                 { backgroundColor: mine ? colors.ink : colors.surface },
