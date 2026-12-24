@@ -76,6 +76,21 @@ async function doRefresh(): Promise<boolean> {
   return true;
 }
 
+/** Token de acesso atual, para o que não passa por `api()` (o WebSocket). Nunca em URL nem em log. */
+export const getAccessToken = async (): Promise<string | null> => (await tokens.get())?.access ?? null;
+
+/**
+ * Troca o token `used`, recusado pelo servidor, pela mesma fila de renovação de `api()`. Se outra
+ * chamada já renovou, devolve o atual sem gastar o refresh. `null` = a sessão acabou; o próprio
+ * `used` de volta = o servidor falhou agora (5xx). Sem rede, lança `ApiError`.
+ */
+export async function renewAccessToken(used: string): Promise<string | null> {
+  const now = await getAccessToken();
+  if (now !== used) return now;
+  await refreshTokens();
+  return getAccessToken();
+}
+
 async function errorFrom(res: Response): Promise<ApiError> {
   let message = `Erro ${res.status}`;
   try {

@@ -42,9 +42,13 @@ const KIND_LABEL: Record<MaterialKind, string> = {
   image: "Imagem",
 };
 
-/** Texto da origem: só para material copiado de uma publicação. `source_label` é texto puro ("@autor"). */
+/** De onde veio o material copiado; `null` no próprio (e em resposta antiga, sem o campo). */
+const sourceNoun = (m: Material) =>
+  m.origin === "post" ? "publicação" : m.origin === "message" ? "mensagem" : null;
+
+/** Texto da origem. `source_label` é texto puro ("@autor" ou "@autor · #canal"). */
 const originLabel = (m: Material) =>
-  m.origin === "post" ? (m.source_label ? `Salvo de ${m.source_label}` : "Salvo de uma publicação") : null;
+  sourceNoun(m) ? `Salvo de ${m.source_label ?? `uma ${sourceNoun(m)}`}` : null;
 
 const URL_RE = /^https?:\/\/\S+$/i;
 const snippet = (text: string | null) => (text && text.length > 120 ? `${text.slice(0, 120)}…` : text);
@@ -271,11 +275,11 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
             <Text variant="caption" numberOfLines={1}>
               {m.url}
             </Text>
-          ) : m.body && m.origin === "post" && m.kind !== "note" ? (
-            // PDF ou imagem salvos de um post: `body` é o texto da publicação (contexto do arquivo),
+          ) : m.body && sourceNoun(m) && m.kind !== "note" ? (
+            // PDF ou imagem salvos da Rede ou de um canal: `body` é o texto de lá (contexto do arquivo),
             // não o conteúdo do material. Aparece inteiro, limitado a 3 linhas na tela.
             <View>
-              <Text variant="label">Texto da publicação</Text>
+              <Text variant="label">{`Texto da ${sourceNoun(m)}`}</Text>
               <Text variant="caption" numberOfLines={3}>
                 {m.body}
               </Text>

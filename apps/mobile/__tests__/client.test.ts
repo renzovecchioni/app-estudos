@@ -1,4 +1,4 @@
-import { ApiError, api, onSessionExpired } from "@/api/client";
+import { ApiError, api, getAccessToken, onSessionExpired, renewAccessToken } from "@/api/client";
 import { tokens } from "@/api/tokens";
 
 jest.mock("expo-secure-store", () => {
@@ -149,4 +149,25 @@ test("o signal de cancelamento chega ao fetch e o cancelamento não vira erro de
   const err = (await api("/search?q=ab", { signal: controller.signal }).catch((e) => e)) as Error;
   expect(err).not.toBeInstanceOf(ApiError);
   expect(err.name).toBe("AbortError");
+});
+
+// --- token para o WebSocket -------------------------------------------------------------------
+
+test("renewAccessToken renova uma vez só, mesmo junto com uma chamada que levou 401", async () => {
+  expect(await getAccessToken()).toBe("stale-access");
+  const [token] = await Promise.all([renewAccessToken("stale-access"), api("/me")]);
+  expect(token).toBe("access-1");
+  expect(await getAccessToken()).toBe("access-1");
+  expect(server.calls.refresh).toEqual(["old-refresh"]);
+});
+
+test("renewAccessToken não gasta o refresh se outra chamada já renovou", async () => {
+  expect(await renewAccessToken("um-token-mais-antigo")).toBe("stale-access");
+  expect(server.calls.refresh).toEqual([]);
+});
+
+test("renewAccessToken devolve null quando a sessão acabou", async () => {
+  await tokens.set({ access: "a", refresh: "recusado" });
+  expect(await renewAccessToken("a")).toBeNull();
+  expect(await getAccessToken()).toBeNull();
 });

@@ -159,8 +159,11 @@ export type Material = {
   body: string | null;
   url: string | null;
   file_id: string | null;
-  /** `post` = copiado de uma publicação da Rede (`source_label` = "@autor"). */
-  origin: "own" | "post";
+  /**
+   * `post` = copiado de uma publicação da Rede (`source_label` = "@autor"); `message` = copiado de
+   * uma mensagem de canal ("@autor · #canal").
+   */
+  origin: "own" | "post" | "message";
   source_label: string | null;
   created_at: string;
 };
@@ -311,6 +314,8 @@ export type PostOut = {
   audience: PostAudience;
   subject: NamedRef | null;
   topic: NamedRef | null;
+  /** Só vem quando o post tem o selo de uma comunidade que ainda existe. */
+  community?: NamedRef;
   attachments: AttachmentOut[];
   question: QuestionView | null;
   achievement: Achievement | null;
@@ -347,6 +352,8 @@ export type PostIn = {
   visibility: PostVisibility;
   subject_id?: string | null;
   topic_id?: string | null;
+  /** Comunidade pública em que o autor é membro ativo. */
+  community_id?: string | null;
   attachment_file_ids?: string[];
   question?: QuestionIn;
   achievement_type?: AchievementType;
@@ -407,7 +414,8 @@ export type QuestionHit = {
   statement_excerpt: string;
   subject_name: string;
 };
-export type SearchType = "all" | "users" | "posts" | "subjects" | "topics" | "questions";
+export type CommunityHit = { id: string; name: string; category: CommunityCategory; member_count: number };
+export type SearchType = "all" | "users" | "posts" | "subjects" | "topics" | "questions" | "communities";
 /** Até 10 itens por tipo; o tipo não pedido vem como lista vazia. */
 export type SearchOut = {
   users: UserHit[];
@@ -415,9 +423,11 @@ export type SearchOut = {
   subjects: SubjectHit[];
   topics: TopicHit[];
   questions: QuestionHit[];
+  /** Só na resposta de `type=communities`. */
+  communities?: CommunityHit[];
 };
 
-export type ReportTarget = "post" | "comment" | "user";
+export type ReportTarget = "post" | "comment" | "user" | "message";
 export type ReportReason = "spam" | "abuso" | "inadequado" | "menor" | "outro";
 export type ReportIn = {
   target_type: ReportTarget;
@@ -429,3 +439,130 @@ export type ReportReceived = { status: "received" };
 
 /** `path` é relativo à API e a assinatura vence em `expires_in` segundos. */
 export type FileLink = { path: string; expires_in: number };
+
+// --- Comunidades (Fase 5): espelha modules/communities/schemas.py --------------------------------
+
+export type CommunityCategory =
+  | "enem"
+  | "vestibular"
+  | "concurso"
+  | "faculdade"
+  | "escola"
+  | "idiomas"
+  | "tecnologia"
+  | "outro";
+/** De comunidade e de canal. */
+export type CommunityVisibility = "public" | "private";
+/** Pública: `open` ou `approval`; privada: sempre `invite`. */
+export type JoinPolicy = "open" | "approval" | "invite";
+export type Role = "admin" | "moderator" | "member";
+
+export type CommunityOut = {
+  id: string;
+  name: string;
+  description: string | null;
+  category: CommunityCategory;
+  visibility: CommunityVisibility;
+  join_policy: JoinPolicy;
+  image_file_id: string | null;
+  /** Só membros ativos. */
+  member_count: number;
+  /** `null` para quem não é membro ativo. */
+  my_role: Role | null;
+  my_status: "active" | "pending" | null;
+};
+/** `channels`: só os que eu leio. */
+export type CommunityDetail = CommunityOut & { channels: ChannelOut[] };
+/** `pending` (meus pedidos de entrada) só vem em `scope=mine`, que não pagina. */
+export type CommunityPage = { items: CommunityOut[]; pending: CommunityOut[]; next_cursor: string | null };
+
+export type CommunityIn = {
+  name: string;
+  description?: string | null;
+  category: CommunityCategory;
+  visibility: CommunityVisibility;
+  /** Obrigatória em pública (`open` ou `approval`). */
+  join_policy?: JoinPolicy;
+  image_file_id?: string | null;
+};
+/** Campo ausente não muda; `null` limpa a descrição e a imagem. A visibilidade é imutável. */
+export type CommunityPatch = {
+  name?: string;
+  description?: string | null;
+  category?: CommunityCategory;
+  join_policy?: "open" | "approval";
+  image_file_id?: string | null;
+};
+
+/** Resposta de toda mudança de vínculo (entrar, sair, aprovar, papel, remover, banir, convite). */
+export type MembershipOut = { status: "none" | "pending" | "active" | "banned"; role: Role | null };
+
+export type MemberOut = AuthorOut & { role: Role; joined_at: string };
+export type MemberPage = { items: MemberOut[]; next_cursor: string | null };
+/** Pedido de entrada à espera de resposta. */
+export type JoinRequestOut = AuthorOut & { requested_at: string };
+
+/** Convite que eu recebi. */
+export type InvitationOut = {
+  id: string;
+  community_id: string;
+  community_name: string;
+  inviter_username: string | null;
+  created_at: string;
+};
+/** Convite que eu fiz; `username` é o do convidado. */
+export type SentInvitationOut = { id: string; community_id: string; username: string; created_at: string };
+
+export type ChannelOut = {
+  id: string;
+  name: string;
+  topic: string | null;
+  visibility: CommunityVisibility;
+};
+/** `member_ids` é obrigatória em canal privado (pode ser vazia) e proibida em público. */
+export type ChannelIn = {
+  name: string;
+  topic?: string | null;
+  visibility: CommunityVisibility;
+  member_ids?: string[];
+};
+/** `member_ids` só acompanha a troca de público para privado. */
+export type ChannelPatch = Partial<ChannelIn>;
+/** Canal público não tem lista própria: `public` é verdadeiro e `items`, vazio. */
+export type ChannelMembersOut = { items: PersonOut[]; public: boolean };
+export type ChannelMembershipOut = { user_id: string; in_channel: boolean };
+
+export type ReactionCode = "like" | "heart" | "laugh" | "party" | "think" | "check";
+export type ReactionsOut = {
+  reactions: Partial<Record<ReactionCode, number>>;
+  my_reactions: ReactionCode[];
+};
+
+/** Ao menos um entre texto, anexo e questão. */
+export type MessageIn = {
+  body?: string | null;
+  attachment_file_ids?: string[];
+  reply_to_id?: string | null;
+  question_id?: string | null;
+};
+export type MessageAttachmentOut = AttachmentOut & { position: number };
+/** A mensagem original existe, mas eu não a leio. */
+export type ReplyUnavailable = { unavailable: true };
+export type ReplyOut = { id: string; author_username: string | null; excerpt: string | null };
+export type MessageOut = ReactionsOut & {
+  id: string;
+  channel_id: string;
+  author: AuthorOut;
+  body: string | null;
+  created_at: string;
+  attachments: MessageAttachmentOut[];
+  reply_to: ReplyOut | ReplyUnavailable | null;
+  /** Questão do catálogo, sem alternativas nem gabarito. */
+  question: { id: string; statement: string; subject_name: string } | null;
+  mentions: { user_id: string; username: string }[];
+  mentions_me: boolean;
+  /** `em_analise` só chega ao autor. */
+  status: "ok" | "em_analise";
+};
+/** Da mais nova à mais antiga. */
+export type MessagePage = { items: MessageOut[]; next_cursor: string | null };

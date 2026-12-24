@@ -405,6 +405,17 @@ describe("origem do material salvo de uma publicação", () => {
     expect(await screen.findByText("Salvo de uma publicação")).toBeTruthy();
   });
 
+  test("material vindo de mensagem de canal mostra de onde veio e o texto da mensagem", async () => {
+    materials = [
+      material({ id: "m1", title: "Nota do canal", origin: "message", source_label: null }),
+      material({ id: "m2", kind: "pdf", title: "Lista", body: "Façam até sexta", file_id: "file-1", origin: "message", source_label: "@bia · #Geral" }),
+    ];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Salvo de uma mensagem")).toBeTruthy();
+    expect(screen.getByText("Salvo de @bia · #Geral")).toBeTruthy();
+    expect(screen.getByText("Texto da mensagem")).toBeTruthy();
+  });
+
   test("PDF salvo de um post: o texto da publicação aparece inteiro, não cortado em 120 caracteres", async () => {
     materials = [
       material({ id: "m1", kind: "pdf", title: "Apostila da Bia", body: CONTEXT, file_id: "file-1", origin: "post", source_label: "@bia" }),

@@ -1,0 +1,422 @@
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
+
+import { api } from "./client";
+import { readItem, retryTransient } from "./social";
+import type {
+  ChannelIn,
+  ChannelMembershipOut,
+  ChannelMembersOut,
+  ChannelOut,
+  ChannelPatch,
+  CommunityDetail,
+  CommunityIn,
+  CommunityOut,
+  CommunityPage,
+  CommunityPatch,
+  InvitationOut,
+  JoinRequestOut,
+  MemberPage,
+  MembershipOut,
+  MessagePage,
+  PersonOut,
+  Role,
+  SentInvitationOut,
+} from "./types";
+
+export type CommunityScope = "mine" | "discover";
+
+/**
+ * Todas as chaves começam por "communities". As de UMA comunidade ficam debaixo de `community(id)`:
+ * invalidar essa chave alcança todas; só o detalhe exige `exact`.
+ */
+export const communityKeys = {
+  /** Prefixo de todas as listas de comunidades. */
+  lists: ["communities", "list"] as const,
+  list: (scope: CommunityScope, q = "") => ["communities", "list", scope, q] as const,
+  community: (id: string) => ["communities", "community", id] as const,
+  channels: (id: string) => ["communities", "community", id, "channels"] as const,
+  members: (id: string) => ["communities", "community", id, "members"] as const,
+  requests: (id: string) => ["communities", "community", id, "requests"] as const,
+  bans: (id: string) => ["communities", "community", id, "bans"] as const,
+  invitations: ["communities", "invitations"] as const,
+  channelMembers: (channelId?: string) =>
+    channelId
+      ? (["communities", "channel-members", channelId] as const)
+      : (["communities", "channel-members"] as const),
+  messages: (channelId: string) => ["communities", "messages", channelId] as const,
+};
+
+const enc = encodeURIComponent;
+const communityPath = (id: string) => `/communities/${enc(id)}`;
+const channelPath = (id: string) => `/channels/${enc(id)}`;
+
+// --- leitura -----------------------------------------------------------------------------------
+
+const SEARCH_MAX = 80; // acima disso a API responde 422
+
+/**
+ * `mine`: as minhas (`items`) e os meus pedidos de entrada (`pending`), numa página só. `discover`:
+ * públicas em que não estou, filtradas por `q`; o *debounce* da digitação é de quem chama.
+ */
+export function useCommunities(scope: CommunityScope, q = "", { enabled = true } = {}) {
+  const term = scope === "discover" ? q.trim().slice(0, SEARCH_MAX) : "";
+  return useInfiniteQuery({
+    queryKey: communityKeys.list(scope, term),
+    queryFn: ({ pageParam, signal }) =>
+      api<CommunityPage>(
+        `/communities?scope=${scope}${term ? `&q=${enc(term)}` : ""}${pageParam ? `&cursor=${enc(pageParam)}` : ""}`,
+        { signal },
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled,
+    retry: retryTransient,
+  });
+}
+
+/** O 404 vence o cache: quem perdeu o acesso não continua vendo o dado antigo. */
+export const useCommunity = (id: string) =>
+  useQuery({
+    queryKey: communityKeys.community(id),
+    queryFn: ({ client, queryKey }) => readItem<CommunityDetail>(client, queryKey, communityPath(id)),
+    enabled: id !== "",
+    retry: retryTransient,
+  });
+
+const useList = <T>(queryKey: QueryKey, path: string, enabled: boolean) =>
+  useQuery({ queryKey, queryFn: () => api<T>(path), enabled, retry: retryTransient });
+
+/** Só os canais que eu leio. */
+export const useChannels = (id: string) =>
+  useList<ChannelOut[]>(communityKeys.channels(id), `${communityPath(id)}/channels`, id !== "");
+
+export const useMembers = (id: string) =>
+  useInfiniteQuery({
+    queryKey: communityKeys.members(id),
+    queryFn: ({ pageParam }) =>
+      api<MemberPage>(`${communityPath(id)}/members${pageParam ? `?cursor=${enc(pageParam)}` : ""}`),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: id !== "",
+    retry: retryTransient,
+  });
+
+/** Pedidos de entrada: só moderador e admin (para os outros a API responde 403). */
+export const useRequests = (id: string, { enabled = true } = {}) =>
+  useList<JoinRequestOut[]>(communityKeys.requests(id), `${communityPath(id)}/requests`, enabled && id !== "");
+
+/** Banidos: restrito a quem administra. */
+export const useBans = (id: string, { enabled = true } = {}) =>
+  useList<PersonOut[]>(communityKeys.bans(id), `${communityPath(id)}/bans`, enabled && id !== "");
+
+/** Convites pendentes que eu recebi. */
+export const useInvitations = () => useList<InvitationOut[]>(communityKeys.invitations, "/invitations", true);
+
+export const useChannelMembers = (channelId: string, { enabled = true } = {}) =>
+  useList<ChannelMembersOut>(
+    communityKeys.channelMembers(channelId),
+    `${channelPath(channelId)}/members`,
+    enabled && channelId !== "",
+  );
+
+// --- mensagens: a lista e a releitura do tempo real ------------------------------------------------
+
+type MessagePages = InfiniteData<MessagePage, string | null>;
+
+const fetchMessages = (channelId: string, cursor: string | null, signal?: AbortSignal) =>
+  api<MessagePage>(`${channelPath(channelId)}/messages${cursor ? `?cursor=${enc(cursor)}` : ""}`, { signal });
+
+/** Mensagens do canal, da mais nova à mais antiga; a página seguinte traz as mais antigas. */
+export const useMessages = (channelId: string) =>
+  useInfiniteQuery({
+    queryKey: communityKeys.messages(channelId),
+    queryFn: ({ pageParam }) => fetchMessages(channelId, pageParam),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: channelId !== "",
+    retry: retryTransient,
+  });
+
+/**
+ * Troca o começo da lista pela primeira página recém-lida e conserva as mensagens mais antigas que
+ * a última dela. Se essa última não estava na lista, as duas partes podem não se encostar: recomeça
+ * da página nova em vez de esconder um buraco. As antigas ficam numa página só, senão cada mensagem
+ * nova criaria mais uma.
+ */
+function mergeFirstPage(old: MessagePages | undefined, first: MessagePage): MessagePages {
+  const fresh: MessagePages = { pages: [first], pageParams: [null] };
+  const last = first.items[first.items.length - 1];
+  if (!old || !last || !first.next_cursor) return fresh;
+  const items = old.pages.flatMap((p) => p.items);
+  const at = items.findIndex((m) => m.id === last.id);
+  const older = at < 0 ? [] : items.slice(at + 1);
+  if (older.length === 0) return fresh;
+  const next_cursor = old.pages[old.pages.length - 1].next_cursor;
+  return { pages: [first, { items: older, next_cursor }], pageParams: [null, first.next_cursor] };
+}
+
+/** Espera a leitura em curso (carga ou paginação): ao terminar ela gravaria por cima da nossa. */
+async function settled(client: QueryClient, queryKey: QueryKey) {
+  for (;;) {
+    const query = client.getQueryCache().find({ queryKey, exact: true });
+    if (query?.state.fetchStatus !== "fetching" || !query.promise) return;
+    await query.promise.catch(() => {}); // o erro dela é mostrado por quem a pediu
+  }
+}
+
+/** Relê só a primeira página do canal e a junta à lista em cache. Lança o erro da API. */
+export async function refreshMessages(client: QueryClient, channelId: string, signal: AbortSignal) {
+  const queryKey = communityKeys.messages(channelId);
+  const first = await fetchMessages(channelId, null, signal);
+  await settled(client, queryKey);
+  if (signal.aborted) return;
+  client.setQueryData<MessagePages>(queryKey, (old) => mergeFirstPage(old, first));
+}
+
+/**
+ * Perdi a leitura do canal: as mensagens saem do cache e a comunidade dele é relida. O canal não diz
+ * de qual comunidade é, então ela é achada pelo cache; se nenhuma o lista, valem todas.
+ */
+export function forgetChannel(client: QueryClient, channelId: string) {
+  client.removeQueries({ queryKey: communityKeys.messages(channelId) });
+  client.removeQueries({ queryKey: communityKeys.channelMembers(channelId) });
+  const prefix = ["communities", "community"];
+  const lists = (data: unknown) => {
+    const channels = Array.isArray(data) ? data : (data as Partial<CommunityDetail> | undefined)?.channels;
+    return !!channels?.some((c: { id?: string }) => c.id === channelId);
+  };
+  const owners = client
+    .getQueryCache()
+    .findAll({ queryKey: prefix })
+    .filter((q) => lists(q.state.data))
+    .map((q) => communityKeys.community(String(q.queryKey[2])));
+  invalidate(client, communityKeys.lists, ...(owners.length ? owners : [prefix]));
+}
+
+// --- escrita: cada mutação invalida só o que ela muda ------------------------------------------------
+
+const invalidate = (client: QueryClient, ...keys: QueryKey[]) =>
+  Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })));
+
+/** Só o detalhe, sem membros, pedidos nem canais. */
+const invalidateDetail = (client: QueryClient, id: string) =>
+  client.invalidateQueries({ queryKey: communityKeys.community(id), exact: true });
+
+export function useCreateCommunity() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CommunityIn) => api<CommunityOut>("/communities", { method: "POST", body }),
+    onSuccess: () => invalidate(client, communityKeys.list("mine")),
+  });
+}
+
+export function useUpdateCommunity() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, body }: { communityId: string; body: CommunityPatch }) =>
+      api<CommunityOut>(communityPath(communityId), { method: "PATCH", body }),
+    onSuccess: (_data, { communityId }) =>
+      Promise.all([invalidate(client, communityKeys.lists), invalidateDetail(client, communityId)]),
+  });
+}
+
+export function useDeleteCommunity() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (communityId: string) => api<void>(communityPath(communityId), { method: "DELETE" }),
+    onSuccess: (_data, communityId) => {
+      client.removeQueries({ queryKey: communityKeys.community(communityId) });
+      return invalidate(client, communityKeys.lists);
+    },
+  });
+}
+
+/** Entra, ou pede para entrar: `status` da resposta diz qual (`active` ou `pending`). */
+export function useJoin() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (communityId: string) =>
+      api<MembershipOut>(`${communityPath(communityId)}/join`, { method: "POST" }),
+    // Um convite pendente para a mesma comunidade deixa de valer.
+    onSuccess: (_data, communityId) =>
+      invalidate(client, communityKeys.lists, communityKeys.community(communityId), communityKeys.invitations),
+  });
+}
+
+/**
+ * Sai, ou cancela o pedido de entrada. NÃO espera as releituras: a de uma privada dá 404 e desmonta
+ * a tela, e o `onSuccess` de quem chamou se perderia.
+ */
+export function useLeave() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (communityId: string) =>
+      api<MembershipOut>(`${communityPath(communityId)}/membership`, { method: "DELETE" }),
+    onSuccess: (_data, communityId) =>
+      void invalidate(client, communityKeys.lists, communityKeys.community(communityId)),
+  });
+}
+
+type PersonInCommunity = { communityId: string; userId: string };
+
+/** Muda quem é membro: a lista de membros e a contagem, que aparece no detalhe e nas minhas. */
+const invalidateMembers = (client: QueryClient, communityId: string, ...more: QueryKey[]) =>
+  Promise.all([
+    invalidate(client, communityKeys.members(communityId), communityKeys.list("mine"), ...more),
+    invalidateDetail(client, communityId),
+  ]);
+
+export function useAnswerRequest() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, userId, accept }: PersonInCommunity & { accept: boolean }) =>
+      api<MembershipOut>(`${communityPath(communityId)}/requests/${enc(userId)}`, {
+        method: "PUT",
+        body: { accept },
+      }),
+    onSuccess: (_data, { communityId, accept }) => {
+      const requests = communityKeys.requests(communityId);
+      return accept ? invalidateMembers(client, communityId, requests) : invalidate(client, requests);
+    },
+  });
+}
+
+export function useChangeRole() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, userId, role }: PersonInCommunity & { role: Role }) =>
+      api<MembershipOut>(`${communityPath(communityId)}/members/${enc(userId)}/role`, {
+        method: "PUT",
+        body: { role },
+      }),
+    onSuccess: (_data, { communityId }) => invalidate(client, communityKeys.members(communityId)),
+  });
+}
+
+/** Quem é removido ou banido sai também dos canais privados. */
+export function useRemoveMember() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, userId }: PersonInCommunity) =>
+      api<MembershipOut>(`${communityPath(communityId)}/members/${enc(userId)}`, { method: "DELETE" }),
+    onSuccess: (_data, { communityId }) =>
+      invalidateMembers(client, communityId, communityKeys.channelMembers()),
+  });
+}
+
+/** Vale para membro e para quem pediu para entrar. */
+export function useBan() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, userId }: PersonInCommunity) =>
+      api<MembershipOut>(`${communityPath(communityId)}/bans/${enc(userId)}`, { method: "PUT" }),
+    onSuccess: (_data, { communityId }) =>
+      invalidateMembers(
+        client,
+        communityId,
+        communityKeys.bans(communityId),
+        communityKeys.requests(communityId),
+        communityKeys.channelMembers(),
+      ),
+  });
+}
+
+/** A pessoa volta a ser visitante (não a membro). */
+export function useUnban() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, userId }: PersonInCommunity) =>
+      api<MembershipOut>(`${communityPath(communityId)}/bans/${enc(userId)}`, { method: "DELETE" }),
+    onSuccess: (_data, { communityId }) => invalidate(client, communityKeys.bans(communityId)),
+  });
+}
+
+/**
+ * O erro chega como a API o mandou. Quem não pode ser convidado dá um 404 genérico ("Comunidade nao
+ * encontrada"): a tela mostra o próprio texto. Nada em cache muda: o app não lista convites feitos.
+ */
+export const useInvite = () =>
+  useMutation({
+    mutationFn: ({ communityId, username }: { communityId: string; username: string }) =>
+      api<SentInvitationOut>(`${communityPath(communityId)}/invitations`, {
+        method: "POST",
+        body: { username },
+      }),
+  });
+
+export function useRespondInvitation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invitationId, accept }: { invitationId: string; communityId: string; accept: boolean }) =>
+      api<MembershipOut>(`/invitations/${enc(invitationId)}`, { method: "PUT", body: { accept } }),
+    onSuccess: (_data, { communityId, accept }) =>
+      accept ? invalidate(client, communityKeys.lists, communityKeys.community(communityId)) : undefined,
+    // Também no erro: 404 e 409 dizem que o convite da lista não vale mais.
+    onSettled: () => invalidate(client, communityKeys.invitations),
+  });
+}
+
+/** O detalhe da comunidade também traz os canais. */
+const invalidateChannels = (client: QueryClient, communityId: string) =>
+  Promise.all([
+    invalidate(client, communityKeys.channels(communityId)),
+    invalidateDetail(client, communityId),
+  ]);
+
+export function useCreateChannel() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ communityId, body }: { communityId: string; body: ChannelIn }) =>
+      api<ChannelOut>(`${communityPath(communityId)}/channels`, { method: "POST", body }),
+    onSuccess: (_data, { communityId }) => invalidateChannels(client, communityId),
+  });
+}
+
+type ChannelInCommunity = { communityId: string; channelId: string };
+
+export function useUpdateChannel() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channelId, body }: ChannelInCommunity & { body: ChannelPatch }) =>
+      api<ChannelOut>(channelPath(channelId), { method: "PATCH", body }),
+    // Trocar a visibilidade cria ou desfaz a lista de membros do canal.
+    onSuccess: (_data, { communityId, channelId }) =>
+      Promise.all([
+        invalidateChannels(client, communityId),
+        invalidate(client, communityKeys.channelMembers(channelId)),
+      ]),
+  });
+}
+
+export function useDeleteChannel() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channelId }: ChannelInCommunity) =>
+      api<void>(channelPath(channelId), { method: "DELETE" }),
+    onSuccess: (_data, { communityId, channelId }) => {
+      client.removeQueries({ queryKey: communityKeys.messages(channelId) });
+      client.removeQueries({ queryKey: communityKeys.channelMembers(channelId) });
+      return invalidateChannels(client, communityId);
+    },
+  });
+}
+
+/** Põe (`inChannel: true`) ou tira uma pessoa de um canal privado. */
+export function useChannelMember() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ channelId, userId, inChannel }: { channelId: string; userId: string; inChannel: boolean }) =>
+      api<ChannelMembershipOut>(`${channelPath(channelId)}/members/${enc(userId)}`, {
+        method: inChannel ? "PUT" : "DELETE",
+      }),
+    onSuccess: (_data, { channelId }) => invalidate(client, communityKeys.channelMembers(channelId)),
+  });
+}

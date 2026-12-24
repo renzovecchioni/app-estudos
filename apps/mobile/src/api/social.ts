@@ -52,7 +52,7 @@ export const socialKeys = {
 };
 
 /** Erro 4xx é resposta da regra (404, 403, 429...): repetir não muda nada e ainda gasta o limite. */
-const retryTransient = (count: number, error: Error) =>
+export const retryTransient = (count: number, error: Error) =>
   count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
 const enc = encodeURIComponent;
@@ -62,7 +62,7 @@ const enc = encodeURIComponent;
  * oculto, bloqueio, perfil privado): o dado guardado sai do cache, senão a tela, ou uma releitura
  * que falhe por outro motivo, voltaria a mostrar o conteúdo antigo.
  */
-async function readItem<T>(client: QueryClient, queryKey: QueryKey, path: string): Promise<T> {
+export async function readItem<T>(client: QueryClient, queryKey: QueryKey, path: string): Promise<T> {
   try {
     return await api<T>(path);
   } catch (error) {

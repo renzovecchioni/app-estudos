@@ -24,6 +24,7 @@ const TITLE: Record<ReportTarget, string> = {
   post: "Denunciar publicação",
   comment: "Denunciar comentário",
   user: "Denunciar perfil",
+  message: "Denunciar mensagem",
 };
 
 type Props = {
@@ -32,7 +33,7 @@ type Props = {
   onClose: () => void;
 };
 
-/** Denúncia de publicação, comentário ou perfil: motivo obrigatório e detalhes opcionais. */
+/** Denúncia de publicação, comentário, perfil ou mensagem: motivo obrigatório e detalhes opcionais. */
 export function ReportForm({ targetType, targetId, onClose }: Props) {
   const report = useReport();
   const [reason, setReason] = useState<ReportReason | null>(null);
