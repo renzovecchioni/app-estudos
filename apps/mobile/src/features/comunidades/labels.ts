@@ -1,4 +1,4 @@
-import type { CommunityCategory, CommunityVisibility, Role } from "@/api/types";
+import type { CommunityCategory, CommunityVisibility, JoinPolicy, Role } from "@/api/types";
 
 export const CATEGORY_LABEL: Record<CommunityCategory, string> = {
   enem: "ENEM",
@@ -17,4 +17,10 @@ export const ROLE_LABEL: Record<Role, string> = {
   admin: "Administrador",
   moderator: "Moderador",
   member: "Membro",
+};
+
+export const JOIN_POLICY_LABEL: Record<JoinPolicy, string> = {
+  open: "Entrada livre",
+  approval: "Entrada com aprovação",
+  invite: "Só por convite",
 };

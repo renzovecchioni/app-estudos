@@ -346,6 +346,7 @@ const CACHE = {
   k2members: K.members("k2"),
   materials: ["materials"],
   social: ["social", "feed"],
+  following: ["social", "feed", "following"],
 } as const;
 type CacheName = keyof typeof CACHE;
 
@@ -433,7 +434,7 @@ const cases: [string, () => AnyMutation, unknown, [string, string, unknown?], Ca
     useRespondInvitation,
     { invitationId: "i1", communityId: "k1", accept: true },
     ["PUT", "/invitations/i1", { accept: true }],
-    ["mine", "discover", "k1", "channels", "members", "requests", "bans", "invitations"],
+    ["mine", "discover", "k1", "channels", "members", "requests", "bans", "invitations", "following"],
   ],
   [
     "recusar convite",

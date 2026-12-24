@@ -9,7 +9,7 @@ import {
 } from "@tanstack/react-query";
 
 import { api } from "./client";
-import { readItem, retryTransient } from "./social";
+import { readItem, retryTransient, socialKeys } from "./social";
 import type {
   ChannelIn,
   ChannelMembershipOut,
@@ -357,8 +357,16 @@ export function useRespondInvitation() {
   return useMutation({
     mutationFn: ({ invitationId, accept }: { invitationId: string; communityId: string; accept: boolean }) =>
       api<MembershipOut>(`/invitations/${enc(invitationId)}`, { method: "PUT", body: { accept } }),
+    // Entrar numa pública muda o feed "Seguindo" (ele inclui posts das comunidades em que estou).
     onSuccess: (_data, { communityId, accept }) =>
-      accept ? invalidate(client, communityKeys.lists, communityKeys.community(communityId)) : undefined,
+      accept
+        ? invalidate(
+            client,
+            communityKeys.lists,
+            communityKeys.community(communityId),
+            socialKeys.feed("following"),
+          )
+        : undefined,
     // Também no erro: 404 e 409 dizem que o convite da lista não vale mais.
     onSettled: () => invalidate(client, communityKeys.invitations),
   });
