@@ -7,9 +7,14 @@ from pydantic import AfterValidator
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.core.text import no_nul
-from estudos.modules.communities import invitations, members, service
+from estudos.modules.communities import channels, invitations, members, service
 from estudos.modules.communities.schemas import (
     BanOut,
+    ChannelIn,
+    ChannelMembershipOut,
+    ChannelMembersOut,
+    ChannelRef,
+    ChannelUpdate,
     CommunityDetail,
     CommunityIn,
     CommunityOut,
@@ -27,6 +32,7 @@ from estudos.modules.communities.schemas import (
 )
 
 router = APIRouter(prefix="/communities", tags=["communities"])
+channels_router = APIRouter(prefix="/channels", tags=["communities"])
 invitations_router = APIRouter(prefix="/invitations", tags=["communities"])
 
 # Uma cota so para entrar, pedir e responder pedidos.
@@ -152,6 +158,55 @@ async def ban_member(community_id: UUID, user_id: UUID, user: CurrentUser, sessi
 async def unban_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
     await members.unban(session, user, community_id, user_id)
     return members.membership_out(None)
+
+
+# --- canais ---------------------------------------------------------------------------------
+
+
+@router.get("/{community_id}/channels", response_model=list[ChannelRef])
+async def list_channels(community_id: UUID, user: CurrentUser, session: SessionDep):
+    """So os que eu leio."""
+    return await channels.list_channels(session, user, community_id)
+
+
+@router.post("/{community_id}/channels", response_model=ChannelRef)
+async def create_channel(
+    community_id: UUID, body: ChannelIn, user: CurrentUser, session: SessionDep
+):
+    return await channels.create_channel(session, user, community_id, body)
+
+
+@channels_router.patch("/{channel_id}", response_model=ChannelRef)
+async def update_channel(
+    channel_id: UUID, body: ChannelUpdate, user: CurrentUser, session: SessionDep
+):
+    return await channels.update_channel(session, user, channel_id, body)
+
+
+@channels_router.delete("/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_channel(channel_id: UUID, user: CurrentUser, session: SessionDep):
+    await channels.delete_channel(session, user, channel_id)
+
+
+@channels_router.get("/{channel_id}/members", response_model=ChannelMembersOut)
+async def list_channel_members(channel_id: UUID, user: CurrentUser, session: SessionDep):
+    return await channels.list_channel_members(session, user, channel_id)
+
+
+@channels_router.put("/{channel_id}/members/{user_id}", response_model=ChannelMembershipOut)
+async def add_channel_member(
+    channel_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep
+):
+    await channels.add_channel_member(session, user, channel_id, user_id)
+    return ChannelMembershipOut(user_id=user_id, in_channel=True)
+
+
+@channels_router.delete("/{channel_id}/members/{user_id}", response_model=ChannelMembershipOut)
+async def remove_channel_member(
+    channel_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep
+):
+    await channels.remove_channel_member(session, user, channel_id, user_id)
+    return ChannelMembershipOut(user_id=user_id, in_channel=False)
 
 
 # --- convites -------------------------------------------------------------------------------

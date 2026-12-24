@@ -35,6 +35,11 @@ def normalize_search(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
 
 
+def fold_search(text: str) -> str:
+    """Como `normalize_search`, com os espacos repetidos reduzidos a um."""
+    return " ".join(normalize_search(text).split())
+
+
 LIKE_ESCAPE = "\\"
 
 

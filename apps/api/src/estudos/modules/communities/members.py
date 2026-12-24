@@ -6,10 +6,14 @@ conserva a sua. Papel vale so em vinculo ativo (`visibility.active_role`).
 Ordem das travas, unica em todo o modulo (sem deadlock):
 1. `lock_user_communities` de quem ganha ou perde vinculos por conta propria, ou do CONVIDADO
    (nunca de quem convida) em tudo o que cria, responde ou revoga um convite;
-2. a linha da comunidade;
-3. as linhas dos admins ativos, por `user_id`;
-4. a linha do alvo;
-5. as linhas de `invitations` do usuario da trava 1.
+2. `lock_people`: as linhas de `users` que o comando vai referenciar por FK (convite, criador e
+   membros de canal), por id;
+3. a linha da comunidade. E tambem a trava dos CANAIS: tudo o que grava `channels` ou
+   `channel_members` a segura, entao limite, nome unico, ultimo canal e lista de membros nao
+   mudam ate o commit. Quem travar tambem a linha de um canal o faz depois dela;
+4. as linhas dos admins ativos, por `user_id`;
+5. a linha do alvo;
+6. as linhas de `invitations` do usuario da trava 1.
 Toda permissao e relida DEPOIS das travas: quem foi rebaixado enquanto esperava nao age mais.
 """
 
@@ -60,6 +64,7 @@ from estudos.modules.users.policy import is_restricted_minor
 PAGE_SIZE = 20
 REQUESTS_LIMIT = 100  # a fila mostra os mais antigos; responder abre lugar para os seguintes
 BANS_LIMIT = 100
+MODERATION_ONLY = "So a moderacao da comunidade pode fazer isso"
 LAST_ADMIN = "Transfira a administracao ou apague a comunidade"
 MEMBER_NOT_FOUND = "Membro nao encontrado"
 REQUEST_NOT_FOUND = "Pedido nao encontrado"
@@ -342,7 +347,7 @@ async def require_moderator(
     """A comunidade e o vinculo de `actor`. 404 se ele nao a ve; 403 se nao a modera."""
     community, membership = await get_visible_community(session, actor, community_id)
     if not policy.can_moderate(role=active_role(membership)):
-        raise _forbidden("So a moderacao da comunidade pode fazer isso")
+        raise _forbidden(MODERATION_ONLY)
     return community, membership
 
 
@@ -417,6 +422,27 @@ async def answer_request(
 # --- papeis, remover e banir --------------------------------------------------------------
 
 
+async def _revoke_admin_only_channels(
+    session: AsyncSession, community_id: UUID, user_id: UUID
+) -> None:
+    """Quem deixa de ser admin perde os canais privados que so lia por ser admin."""
+    lost = await session.scalars(
+        select(Channel.id)
+        .where(
+            Channel.community_id == community_id,
+            Channel.visibility == "private",
+            Channel.deleted_at.is_(None),
+            ~select(ChannelMember.user_id)
+            .where(ChannelMember.channel_id == Channel.id, ChannelMember.user_id == user_id)
+            .correlate(Channel)
+            .exists(),
+        )
+        .order_by(Channel.id)
+    )
+    for channel_id in lost.all():
+        await events.revoke(session, user_id, channel_id)
+
+
 async def change_role(
     session: AsyncSession, actor: User, community_id: UUID, user_id: UUID, role: str
 ) -> CommunityMember:
@@ -439,8 +465,11 @@ async def change_role(
         raise _forbidden(ADMIN_ONLY)
     if role != "admin":
         await _keep_an_admin(session, target)
+    was_admin = target.role == "admin"
     target.role = role
     await session.flush()
+    if was_admin and role != "admin":
+        await _revoke_admin_only_channels(session, community_id, user_id)
     return target
 
 
@@ -454,7 +483,7 @@ async def _expellable(
     mine = await _lock_for_change(session, actor, community_id)
     actor_role = active_role(mine)
     if not policy.can_moderate(role=actor_role):
-        raise _forbidden("So a moderacao da comunidade pode fazer isso")
+        raise _forbidden(MODERATION_ONLY)
     is_self = user_id == actor.id
     if is_self:
         await _keep_an_admin(session, mine)

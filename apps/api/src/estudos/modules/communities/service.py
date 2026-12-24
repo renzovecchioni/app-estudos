@@ -12,9 +12,9 @@ from sqlalchemy import and_, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
-from estudos.core.text import LIKE_ESCAPE, escape_like, normalize_search
+from estudos.core.text import LIKE_ESCAPE, escape_like, fold_search
 from estudos.modules.communities import policy
-from estudos.modules.communities.models import Channel, ChannelMember, Community, CommunityMember
+from estudos.modules.communities.models import Channel, Community, CommunityMember
 from estudos.modules.communities.schemas import (
     ChannelRef,
     CommunityDetail,
@@ -28,6 +28,7 @@ from estudos.modules.communities.visibility import (
     active_role,
     get_visible_community,
     membership_is,
+    readable_channels,
     visible_communities,
 )
 from estudos.modules.files.models import File
@@ -44,13 +45,8 @@ DEFAULT_CHANNEL = "Geral"
 ADMIN_ONLY = "So um administrador da comunidade pode fazer isso"
 
 
-def _fold(text: str) -> str:
-    """Normalizado para a busca e com os espacos repetidos reduzidos a um."""
-    return " ".join(normalize_search(text).split())
-
-
 def _search_text(name: str, description: str | None) -> str:
-    return _fold(f"{name} {description or ''}")[:SEARCH_TEXT_MAX]
+    return fold_search(f"{name} {description or ''}")[:SEARCH_TEXT_MAX]
 
 
 async def lock_user_communities(session: AsyncSession, user_id: UUID) -> None:
@@ -61,6 +57,21 @@ async def lock_user_communities(session: AsyncSession, user_id: UUID) -> None:
     """
     await session.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"community:{user_id}", 0)))
+    )
+
+
+async def lock_people(session: AsyncSession, *user_ids: UUID) -> None:
+    """Rele as pessoas e antecipa a trava que as FKs para `users` tomariam no INSERT.
+
+    `PATCH /me` que troca o `username` segura a linha do usuario e pode ainda esperar por uma
+    comunidade: esperar por essa linha ja segurando a comunidade seria um deadlock.
+    """
+    await session.execute(
+        select(User)
+        .where(User.id.in_(user_ids))
+        .order_by(User.id)
+        .with_for_update(read=True, key_share=True)
+        .execution_options(populate_existing=True)
     )
 
 
@@ -156,7 +167,7 @@ async def create_community(session: AsyncSession, user: User, data: CommunityIn)
             Channel(
                 community_id=community.id,
                 name=DEFAULT_CHANNEL,
-                name_key=normalize_search(DEFAULT_CHANNEL),
+                name_key=fold_search(DEFAULT_CHANNEL),
                 visibility="public",
                 created_by=user.id,
             ),
@@ -230,44 +241,31 @@ async def build_community_out(
     return outs[0]
 
 
-async def _readable_channels(
-    session: AsyncSession, viewer: User, community: Community, membership: CommunityMember | None
-) -> list[ChannelRef]:
-    in_channel = (
-        select(ChannelMember.user_id)
-        .where(ChannelMember.channel_id == Channel.id, ChannelMember.user_id == viewer.id)
-        .correlate(Channel)
-        .exists()
-    )
-    rows = await session.execute(
-        select(Channel, in_channel)
-        .where(Channel.community_id == community.id, Channel.deleted_at.is_(None))
-        .order_by(Channel.created_at, Channel.id)
-    )
-    return [
-        ChannelRef(
-            id=channel.id, name=channel.name, topic=channel.topic, visibility=channel.visibility
+async def get_readable_channels(
+    session: AsyncSession, viewer: User, community_id: UUID
+) -> list[Channel]:
+    """Os canais que `viewer` le: o `Geral` primeiro, depois do mais antigo ao mais novo."""
+    found = await session.scalars(
+        select(Channel)
+        .where(Channel.community_id == community_id, readable_channels(viewer))
+        .order_by(
+            (Channel.name_key == fold_search(DEFAULT_CHANNEL)).desc(),
+            Channel.created_at,
+            Channel.id,
         )
-        for channel, is_in in rows
-        if policy.can_read_channel(
-            visibility=community.visibility,
-            status=membership.status if membership else None,
-            role=active_role(membership),
-            channel_visibility=channel.visibility,
-            in_channel=is_in,
-            viewer_participates=can_participate(viewer.birth_date, viewer.username),
-            restricted_minor=is_restricted_minor(viewer.birth_date),
-        )
-    ]
+    )
+    return list(found)
 
 
 async def read_community(
     session: AsyncSession, viewer: User, community_id: UUID
 ) -> CommunityDetail:
-    community, membership = await get_visible_community(session, viewer, community_id)
+    community, _ = await get_visible_community(session, viewer, community_id)
     out = await build_community_out(session, viewer, community)
-    channels = await _readable_channels(session, viewer, community, membership)
-    return CommunityDetail(**out.model_dump(), channels=channels)
+    channels = await get_readable_channels(session, viewer, community_id)
+    return CommunityDetail(
+        **out.model_dump(), channels=[ChannelRef.model_validate(c) for c in channels]
+    )
 
 
 async def _with_my_status(session: AsyncSession, viewer: User, member_status: str):
@@ -309,7 +307,7 @@ async def discover(
         visible_communities(viewer),
         ~membership_is(viewer, "active"),
     )
-    if term := _fold(q or ""):
+    if term := fold_search(q or ""):
         query = query.where(
             Community.search_text.ilike(f"%{escape_like(term)}%", escape=LIKE_ESCAPE)
         )

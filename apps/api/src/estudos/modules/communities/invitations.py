@@ -1,6 +1,6 @@
 """Convites por `username` exato: convidar, listar os meus, responder e revogar (Fase 5).
 
-Ordem das travas: a de `members` (primeiro a trava por usuario do CONVIDADO, depois a comunidade).
+Ordem das travas: a de `members` (a trava por usuario do CONVIDADO, as pessoas, a comunidade).
 Todo caminho que cria ou muda um convite segura a trava do convidado, entao o convite lido depois
 dela nao muda ate o commit e dois convites iguais nunca disputam `uq_invitations_one_pending`.
 """
@@ -15,7 +15,11 @@ from estudos.modules.communities import policy
 from estudos.modules.communities.members import activate_member, require_moderator
 from estudos.modules.communities.models import Community, CommunityMember, Invitation
 from estudos.modules.communities.schemas import InvitationOut
-from estudos.modules.communities.service import lock_user_communities, lock_visible_community
+from estudos.modules.communities.service import (
+    lock_people,
+    lock_user_communities,
+    lock_visible_community,
+)
 from estudos.modules.communities.visibility import (
     COMMUNITY_NOT_FOUND,
     active_role,
@@ -42,21 +46,6 @@ async def _lock_community(session: AsyncSession, community_id: UUID) -> None:
     """Trava a comunidade para quem pode nao ve-la (o convidado). Sem conferir nada."""
     await session.get(
         Community, community_id, populate_existing=True, with_for_update={"key_share": True}
-    )
-
-
-async def _lock_people(session: AsyncSession, *user_ids: UUID) -> None:
-    """Rele as pessoas e antecipa a trava que as FKs do convite tomariam no INSERT.
-
-    `PATCH /me` que troca o `username` segura a linha do usuario e pode ainda esperar por uma
-    comunidade: esperar por essa linha ja segurando a comunidade seria um deadlock.
-    """
-    await session.execute(
-        select(User)
-        .where(User.id.in_(user_ids))
-        .order_by(User.id)
-        .with_for_update(read=True, key_share=True)
-        .execution_options(populate_existing=True)
     )
 
 
@@ -95,7 +84,7 @@ async def invite(
     if target is None:
         raise _not_found(COMMUNITY_NOT_FOUND)
     await lock_user_communities(session, target.id)
-    await _lock_people(session, actor.id, target.id)
+    await lock_people(session, actor.id, target.id)
     await lock_visible_community(session, actor, community_id)
     community, mine = await require_moderator(session, actor, community_id)
     if target.username != username or not await _can_be_invited(

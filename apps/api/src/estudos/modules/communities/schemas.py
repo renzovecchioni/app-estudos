@@ -6,12 +6,13 @@ from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
+    Field,
     StringConstraints,
     field_validator,
     model_validator,
 )
 
-from estudos.core.text import no_control_chars
+from estudos.core.text import fold_search, no_control_chars
 
 Category = Literal[
     "enem", "vestibular", "concurso", "faculdade", "escola", "idiomas", "tecnologia", "outro"
@@ -41,6 +42,32 @@ Description = Annotated[
     StringConstraints(strip_whitespace=True, max_length=500),
     AfterValidator(no_control_chars),
 ]
+
+
+NAME_KEY_MAX = 40  # tamanho da coluna `channels.name_key`
+MAX_INITIAL_MEMBERS = 500  # os demais entram um a um
+
+
+def _has_valid_key(value: str) -> str:
+    """O nome sem acento nem caixa, que precisa ser unico, tem de existir e caber na coluna."""
+    if not 1 <= len(fold_search(value)) <= NAME_KEY_MAX:
+        raise ValueError("escolha outro nome")
+    return value
+
+
+ChannelName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=40),
+    AfterValidator(no_control_chars),
+    AfterValidator(_single_line),
+    AfterValidator(_has_valid_key),
+]
+Topic = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=200),
+    AfterValidator(no_control_chars),
+]
+InitialMembers = Annotated[list[UUID], Field(max_length=MAX_INITIAL_MEMBERS)]
 
 
 class CommunityIn(BaseModel):
@@ -102,10 +129,75 @@ class CommunityOut(BaseModel):
 
 
 class ChannelRef(BaseModel):
+    """Nunca leva `created_by`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     name: str
     topic: str | None
     visibility: Visibility
+
+
+class ChannelIn(BaseModel):
+    """`member_ids` e obrigatoria em privado (pode ser vazia: quem cria sempre entra) e
+    proibida em publico, que todos os membros leem."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: ChannelName
+    topic: Topic | None = None
+    visibility: Visibility
+    member_ids: InitialMembers | None = None
+
+    @model_validator(mode="after")
+    def _members_match(self) -> Self:
+        if (self.visibility == "private") != (self.member_ids is not None):
+            raise ValueError("canal privado, e so ele, leva a lista de membros")
+        return self
+
+
+class ChannelUpdate(BaseModel):
+    """Campos ausentes nao mudam; `null` limpa o topico. `member_ids` so acompanha a troca de
+    publico para privado (obrigatoria nela); depois use as rotas de membros."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: ChannelName | None = None
+    topic: Topic | None = None
+    visibility: Visibility | None = None
+    member_ids: InitialMembers | None = None
+
+    @field_validator("name", "visibility")
+    @classmethod
+    def _not_null(cls, v):
+        if v is None:
+            raise ValueError("nao pode ser nulo")
+        return v
+
+    @model_validator(mode="after")
+    def _members_match(self) -> Self:
+        if self.member_ids is not None and self.visibility != "private":
+            raise ValueError("a lista de membros so vale ao tornar o canal privado")
+        return self
+
+
+class ChannelMemberOut(BaseModel):
+    id: UUID
+    username: str | None
+    display_name: str | None
+
+
+class ChannelMembersOut(BaseModel):
+    """Canal publico nao tem lista propria: `public` e verdadeiro e `items`, vazio."""
+
+    items: list[ChannelMemberOut]
+    public: bool
+
+
+class ChannelMembershipOut(BaseModel):
+    user_id: UUID
+    in_channel: bool
 
 
 class CommunityDetail(CommunityOut):
