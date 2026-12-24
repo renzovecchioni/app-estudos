@@ -9,6 +9,7 @@ from sqlalchemy import insert, update
 from estudos.core.db import SessionLocal
 from estudos.modules.files.models import File
 from estudos.modules.profiles.models import Follow
+from estudos.modules.social import service as social_service
 from estudos.modules.social.models import (
     Comment,
     Post,
@@ -608,3 +609,44 @@ async def test_restricted_minor_still_sees_public_posts_and_own_posts(client):
     )  # fmt: skip
     r = await get_post(client, kid, own_id)
     assert r.status_code == 200 and r.json()["audience"] == "only_author"
+
+
+# --- corrida entre a leitura e a montagem ---------------------------------------------------
+
+
+@pytest.fixture
+def post_vanishes(monkeypatch):
+    """O post e apagado ou oculto por outra transacao depois de lido e antes de ser montado."""
+
+    def install(**values):
+        original = social_service.build_post_outs
+
+        async def racing(session, viewer, posts):
+            async with SessionLocal() as other:
+                ids = [p.id for p in posts]
+                await other.execute(update(Post).where(Post.id.in_(ids)).values(**values))
+                await other.commit()
+            return await original(session, viewer, posts)
+
+        monkeypatch.setattr(social_service, "build_post_outs", racing)
+
+    return install
+
+
+@pytest.mark.parametrize("field", ["deleted_at", "hidden_at"])
+async def test_detail_is_404_when_the_post_vanishes_before_being_built(
+    client, post_vanishes, field
+):
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia")
+    post_id = (await publish(client, ana)).json()["id"]
+    post_vanishes(**{field: datetime.now(UTC)})
+    r = await get_post(client, bia, post_id)
+    assert r.status_code == 404 and r.json() == {"detail": "Post nao encontrado"}
+
+
+async def test_create_is_404_when_the_post_vanishes_before_being_built(client, post_vanishes):
+    ana = await make_user(client, "ana", "public")
+    post_vanishes(deleted_at=datetime.now(UTC))
+    r = await publish(client, ana)
+    assert r.status_code == 404 and r.json() == {"detail": "Post nao encontrado"}

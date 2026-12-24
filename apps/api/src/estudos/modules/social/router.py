@@ -48,7 +48,7 @@ _save_post_limit = Depends(rate_limit("save_post", 30, 60))
 )
 async def create_post(body: PostIn, user: CurrentUser, session: SessionDep):
     post = await service.create_post(session, user, body)
-    return (await service.build_post_outs(session, user, [post]))[0]
+    return await service.build_post_out(session, user, post)
 
 
 @posts_router.get("/{post_id}", response_model=PostOut)

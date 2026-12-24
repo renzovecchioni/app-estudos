@@ -144,3 +144,21 @@ async def test_minor_birth_date_with_public_in_same_patch_is_rejected(client):
     tokens = await signup(client, "ana@example.com", ADULT)
     r = await patch(client, tokens, birth_date=MINOR, profile_visibility="public")
     assert r.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"display_name": "An\x00a"},
+        {"bio": "oi\x00"},
+        {"interests": ["fisica", "quimica\x00organica"]},
+        {"username": "ana\x00"},
+        {"timezone": "America/Sao_Paulo\x00"},
+    ],
+    ids=lambda b: next(iter(b)),
+)
+async def test_nul_character_is_422(client, body):
+    """O Postgres recusa NUL em texto: precisa virar 422, nunca 500."""
+    tokens = await signup(client, "ana@example.com", ADULT)
+    r = await patch(client, tokens, **body)
+    assert r.status_code == 422, r.text

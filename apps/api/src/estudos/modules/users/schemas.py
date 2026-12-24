@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field, field_validator
 
+from estudos.core.text import PlainText
 from estudos.modules.users.policy import is_restricted_minor
 
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,30}$")
@@ -45,11 +46,11 @@ class UserUpdate(BaseModel):
 
     birth_date: date | None = None
     username: str | None = None
-    display_name: str | None = None
-    bio: str | None = None
+    display_name: PlainText | None = None
+    bio: PlainText | None = None
     timezone: str | None = None
     profile_visibility: Visibility | None = None
-    interests: list[str] | None = None
+    interests: list[PlainText] | None = None
 
     _check = field_validator("birth_date")(_not_future)
 

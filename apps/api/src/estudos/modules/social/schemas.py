@@ -13,6 +13,8 @@ from pydantic import (
     model_validator,
 )
 
+from estudos.core.text import PlainText, no_nul
+
 Kind = Literal["text", "doubt", "question", "summary", "material", "achievement", "routine"]
 Visibility = Literal["public", "followers"]
 AchievementType = Literal["streak", "week_study"]
@@ -21,22 +23,13 @@ MAX_ATTACHMENTS = 4
 MAX_BODY = 5000
 
 
-def _no_nul(value: str) -> str:
-    """O Postgres recusa NUL em texto: vira 422 aqui em vez de 500 la."""
-    if "\x00" in value:
-        raise ValueError("texto com caractere invalido")
-    return value
-
-
 def _not_blank(value: str) -> str:
     if not value.strip():
         raise ValueError("texto vazio")
     return value
 
 
-# Texto do usuario e sempre texto puro: nada de HTML/Markdown e nenhum tratamento alem disto.
-PlainText = Annotated[str, AfterValidator(_no_nul)]
-NonBlankText = Annotated[str, AfterValidator(_no_nul), AfterValidator(_not_blank)]
+NonBlankText = Annotated[PlainText, AfterValidator(_not_blank)]
 
 
 def _key(text: str) -> str:
@@ -230,7 +223,7 @@ class CommentIn(BaseModel):
     body: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_COMMENT),
-        AfterValidator(_no_nul),
+        AfterValidator(no_nul),
     ]
     parent_id: UUID | None = None
 

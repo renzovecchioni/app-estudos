@@ -29,7 +29,12 @@ from estudos.modules.social.models import (
     SavedPost,
 )
 from estudos.modules.social.schemas import AnswerOut, FeedPage, PostIn, PostOut
-from estudos.modules.social.visibility import get_own_post, get_visible_post, visible_posts
+from estudos.modules.social.visibility import (
+    POST_NOT_FOUND,
+    get_own_post,
+    get_visible_post,
+    visible_posts,
+)
 from estudos.modules.subjects.models import Subject, Topic
 from estudos.modules.subjects.service import get_visible_subject, get_visible_topic
 from estudos.modules.users import clock
@@ -305,9 +310,17 @@ async def build_post_outs(
     return out
 
 
+async def build_post_out(session: AsyncSession, viewer: User, post: Post) -> PostOut:
+    """Um post so. 404 se ele deixou de ser visivel entre a leitura e a montagem (corrida)."""
+    outs = await build_post_outs(session, viewer, [post])
+    if not outs:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, POST_NOT_FOUND)
+    return outs[0]
+
+
 async def read_post(session: AsyncSession, viewer: User, post_id: UUID) -> PostOut:
     post = await get_visible_post(session, viewer, post_id)
-    return (await build_post_outs(session, viewer, [post]))[0]
+    return await build_post_out(session, viewer, post)
 
 
 async def profile_posts(
