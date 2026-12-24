@@ -10,7 +10,10 @@ from estudos.modules.users.models import User
 
 _bearer = HTTPBearer(auto_error=False)
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+# `scope="function"`: o codigo depois do `yield` de `get_session` (commit ou rollback) roda quando
+# a funcao da rota termina, ANTES de a resposta ser enviada. No escopo padrao (`"request"`) ele
+# rodava depois do envio, e o cliente que relia logo apos o 2xx via o estado antigo.
+SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 
 async def get_current_user(
