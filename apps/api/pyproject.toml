@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "API do app de estudos (ciclo erro -> revisao)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi[standard]>=0.115",
+    "fastapi[standard]>=0.121",
     "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.30",
     "alembic>=1.14",

@@ -13,6 +13,8 @@ _bearer = HTTPBearer(auto_error=False)
 # `scope="function"`: o codigo depois do `yield` de `get_session` (commit ou rollback) roda quando
 # a funcao da rota termina, ANTES de a resposta ser enviada. No escopo padrao (`"request"`) ele
 # rodava depois do envio, e o cliente que relia logo apos o 2xx via o estado antigo.
+# Use sempre `SessionDep`; a sessao nao vale depois do retorno do endpoint (nem em
+# `BackgroundTasks` nem em `StreamingResponse`).
 SessionDep = Annotated[AsyncSession, Depends(get_session, scope="function")]
 
 
