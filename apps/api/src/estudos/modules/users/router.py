@@ -1,9 +1,11 @@
 from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.text import normalize_search
-from estudos.modules.files.service import get_owned_file
+from estudos.modules.files.models import File
+from estudos.modules.files.service import FILE_IN_USE, get_owned_file, in_use
 from estudos.modules.profiles.service import drop_all_follows
 from estudos.modules.users.models import User
 from estudos.modules.users.policy import is_restricted_minor
@@ -65,7 +67,11 @@ async def update_me(body: UserUpdate, user: CurrentUser, session: SessionDep):
 
 @router.put("/me/avatar", response_model=UserOut)
 async def set_avatar(body: AvatarIn, user: CurrentUser, session: SessionDep):
-    """Define (arquivo de imagem proprio) ou remove (`null`) a foto de perfil."""
+    """Define (arquivo de imagem proprio) ou remove (`null`) a foto de perfil.
+
+    Arquivo usado por um material ou anexo de post: 409 (apagar o material zeraria a foto, e o
+    anexo passaria a ser legivel por quem so ve o perfil). Repetir a foto atual e permitido.
+    """
     if body.file_id is not None:
         if is_restricted_minor(user.birth_date):
             raise HTTPException(
@@ -78,6 +84,10 @@ async def set_avatar(body: AvatarIn, user: CurrentUser, session: SessionDep):
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "A foto de perfil precisa ser uma imagem (PNG, JPG ou WEBP)",
             )
+        if record.id != user.avatar_file_id and await session.scalar(
+            select(File.id).where(File.id == record.id, in_use())
+        ):
+            raise HTTPException(status.HTTP_409_CONFLICT, FILE_IN_USE)
     user.avatar_file_id = body.file_id
     await session.flush()
     return user

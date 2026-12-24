@@ -19,7 +19,7 @@ from tests.comment_routes import COMMENT_ROUTES, route_id
 from tests.conftest import auth
 from tests.queries import count_queries
 from tests.test_follows import ADULT, MINOR, make_user
-from tests.test_posts_create import publish
+from tests.test_posts_create import publish, upload
 from tests.test_posts_read import follow, get_post, set_post
 
 START = datetime(2026, 12, 20, 12, tzinfo=UTC)
@@ -1099,6 +1099,36 @@ async def test_comment_of_an_adult_without_username_stays_readable(client):
     [shown] = await items(client, ana, post_id)
     assert shown["id"] == created["id"] and shown["body"] == "continua"
     assert shown["author"]["username"] is None
+
+
+# --- foto do autor --------------------------------------------------------------------------
+
+
+async def test_avatar_is_shown_only_when_the_authors_profile_is_readable(client):
+    ana, bia, carol = await trio(client)
+    dave = await make_user(client, "dave", "followers")
+    post_id = await post_of(client, ana)
+    photos = {}
+    for who in (bia, carol, dave):
+        photos[who["id"]] = await upload(client, who)
+        r = await client.put("/me/avatar", json={"file_id": photos[who["id"]]}, headers=auth(who))
+        assert r.status_code == 200, r.text
+    r = await client.patch("/me", json={"profile_visibility": "public"}, headers=auth(carol))
+    assert r.status_code == 200
+    for who in (bia, carol, dave):
+        await new_comment(client, who, post_id)
+
+    async def seen(viewer) -> dict:
+        page = await items(client, viewer, post_id)
+        return {c["author"]["username"]: c["author"]["avatar_file_id"] for c in page}
+
+    shown = await seen(ana)
+    # A Bia tem perfil privado: o arquivo daria 404 para a Ana, entao o id nem sai.
+    assert shown == {"bia": None, "carol": photos[carol["id"]], "dave": photos[dave["id"]]}
+    for file_id, status in ((photos[bia["id"]], 404), (photos[carol["id"]], 200)):
+        r = await client.get(f"/files/{file_id}/link", headers=auth(ana))
+        assert r.status_code == status
+    assert (await seen(bia))["bia"] == photos[bia["id"]]  # o proprio sempre ve
 
 
 # --- matriz de rotas com {comment_id} -------------------------------------------------------

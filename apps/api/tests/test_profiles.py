@@ -399,6 +399,47 @@ async def test_avatar_of_other_users_file_is_404(client):
     assert_not_found(await set_avatar(client, ana, missing), FILE_NOT_FOUND)
 
 
+async def test_avatar_refuses_a_file_used_by_a_material(client, catalog):
+    ana, current = await with_avatar(client, "ana")
+    used = await upload(client, ana)
+    material = {
+        "subject_id": catalog["subject_id"],
+        "kind": "image",
+        "title": "Foto do caderno",
+        "file_id": used,
+    }
+    r = await client.post("/materials", json=material, headers=auth(ana))
+    assert r.status_code == 201, r.text
+    r = await set_avatar(client, ana, used)
+    assert r.status_code == 409 and r.json() == {"detail": "Arquivo em uso"}
+    # A foto atual nao mudou.
+    assert (await client.get("/me", headers=auth(ana))).json()["avatar_file_id"] == current
+
+
+async def test_avatar_refuses_a_file_attached_to_a_post(client):
+    ana = await make_user(client, "ana", "public")
+    used = await upload(client, ana)
+    post = {
+        "kind": "text",
+        "body": "oi",
+        "visibility": "public",
+        "attachment_file_ids": [used],
+    }
+    r = await client.post("/posts", json=post, headers=auth(ana))
+    assert r.status_code == 201, r.text
+    r = await set_avatar(client, ana, used)
+    assert r.status_code == 409 and r.json() == {"detail": "Arquivo em uso"}
+
+
+async def test_avatar_accepts_the_current_avatar_again_and_a_free_file(client):
+    ana, current = await with_avatar(client, "ana")
+    r = await set_avatar(client, ana, current)
+    assert r.status_code == 200 and r.json()["avatar_file_id"] == current
+    free = await upload(client, ana)
+    r = await set_avatar(client, ana, free)
+    assert r.status_code == 200 and r.json()["avatar_file_id"] == free
+
+
 @pytest.mark.parametrize("birth_date", [MINOR, None])
 async def test_avatar_cleared_when_birth_date_makes_user_minor(client, birth_date):
     ana, file_id = await with_avatar(client, "ana")

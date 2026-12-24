@@ -127,8 +127,11 @@ async def build_comment_outs(
         author = None
         if not removed:
             u = authors[c.author_id]
-            # A foto so sai quando e legivel para o visitante (autor participa da rede ou e ele).
-            show_avatar = u.id == viewer.id or can_participate(u.birth_date, u.username)
+            # A foto so sai quando e legivel para o visitante: e ele mesmo, ou o autor participa
+            # da rede com perfil nao privado (bloqueio ja foi filtrado em `_readable`).
+            show_avatar = u.id == viewer.id or (
+                can_participate(u.birth_date, u.username) and u.profile_visibility != "private"
+            )
             author = {
                 "id": u.id,
                 "username": u.username,
