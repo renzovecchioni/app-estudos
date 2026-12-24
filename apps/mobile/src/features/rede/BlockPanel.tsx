@@ -16,7 +16,7 @@ type Props = {
 };
 
 /**
- * Segunda etapa do bloqueio (menu da publicação, do perfil e comentário): explica o efeito e só então
+ * Segunda etapa do bloqueio (menu da publicação, do perfil, do comentário e da mensagem): explica o efeito e só então
  * bloqueia. A `Sheet` em volta usa `locked={useIsBlocking()}` para não fechar com o pedido em andamento.
  */
 export function BlockPanel({ userId, handle, onCancel, onBlocked }: Props) {
@@ -24,7 +24,7 @@ export function BlockPanel({ userId, handle, onCancel, onBlocked }: Props) {
   return (
     <View style={styles.box}>
       <Text variant="heading" accessibilityRole="header">{`Bloquear ${handle}?`}</Text>
-      <Text>Vocês deixam de ver as publicações e os comentários um do outro. Você pode desbloquear depois.</Text>
+      <Text>Vocês deixam de ver as publicações, os comentários e as mensagens um do outro. Você pode desbloquear depois.</Text>
       <ErrorText>{block.isError ? socialErrorMessage(block.error) : null}</ErrorText>
       <Button
         label="Confirmar bloqueio"

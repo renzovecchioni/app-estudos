@@ -3,16 +3,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "@/api/client";
 import { cachedMessages, refreshMessages, useSendMessage } from "@/api/communities";
+import { useDeleteFile } from "@/api/materials";
 import { socialErrorMessage } from "@/api/social";
 import type { MessageOut } from "@/api/types";
+import type { AttachmentItem } from "@/features/rede/composer";
 
 export type ReplyTarget = { id: string; name: string };
 
-/** Mensagem minha que o servidor ainda não confirmou. */
-export type OutboxEntry = {
-  tempId: string;
+/** Questão do catálogo escolhida para compartilhar (o trecho que a busca devolve). */
+export type SharedQuestion = { id: string; excerpt: string };
+
+/** O que vai numa mensagem. `body` vazio só com anexo ou questão; os anexos já subiram. */
+export type MessageDraft = {
   body: string;
   replyTo: ReplyTarget | null;
+  attachments: AttachmentItem[];
+  question: SharedQuestion | null;
+};
+
+/** Mensagem minha que o servidor ainda não confirmou. */
+export type OutboxEntry = MessageDraft & {
+  tempId: string;
   createdAt: string;
   state: "sending" | "failed";
   error: string | null;
@@ -23,8 +34,12 @@ export type OutboxEntry = {
   since: number;
 };
 
+const fileIds = (entry: OutboxEntry) => entry.attachments.flatMap((a) => (a.fileId ? [a.fileId] : []));
+
 function isSame(entry: OutboxEntry, m: MessageOut, meId: string): boolean {
-  if (m.author.id !== meId || m.body !== entry.body) return false;
+  if (m.author.id !== meId || (m.body ?? "") !== entry.body) return false;
+  if (m.question?.id !== entry.question?.id) return false;
+  if (m.attachments.map((a) => a.file_id).join() !== fileIds(entry).join()) return false;
   if (entry.known.has(m.id) || Date.parse(m.created_at) < entry.since) return false;
   if (!entry.replyTo || !m.reply_to) return !entry.replyTo && !m.reply_to;
   return "unavailable" in m.reply_to || m.reply_to.id === entry.replyTo.id;
@@ -32,7 +47,7 @@ function isSame(entry: OutboxEntry, m: MessageOut, meId: string): boolean {
 
 /**
  * Entrada -> id da mensagem do servidor que é ela. Sem chave de idempotência na API, o que as liga é
- * autor, texto, alvo e ser nova. Cada mensagem vale para uma entrada; `delivered` são as que já têm dona.
+ * autor, conteúdo, alvo e ser nova. Cada mensagem vale para uma entrada; `delivered` são as que já têm dona.
  */
 export function matchDelivered(
   entries: OutboxEntry[],
@@ -60,8 +75,15 @@ const isUncertain = (error: unknown) =>
   !(error instanceof ApiError) || error.network || error.status >= 500;
 
 function sendErrorMessage(error: unknown, entry: OutboxEntry): string {
-  if (entry.replyTo && error instanceof ApiError && error.status === 404) {
-    return "A mensagem original não está mais disponível.";
+  if (error instanceof ApiError && error.status === 404) {
+    // O 404 vale para qualquer parte da mensagem; o texto da API diz qual.
+    if (entry.question && /quest/i.test(error.message)) {
+      return "Esta questão não está no catálogo. Só questões do catálogo podem ser compartilhadas.";
+    }
+    if (entry.attachments.length && /arquivo/i.test(error.message)) {
+      return "Um dos anexos não está mais disponível. Toque em Editar e anexe de novo.";
+    }
+    if (entry.replyTo) return "A mensagem original não está mais disponível.";
   }
   return socialErrorMessage(error);
 }
@@ -80,6 +102,26 @@ export function useOutbox({ communityId, channelId, meId, messages }: Params) {
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
+  // Os arquivos de uma mensagem que não foi enviada não ficam para trás quando a tela sai. Se ela foi
+  // gravada sem resposta, a API recusa a exclusão (arquivo em uso).
+  const { mutate: deleteFile } = useDeleteFile();
+  const discardFiles = useCallback(
+    (entry: OutboxEntry) => fileIds(entry).forEach((id) => deleteFile(id, { onError: () => {} })),
+    [deleteFile],
+  );
+  const gone = useRef(false);
+  const latest = useRef(entries);
+  useEffect(() => {
+    latest.current = entries;
+  }, [entries]);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      latest.current.filter((e) => e.state === "failed").forEach(discardFiles);
+    };
+  }, [discardFiles]);
+
   const settle = useCallback((ids: ReadonlyMap<string, string>) => {
     setState((s) => ({
       entries: s.entries.filter((e) => !ids.has(e.tempId)),
@@ -93,12 +135,16 @@ export function useOutbox({ communityId, channelId, meId, messages }: Params) {
   const post = useCallback(
     async (entry: OutboxEntry) => {
       try {
+        const attachment_file_ids = fileIds(entry);
         const sent = await mutateAsync({
-          body: entry.body,
+          ...(entry.body ? { body: entry.body } : {}),
+          ...(attachment_file_ids.length ? { attachment_file_ids } : {}),
+          ...(entry.question ? { question_id: entry.question.id } : {}),
           ...(entry.replyTo ? { reply_to_id: entry.replyTo.id } : {}),
         });
         settle(new Map([[entry.tempId, sent.id]]));
       } catch (error) {
+        if (gone.current) return discardFiles(entry);
         update(entry.tempId, {
           state: "failed",
           error: sendErrorMessage(error, entry),
@@ -107,19 +153,18 @@ export function useOutbox({ communityId, channelId, meId, messages }: Params) {
         });
       }
     },
-    [mutateAsync, settle, update],
+    [mutateAsync, settle, update, discardFiles],
   );
 
-  /** `false` se já há um envio em andamento: o texto fica com quem chamou. */
+  /** `false` se já há um envio em andamento: o rascunho fica com quem chamou. */
   const send = useCallback(
-    (body: string, replyTo: ReplyTarget | null): boolean => {
+    (draft: MessageDraft): boolean => {
       if (inFlight.current) return false;
       inFlight.current = true;
       const now = cachedMessages(client, channelId);
       const entry: OutboxEntry = {
+        ...draft,
         tempId: `temp-${(nextTempId += 1)}`,
-        body,
-        replyTo,
         createdAt: new Date().toISOString(),
         state: "sending",
         error: null,

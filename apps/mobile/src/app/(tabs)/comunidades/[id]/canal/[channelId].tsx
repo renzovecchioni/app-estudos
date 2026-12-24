@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { MessageCircle } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -14,8 +14,10 @@ import { MessageComposer } from "@/features/comunidades/MessageComposer";
 import { MessageList } from "@/features/comunidades/MessageList";
 import { readOnlyReason } from "@/features/comunidades/permissions";
 import { communityHref } from "@/features/comunidades/routes";
-import { useOutbox, type OutboxEntry, type ReplyTarget } from "@/features/comunidades/useOutbox";
+import { useOutbox, type OutboxEntry, type ReplyTarget, type SharedQuestion } from "@/features/comunidades/useOutbox";
 import { listErrorMessage } from "@/features/rede/PostList";
+import { useAttachments } from "@/features/rede/useAttachments";
+import { canSendImage } from "@/lib/participation";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState } from "@/ui/ErrorState";
@@ -73,6 +75,16 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
   });
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+  const [question, setQuestion] = useState<SharedQuestion | null>(null);
+  const attachments = useAttachments("mensagem");
+  const { restore, discardAll } = attachments;
+  // O rascunho não sobrevive à tela: sair do canal é cancelar, e os arquivos dele são apagados. As
+  // funções do hook mudam a cada desenho, mas todas leem a mesma lista.
+  const files = useRef({ restore, discardAll });
+  useEffect(() => {
+    const { discardAll: discard } = files.current;
+    return discard;
+  }, []);
 
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
   const loadOlder = useCallback(() => {
@@ -80,12 +92,14 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
     if (hasNextPage) void fetchNextPage({ cancelRefetch: false });
   }, [hasNextPage, fetchNextPage]);
 
-  /** Devolve o texto ao campo, antes do que já estiver escrito nele. */
+  /** Devolve o conteúdo ao campo; o texto vai antes do que já estiver escrito nele. */
   const edit = useCallback(
     (entry: OutboxEntry) => {
       discard(entry);
-      setText((draft) => (draft.trim() ? `${entry.body}\n${draft}` : entry.body));
+      setText((draft) => [entry.body, draft].filter((part) => part.trim()).join("\n"));
       setReplyTo((current) => current ?? entry.replyTo);
+      setQuestion((current) => current ?? entry.question);
+      files.current.restore(entry.attachments);
     },
     [discard],
   );
@@ -102,6 +116,7 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
           messages={messages}
           entries={entries}
           me={me.data}
+          role={community.my_role}
           blockedReason={me.data ? reason : "Seu perfil ainda não carregou."}
           sending={sending}
           older={
@@ -114,6 +129,13 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
         />
         {me.data ? (
           <MessageComposer
+            communityId={community.id}
+            channel={channel}
+            meId={me.data.id}
+            allowImage={canSendImage(me.data)}
+            attachments={attachments}
+            question={question}
+            onChangeQuestion={setQuestion}
             text={text}
             onChangeText={setText}
             replyTo={replyTo}
@@ -121,7 +143,9 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
             blockedReason={reason}
             sending={sending}
             onSend={(message) => {
-              if (!send(message, replyTo)) return;
+              if (!send({ body: message, replyTo, attachments: attachments.items, question })) return;
+              attachments.release();
+              setQuestion(null);
               setText("");
               setReplyTo(null);
             }}

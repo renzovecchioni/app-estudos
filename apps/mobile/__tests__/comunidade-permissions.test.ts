@@ -3,6 +3,7 @@ import {
   canBanMember,
   canChangeRole,
   canConfigure,
+  canDeleteMessage,
   canInviteMembers,
   canRemoveMember,
   entryAction,
@@ -53,6 +54,22 @@ describe("remover e banir (can_remove_member)", () => {
       expect(canBanMember(role, role, true)).toBe(false);
     }
     expect(canRemoveMember(null, "member", false)).toBe(false);
+  });
+});
+
+describe("apagar mensagem (_get_deletable_message)", () => {
+  test.each([
+    // papel, é o autor, pode
+    ["admin", false, true],
+    ["moderator", false, true],
+    ["member", false, false],
+    [null, false, false],
+    ["admin", true, true],
+    ["moderator", true, true],
+    ["member", true, true],
+    [null, true, true], // saiu, mas ainda lê o canal de uma pública
+  ] as [Role | null, boolean, boolean][])("%s, autor %s: %s", (role, isAuthor, allowed) => {
+    expect(canDeleteMessage(role, isAuthor)).toBe(allowed);
   });
 });
 

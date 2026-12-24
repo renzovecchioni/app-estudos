@@ -33,6 +33,12 @@ export function canRemoveMember(actor: Role | null, target: Role, isSelf: boolea
 /** Banir segue a mesma regra de remover (`_expellable` serve aos dois). */
 export const canBanMember = canRemoveMember;
 
+/**
+ * Apagar mensagem (`_get_deletable_message`): o autor a própria, sempre; moderador e admin qualquer
+ * uma do canal que leem. `role` é o papel ATIVO.
+ */
+export const canDeleteMessage = (role: Role | null, isAuthor: boolean): boolean => isAuthor || canConfigure(role);
+
 /** Mudar papel (`can_change_role`): só admin, nunca o próprio. O último admin (409) é a API que barra. */
 export const canChangeRole = (actor: Role | null, isSelf: boolean): boolean => actor === "admin" && !isSelf;
 

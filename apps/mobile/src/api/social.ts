@@ -312,6 +312,13 @@ const invalidateVisibility = (queryClient: QueryClient) =>
     predicate: (q) => inSocial(q) && q.queryKey[1] !== "file-url",
   });
 
+/** Nas Comunidades, o bloqueio muda as mensagens e as listas de pessoas (chaves em `communityKeys`). */
+const invalidateBlockedInCommunities = (queryClient: QueryClient) =>
+  queryClient.invalidateQueries({
+    predicate: ({ queryKey: [root, kind, , part] }) =>
+      root === "communities" && (kind === "messages" || kind === "channel-members" || part === "members"),
+  });
+
 // --- escrita -----------------------------------------------------------------------------------
 
 export function useCreatePost() {
@@ -540,7 +547,10 @@ export function useBlock() {
   return useMutation({
     mutationKey: BLOCK_KEY,
     mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method: "PUT" }),
-    onSuccess: () => void invalidateVisibility(queryClient),
+    onSuccess: () => {
+      void invalidateVisibility(queryClient);
+      void invalidateBlockedInCommunities(queryClient);
+    },
   });
 }
 
@@ -551,7 +561,8 @@ export function useUnblock() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method: "DELETE" }),
-    onSuccess: () => invalidateVisibility(queryClient),
+    onSuccess: () =>
+      Promise.all([invalidateVisibility(queryClient), invalidateBlockedInCommunities(queryClient)]),
   });
 }
 
@@ -561,15 +572,19 @@ export const useReport = () =>
     mutationFn: (body: ReportIn) => api<ReportReceived>("/reports", { method: "POST", body }),
   });
 
-/** Copia o post para a biblioteca da matéria (um material por anexo, ou uma nota). */
+type SaveToSubjectVars = { subjectId: string } & ({ postId: string } | { messageId: string });
+
+/** Copia o post ou a mensagem para a biblioteca da matéria (um material por anexo, ou uma nota). */
 export function useSaveToSubject() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ postId, subjectId }: { postId: string; subjectId: string }) =>
-      api<Material[]>(`/posts/${enc(postId)}/save-to-subject`, {
+    mutationFn: (v: SaveToSubjectVars) => {
+      const item = "postId" in v ? `/posts/${enc(v.postId)}` : `/messages/${enc(v.messageId)}`;
+      return api<Material[]>(`${item}/save-to-subject`, {
         method: "POST",
-        body: { subject_id: subjectId },
-      }),
+        body: { subject_id: v.subjectId },
+      });
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["materials"] }),
   });
 }

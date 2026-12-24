@@ -623,6 +623,49 @@ export function useReaction(channelId: string, messageId: string) {
   return { ...mutation, toggle };
 }
 
+/**
+ * Tira mensagens da lista sem esperar a releitura; quem as citava passa a mostrar o alvo indisponível,
+ * como a API faria. Repete depois da leitura em curso, que pode ser de antes e trazê-las de volta.
+ */
+export async function dropMessages(client: QueryClient, channelId: string, gone: (m: MessageOut) => boolean) {
+  const queryKey = communityKeys.messages(channelId);
+  const ids = new Set(cachedMessages(client, channelId).filter(gone).map((m) => m.id));
+  const drop = () =>
+    client.setQueryData<MessagePages>(queryKey, (old) =>
+      old && {
+        ...old,
+        pages: old.pages.map((page) => ({
+          ...page,
+          items: page.items
+            .filter((m) => !ids.has(m.id))
+            .map((m) =>
+              m.reply_to && "id" in m.reply_to && ids.has(m.reply_to.id)
+                ? { ...m, reply_to: { unavailable: true as const } }
+                : m,
+            ),
+        })),
+      },
+    );
+  drop();
+  await settled(client, queryKey);
+  drop();
+}
+
+/** Apaga uma mensagem (minha, ou qualquer uma para quem modera). */
+export function useDeleteMessage(channelId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (messageId: string) => api<void>(`/messages/${enc(messageId)}`, { method: "DELETE" }),
+    onSuccess: (_data, messageId) => void dropMessages(client, channelId, (m) => m.id === messageId),
+    // Já não existe, ou perdi o canal: a lista relida diz qual.
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 404) {
+        void invalidate(client, communityKeys.messages(channelId));
+      }
+    },
+  });
+}
+
 /** Põe (`inChannel: true`) ou tira uma pessoa de um canal privado. */
 export function useChannelMember() {
   const client = useQueryClient();

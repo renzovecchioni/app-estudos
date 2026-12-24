@@ -422,7 +422,7 @@ describe("mensagem", () => {
     expect(screen.getByText("Em análise")).toBeTruthy();
   });
 
-  test("mensagem só com anexo ou questão diz o que é", async () => {
+  test("mensagem só com anexo ou questão mostra o arquivo e o enunciado", async () => {
     serve({
       messages: [
         message(2, { body: null, question: { id: "q1", statement: "2+2?", subject_name: "Matemática" } }),
@@ -430,8 +430,8 @@ describe("mensagem", () => {
       ],
     });
     await show();
-    expect(screen.getByText("Mensagem com anexo")).toBeTruthy();
-    expect(screen.getByText("Mensagem com questão")).toBeTruthy();
+    expect(button("Abrir PDF")).toBeTruthy();
+    expect(screen.getByText("2+2?")).toBeTruthy();
   });
 });
 

@@ -6,11 +6,11 @@ import { toFormData, type PickedFile } from "@/lib/upload";
 import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./composer";
 
 /**
- * Anexos da publicação: cada arquivo sobe na hora por `POST /files` e a tela guarda o `file_id`.
+ * Anexos de uma publicação ou mensagem: cada arquivo sobe na hora por `POST /files` e a tela guarda o `file_id`.
  * Remover da lista (ou cancelar o rascunho) também APAGA o arquivo no servidor (`DELETE /files/{id}`),
  * sem travar a tela: se falhar, ele fica sem uso e conta no teto do usuário (`MAX_UNATTACHED` da API).
  */
-export function useAttachments() {
+export function useAttachments(origin: "publicação" | "mensagem" = "publicação") {
   const upload = useUploadFile();
   const deleteFile = useDeleteFile();
   const ref = useRef<AttachmentItem[]>([]);
@@ -36,7 +36,7 @@ export function useAttachments() {
       if (!ref.current.some((a) => a.key === key)) return discardRemote(sent.id);
       patch(key, { status: "done", fileId: sent.id, mime: sent.mime, error: undefined });
     } catch (e) {
-      patch(key, { status: "failed", error: attachmentErrorMessage(e) });
+      patch(key, { status: "failed", error: attachmentErrorMessage(e, origin) });
     }
   }
 
@@ -81,5 +81,15 @@ export function useAttachments() {
     sent.forEach(discardRemote);
   }
 
-  return { items, pickError, add, retry, remove, discardAll, full: items.length >= MAX_ATTACHMENTS };
+  /** Esvazia a lista SEM apagar os arquivos: a mensagem que os leva é quem cuida deles agora. */
+  function release() {
+    update(() => []);
+  }
+
+  /** Devolve à lista os arquivos de uma mensagem que não foi enviada (pode passar do máximo). */
+  function restore(list: AttachmentItem[]) {
+    if (list.length) update((current) => [...list, ...current]);
+  }
+
+  return { items, pickError, add, retry, remove, discardAll, release, restore, full: items.length >= MAX_ATTACHMENTS };
 }

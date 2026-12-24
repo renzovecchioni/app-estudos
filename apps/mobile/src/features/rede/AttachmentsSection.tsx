@@ -11,7 +11,11 @@ import { tokens } from "@/ui/tokens";
 import { MAX_ATTACHMENTS, type AttachmentItem } from "./composer";
 import type { useAttachments } from "./useAttachments";
 
-type Props = { attachments: ReturnType<typeof useAttachments> };
+type Props = {
+  attachments: ReturnType<typeof useAttachments>;
+  /** `false` para quem não pode enviar imagem (menor restrito em canal): só PDF. */
+  allowImage?: boolean;
+};
 
 function Row({ item, onRetry, onRemove }: { item: AttachmentItem; onRetry: () => void; onRemove: () => void }) {
   const { colors } = useTheme();
@@ -53,7 +57,7 @@ function Row({ item, onRetry, onRemove }: { item: AttachmentItem; onRetry: () =>
 }
 
 /** Até 4 anexos (PNG, JPEG, WebP ou PDF); cada um sobe sozinho e pode ser removido antes de publicar. */
-export function AttachmentsSection({ attachments }: Props) {
+export function AttachmentsSection({ attachments, allowImage = true }: Props) {
   const styles = useThemedStyles(makeStyles);
   const { items, full, add, retry, remove, pickError } = attachments;
   return (
@@ -63,7 +67,9 @@ export function AttachmentsSection({ attachments }: Props) {
         <Row key={item.key} item={item} onRetry={() => retry(item.key)} onRemove={() => remove(item.key)} />
       ))}
       <View style={styles.buttons}>
-        <Button label="Anexar imagem" variant="ghost" disabled={full} onPress={() => void add(pickImage)} />
+        {allowImage ? (
+          <Button label="Anexar imagem" variant="ghost" disabled={full} onPress={() => void add(pickImage)} />
+        ) : null}
         <Button label="Anexar PDF" variant="ghost" disabled={full} onPress={() => void add(pickPdf)} />
       </View>
       {full ? <Text variant="caption">{`Máximo de ${MAX_ATTACHMENTS} anexos`}</Text> : null}

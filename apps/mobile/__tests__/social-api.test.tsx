@@ -723,6 +723,18 @@ test("bloquear invalida o que a pessoa podia aparecer, mas não as URLs de arqui
   expect(client.getQueryState(socialKeys.fileUrl("f1"))!.isInvalidated).toBe(false);
 });
 
+test("bloquear também relê as mensagens e os membros das comunidades, e só isso delas", async () => {
+  apiMock.mockResolvedValue(undefined);
+  const { result, client } = await setup(() => useBlock());
+  const stale = [["messages", "c1"], ["channel-members", "c1"], ["community", "k1", "members"]];
+  const kept = [["community", "k1"], ["list", "mine", ""], ["community", "k1", "channels"]];
+  for (const key of [...stale, ...kept]) client.setQueryData(["communities", ...key], []);
+  await act(async () => void (await result.current.mutateAsync("u9")));
+  const invalidated = (key: string[]) => client.getQueryState(["communities", ...key])!.isInvalidated;
+  expect(stale.map(invalidated)).toEqual([true, true, true]);
+  expect(kept.map(invalidated)).toEqual([false, false, false]);
+});
+
 test("responder a questão grava a resposta no post em cache", async () => {
   apiMock.mockResolvedValue({ is_correct: true, correct_index: 1, explanation: "Porque sim" });
   const { result, client } = await setup(() => useAnswerPost());

@@ -26,13 +26,22 @@ function useOpenAttachment(fileId: string) {
   return { openFile, opening: open.isPending, error };
 }
 
-type ImageProps = { fileId: string; index: number; total: number; authorName: string; cropped: boolean };
+/** De onde são os anexos, para o rótulo da imagem. */
+type Origin = "publicação" | "mensagem";
+type ImageProps = {
+  fileId: string;
+  index: number;
+  total: number;
+  authorName: string;
+  cropped: boolean;
+  origin: Origin;
+};
 
 /**
  * Uma imagem anexada: espaço acessível enquanto carrega, texto se não puder ser exibida. O toque abre
  * o arquivo inteiro; na lista (`cropped`) ela preenche o espaço e pode ser cortada, no detalhe não.
  */
-function GalleryImage({ fileId, index, total, authorName, cropped }: ImageProps) {
+function GalleryImage({ fileId, index, total, authorName, cropped, origin }: ImageProps) {
   const { colors } = useTheme();
   const url = useFileUrl(fileId);
   const { openFile, opening, error } = useOpenAttachment(fileId);
@@ -55,7 +64,7 @@ function GalleryImage({ fileId, index, total, authorName, cropped }: ImageProps)
       <Pressable
         // O react-native-web não traduz "imagebutton": sem isto a imagem ficaria sem papel na web.
         accessibilityRole={Platform.OS === "web" ? "button" : "imagebutton"}
-        accessibilityLabel={`Abrir imagem ${index} de ${total} da publicação de ${authorName}`}
+        accessibilityLabel={`Abrir imagem ${index} de ${total} da ${origin} de ${authorName}`}
         accessibilityState={{ disabled: opening }}
         disabled={opening}
         onPress={openFile}
@@ -97,16 +106,18 @@ function PdfRow({ fileId, label }: { fileId: string; label: string }) {
   );
 }
 
-/** Anexos de uma publicação: imagens na tela e PDFs como linha com "Abrir" (link assinado). */
+/** Anexos de uma publicação ou mensagem: imagens na tela e PDFs como linha com "Abrir" (link assinado). */
 export function AttachmentGallery({
   attachments,
   authorName,
   cropped = false,
+  origin = "publicação",
 }: {
   attachments: AttachmentOut[];
   authorName: string;
   /** Lista: a imagem preenche o espaço 4:3 (pode cortar). Sem isto aparece inteira. */
   cropped?: boolean;
+  origin?: Origin;
 }) {
   if (attachments.length === 0) return null;
   const isImage = (a: AttachmentOut) => a.mime.startsWith("image/");
@@ -126,6 +137,7 @@ export function AttachmentGallery({
           total={images.length}
           authorName={authorName}
           cropped={cropped}
+          origin={origin}
         />
       ))}
       {others.map((a, i) => (

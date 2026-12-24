@@ -209,14 +209,14 @@ export function publishErrorMessage(error: unknown, draft: Pick<Draft, "achievem
   return socialErrorMessage(error);
 }
 
-/** Mensagem de um anexo que não subiu (`POST /files`). */
-export function attachmentErrorMessage(error: unknown): string {
+/** Mensagem de um anexo que não subiu (`POST /files`). `origin`: onde ele ia ser usado. */
+export function attachmentErrorMessage(error: unknown, origin: "publicação" | "mensagem" = "publicação"): string {
   if (!(error instanceof ApiError)) return uploadErrorMessage(0);
   if (error.network) return "Sem conexão com a internet. Verifique e tente de novo.";
   if (error.status === 422) return "Imagem inválida. Use PNG, JPEG ou WebP.";
   if (error.status === 429 && /ainda nao usados/i.test(error.message)) {
     // Esperar não resolve: o teto só libera quando arquivos sem uso são removidos.
-    return "Você tem arquivos enviados que ainda não foram usados em nenhuma publicação. Esperar não resolve: remova anexos desta publicação para liberar espaço.";
+    return `Você tem arquivos enviados que ainda não foram usados em nenhuma ${origin}. Esperar não resolve: remova anexos desta ${origin} para liberar espaço.`;
   }
   if (error.status === 429) {
     return "Muitos envios em pouco tempo ou arquivos enviados e ainda sem uso. Aguarde e tente de novo.";

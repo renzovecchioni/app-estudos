@@ -2,7 +2,7 @@ import { MessageCircle } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 
-import type { AuthorOut, MessageOut } from "@/api/types";
+import type { AuthorOut, MessageOut, Role } from "@/api/types";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState } from "@/ui/ErrorState";
@@ -20,6 +20,8 @@ type Props = {
   /** As minhas a caminho, na ordem em que enviei: ficam depois de todas. */
   entries: OutboxEntry[];
   me: AuthorOut | undefined;
+  /** Meu papel ativo na comunidade. */
+  role: Role | null;
   blockedReason: string | null;
   /** Há um envio em andamento. */
   sending: boolean;
@@ -36,8 +38,9 @@ type Props = {
  * `memo`: digitar no campo de envio não redesenha as mensagens.
  */
 export const MessageList = memo(function MessageList(props: Props) {
-  const { messages, entries, me, blockedReason, sending, older, onLoadOlder, onReply, onRetry, onEdit } = props;
+  const { messages, entries, me, role, blockedReason, sending, older, onLoadOlder, onReply, onRetry, onEdit } = props;
   const { colors } = useTheme();
+  const meId = me?.id;
   const list = useRef<FlatList<Row>>(null);
 
   const rows = useMemo<Row[]>(
@@ -57,11 +60,11 @@ export const MessageList = memo(function MessageList(props: Props) {
   const renderItem = useCallback(
     ({ item }: { item: Row }) => {
       if ("message" in item) {
-        const { message } = item;
         return (
           <MessageBubble
-            message={message}
-            isOwn={message.author.id === me?.id}
+            message={item.message}
+            meId={meId}
+            role={role}
             blockedReason={blockedReason}
             onReply={onReply}
           />
@@ -77,7 +80,7 @@ export const MessageList = memo(function MessageList(props: Props) {
         />
       ) : null;
     },
-    [me, blockedReason, sending, onReply, onRetry, onEdit],
+    [me, meId, role, blockedReason, sending, onReply, onRetry, onEdit],
   );
 
   if (rows.length === 0) {

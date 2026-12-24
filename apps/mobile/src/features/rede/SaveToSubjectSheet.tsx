@@ -9,10 +9,15 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-type Props = { postId: string; visible: boolean; onClose: () => void };
+type Source = { type: "post" | "message"; id: string };
+/** `postId` é o atalho da Rede para `source: { type: "post" }`. */
+type Props = { visible: boolean; onClose: () => void } & ({ postId: string } | { source: Source });
 
-/** Folha para copiar um post para a biblioteca de uma matéria. Reutilizada pelas fases seguintes. */
-export function SaveToSubjectSheet({ postId, visible, onClose }: Props) {
+/** Folha para copiar um post ou uma mensagem de canal para a biblioteca de uma matéria. */
+export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
+  const source: Source = "source" in from ? from.source : { type: "post", id: from.postId };
+  const isPost = source.type === "post";
+  const target = isPost ? { postId: source.id } : { messageId: source.id };
   const { colors } = useTheme();
   const cards = useSubjectCards();
   const save = useSaveToSubject();
@@ -33,7 +38,9 @@ export function SaveToSubjectSheet({ postId, visible, onClose }: Props) {
         <Pressable accessibilityLabel="Fechar" style={styles.backdrop} onPress={onClose} />
         <View style={[styles.sheet, { backgroundColor: colors.background }]}>
           <Text variant="heading">Salvar na matéria</Text>
-          <Text variant="caption">Copia esta publicação para a biblioteca da matéria que você escolher.</Text>
+          <Text variant="caption">
+            {`Copia esta ${isPost ? "publicação" : "mensagem"} para a biblioteca da matéria que você escolher.`}
+          </Text>
           <ScrollView contentContainerStyle={styles.list}>
             {cards.isError ? <ErrorState onRetry={() => cards.refetch()} /> : null}
             {cards.data?.length === 0 ? (
@@ -46,7 +53,7 @@ export function SaveToSubjectSheet({ postId, visible, onClose }: Props) {
                 variant="ghost"
                 accessibilityLabel={`Salvar em ${c.name}`}
                 disabled={save.isPending}
-                onPress={() => save.mutate({ postId, subjectId: c.subject_id })}
+                onPress={() => save.mutate({ ...target, subjectId: c.subject_id })}
               />
             ))}
           </ScrollView>
