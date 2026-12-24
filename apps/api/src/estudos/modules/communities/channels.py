@@ -11,7 +11,7 @@ from collections.abc import Collection
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, insert, select, true
+from sqlalchemy import delete, func, insert, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.text import fold_search
@@ -96,6 +96,17 @@ def _eligible_members(community: Community):
             adult_filter() if community.visibility == "public" else true(),
         )
         .correlate(None)  # vale tambem dentro de uma consulta que ja leia `User`
+    )
+
+
+def member_readers(channel: Channel, community: Community):
+    """Ids dos MEMBROS que leem o canal: `readable_channels` vista do canal (sem a previa)."""
+    query = _eligible_members(community)
+    if channel.visibility == "public":
+        return query
+    in_channel = select(ChannelMember.user_id).where(ChannelMember.channel_id == channel.id)
+    return query.where(
+        or_(CommunityMember.role == "admin", CommunityMember.user_id.in_(in_channel))
     )
 
 

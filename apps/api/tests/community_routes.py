@@ -4,11 +4,16 @@
 lista, e `test_route_matrix_is_complete` falha se uma rota com `{community_id}` ficar de fora:
 toda rota nova entra AQUI, na task que a cria.
 
-Cada item: (metodo, caminho com `{community_id}`, `{file_id}` da imagem e/ou `{user_id}` de um
-membro ativo, corpo JSON minimo e valido; os textos do corpo sao preenchidos como o caminho).
+As rotas de mensagem vem de `message_routes.py`: comunidade invisivel esconde tambem as mensagens.
+
+Cada item: (metodo, caminho com `{community_id}`, `{file_id}` da imagem, `{message_id}` e
+`{attachment_id}` de uma mensagem dela e/ou `{user_id}` de um membro ativo, corpo JSON minimo e
+valido; os textos do corpo sao preenchidos como o caminho).
 """
 
 from typing import Any
+
+from tests.message_routes import MESSAGE_ROUTES
 
 CommunityRoute = tuple[str, str, dict[str, Any] | None]
 
@@ -30,6 +35,7 @@ COMMUNITY_ROUTES: list[CommunityRoute] = [
     ("GET", "/communities/{community_id}/channels", None),
     ("POST", "/communities/{community_id}/channels", {"name": "Avisos", "visibility": "public"}),
     ("GET", "/files/{file_id}/link", None),
+    *MESSAGE_ROUTES,
 ]
 
 

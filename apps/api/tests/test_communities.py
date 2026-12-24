@@ -10,7 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.db import SessionLocal
 from estudos.main import create_app
-from estudos.modules.communities.models import Channel, ChannelMember, Community, CommunityMember
+from estudos.modules.communities.models import (
+    Channel,
+    ChannelMember,
+    Community,
+    CommunityMember,
+    Message,
+    MessageAttachment,
+)
 from estudos.modules.users.models import User
 from tests.community_routes import COMMUNITY_ROUTES, route_id
 from tests.conftest import auth
@@ -81,6 +88,21 @@ async def set_member(community_id: str, who: dict, status="active", role="member
             )
         )
         await s.commit()
+
+
+async def seed_message(client, author, community_id) -> tuple[UUID, str]:
+    """Mensagem com anexo no canal `Geral`, gravada direto no banco: (id, arquivo)."""
+    file_id = await upload(client, author)
+    async with SessionLocal() as s:
+        channel_id = await s.scalar(
+            select(Channel.id).where(Channel.community_id == UUID(community_id))
+        )
+        message = Message(channel_id=channel_id, author_id=UUID(author["id"]), body="oi")
+        s.add(message)
+        await s.flush()
+        s.add(MessageAttachment(message_id=message.id, position=0, file_id=UUID(file_id)))
+        await s.commit()
+    return message.id, file_id
 
 
 async def detail(client, who, community_id):
@@ -458,6 +480,7 @@ async def test_every_community_route_returns_404_when_not_visible(client, route,
         visibility="private" if scenario.startswith("private") else "public",
         image_file_id=file_id,
     )
+    message_id, attachment_id = await seed_message(client, ana, c["id"])
     # Vinculos inativos (e o de menor em publica) com papel de admin: o papel nao pode valer.
     if scenario.endswith("_pending"):
         await set_member(c["id"], viewer, status="pending", role="admin")
@@ -471,8 +494,14 @@ async def test_every_community_route_returns_404_when_not_visible(client, route,
         assert r.status_code == 204
 
     method, path, body = route
-    real = {"community_id": c["id"], "file_id": file_id, "user_id": ana["id"]}
-    fake = {"community_id": uuid4(), "file_id": uuid4(), "user_id": uuid4()}
+    real = {
+        "community_id": c["id"],
+        "file_id": file_id,
+        "user_id": ana["id"],
+        "message_id": message_id,
+        "attachment_id": attachment_id,
+    }
+    fake = {key: uuid4() for key in real}
     r, missing = [
         await client.request(
             method, path.format(**values), json=_fill(body, **values), headers=auth(viewer)

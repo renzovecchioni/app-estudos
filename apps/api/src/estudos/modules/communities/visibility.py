@@ -5,7 +5,8 @@ Toda rota que le ou age sobre uma comunidade usa `visible_communities` (listas, 
 `get_visible_community` (uma por id). A paridade com a regra pura e testada no produto
 cartesiano completo em `tests/test_community_visibility_parity.py`: mudou uma, muda a outra.
 Para canais, o mesmo com `readable_channels`, `get_readable_channel` e
-`tests/test_channel_visibility_parity.py`.
+`tests/test_channel_visibility_parity.py`; para mensagens, `readable_messages`,
+`get_readable_message` e `tests/test_message_parity.py`.
 """
 
 from uuid import UUID
@@ -14,8 +15,17 @@ from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from estudos.modules.communities.models import Channel, ChannelMember, Community, CommunityMember
+from estudos.modules.communities import policy
+from estudos.modules.communities.models import (
+    Channel,
+    ChannelMember,
+    Community,
+    CommunityMember,
+    Message,
+)
+from estudos.modules.profiles.models import Block
 from estudos.modules.profiles.policy import can_participate
+from estudos.modules.profiles.service import adult_filter
 from estudos.modules.users.models import User
 from estudos.modules.users.policy import is_restricted_minor
 
@@ -23,6 +33,9 @@ from estudos.modules.users.policy import is_restricted_minor
 COMMUNITY_NOT_FOUND = "Comunidade nao encontrada"
 # Mesma mensagem para inexistente, apagado, de comunidade que nao se ve e privado de que nao se le.
 CHANNEL_NOT_FOUND = "Canal nao encontrado"
+# Mesma mensagem para inexistente, apagada, oculta, de bloqueado, de menor em publica e de canal
+# que nao se le.
+MESSAGE_NOT_FOUND = "Mensagem nao encontrada"
 
 
 def membership_is(viewer: User, *statuses: str) -> ColumnElement[bool]:
@@ -169,3 +182,91 @@ async def get_readable_channel(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, CHANNEL_NOT_FOUND)
     return row[0], row[1], row[2]
+
+
+def can_write_here(viewer: User, community: Community, membership: CommunityMember | None) -> bool:
+    """`policy.can_write_channel` para um canal que `viewer` JA LE (`get_readable_channel`).
+
+    O canal privado ja foi conferido na leitura, entao aqui ele vale como um publico.
+    """
+    return policy.can_write_channel(
+        visibility=community.visibility,
+        status=membership.status if membership else None,
+        role=active_role(membership),
+        channel_visibility="public",
+        in_channel=False,
+        viewer_participates=can_participate(viewer.birth_date, viewer.username),
+        restricted_minor=is_restricted_minor(viewer.birth_date),
+    )
+
+
+# --- mensagens ----------------------------------------------------------------------------
+
+
+def blocked_with_author(viewer: User) -> ColumnElement[bool]:
+    """Ha bloqueio entre `viewer` e o autor da `Message` da consulta externa, em algum sentido."""
+    return (
+        select(Block.blocker_id)
+        .where(
+            or_(
+                and_(Block.blocker_id == viewer.id, Block.blocked_id == Message.author_id),
+                and_(Block.blocker_id == Message.author_id, Block.blocked_id == viewer.id),
+            )
+        )
+        .correlate(Message)
+        .exists()
+    )
+
+
+def author_is_adult() -> ColumnElement[bool]:
+    """O autor da `Message` da consulta externa e hoje maior de idade com data conhecida."""
+    return (
+        select(User.id)
+        .where(User.id == Message.author_id, adult_filter())
+        .correlate(Message)
+        .exists()
+    )
+
+
+def readable_messages(viewer: User) -> ColumnElement[bool]:
+    """Condicao sobre `Message` equivalente a `can_read_message` para `viewer`.
+
+    Canal legivel (`readable_channels`) e nao apagada e: o autor, ou (nao oculta, sem bloqueio
+    com o autor em nenhum sentido e, em comunidade publica, autor maior de idade). Nao depende
+    de `Channel`, `Community` nem do autor na consulta externa.
+    """
+    in_private_community = (
+        select(Channel.id)
+        .join(Community, Community.id == Channel.community_id)
+        .where(Channel.id == Message.channel_id, Community.visibility == "private")
+        .correlate(Message)
+        .exists()
+    )
+    return and_(
+        Message.deleted_at.is_(None),
+        select(Channel.id)
+        .where(Channel.id == Message.channel_id, readable_channels(viewer))
+        .correlate(Message)
+        .exists(),
+        or_(
+            Message.author_id == viewer.id,
+            and_(
+                Message.hidden_at.is_(None),
+                ~blocked_with_author(viewer),
+                or_(in_private_community, author_is_adult()),
+            ),
+        ),
+    )
+
+
+async def get_readable_message(session: AsyncSession, viewer: User, message_id: UUID) -> Message:
+    """A mensagem, se `viewer` pode le-la; senao 404 sem dizer por que. Rele o que ja estava na
+    sessao, entao repeti-la depois de uma trava da o estado atual."""
+    message = await session.scalar(
+        select(Message)
+        .where(Message.id == message_id, readable_messages(viewer))
+        .execution_options(populate_existing=True)
+    )
+    if message is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MESSAGE_NOT_FOUND)
+    return message

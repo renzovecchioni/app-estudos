@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.imagemeta import InvalidImage, strip_image_metadata
 from estudos.core.storage import Storage
-from estudos.modules.communities.models import Community
-from estudos.modules.communities.visibility import visible_communities
+from estudos.modules.communities.models import Community, Message, MessageAttachment
+from estudos.modules.communities.visibility import readable_messages, visible_communities
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Material
 from estudos.modules.profiles.service import can_see_profile
@@ -33,8 +33,8 @@ FILE_IN_USE = "Arquivo em uso"
 
 def in_use():
     """Arquivo "usado" (fora da cota de nao usados): anexo de material, foto de perfil,
-    anexo de post ou imagem de comunidade (como no post, a apagada continua contando). Tambem e o
-    criterio para recusar um segundo uso do mesmo arquivo (409).
+    anexo de post ou de mensagem, ou imagem de comunidade (o que foi apagado continua contando).
+    Tambem e o criterio para recusar um segundo uso do mesmo arquivo (409).
 
     Todo novo lugar que referencia `files.id` entra neste `or_`.
     """
@@ -43,6 +43,7 @@ def in_use():
         select(User.id).where(User.avatar_file_id == File.id).exists(),
         select(PostAttachment.post_id).where(PostAttachment.file_id == File.id).exists(),
         select(Community.id).where(Community.image_file_id == File.id).exists(),
+        select(MessageAttachment.message_id).where(MessageAttachment.file_id == File.id).exists(),
     )
 
 
@@ -140,10 +141,10 @@ async def delete_unused_file(
 ) -> None:
     """Apaga um arquivo do proprio usuario que nada usa (`in_use`).
 
-    Quem passa a referenciar o arquivo (post, material, foto, comunidade) trava a mesma linha com
-    `FOR UPDATE` antes de checar `in_use`, entao so um dos dois vence. Os bytes saem depois do
-    commit e sao best-effort: se falharem, ficam orfaos (limite conhecido do ADR 0006), mas o
-    arquivo ja saiu do banco e da cota de nao usados.
+    Quem passa a referenciar o arquivo (post, material, foto, comunidade, mensagem) trava a mesma
+    linha com `FOR UPDATE` antes de checar `in_use`, entao so um dos dois vence. Os bytes saem
+    depois do commit e sao best-effort: se falharem, ficam orfaos (limite conhecido do ADR 0006),
+    mas o arquivo ja saiu do banco e da cota de nao usados.
     """
     record = await session.scalar(
         select(File).where(File.id == file_id, File.owner_id == user.id).with_for_update()
@@ -194,12 +195,26 @@ async def _is_visible_community_image(session: AsyncSession, viewer: User, recor
     return found is not None
 
 
+async def _is_readable_message_attachment(
+    session: AsyncSession, viewer: User, record: File
+) -> bool:
+    """Anexo de uma mensagem que o visitante le (`readable_messages`): quem saiu, foi removido ou
+    banido, e mensagem apagada, oculta ou de bloqueado, nao libera o arquivo."""
+    found = await session.scalar(
+        select(MessageAttachment.message_id)
+        .join(Message, Message.id == MessageAttachment.message_id)
+        .where(MessageAttachment.file_id == record.id, readable_messages(viewer))
+    )
+    return found is not None
+
+
 # Cada regra da acesso a quem NAO e dono; basta uma. Novos casos entram nesta tupla, sem mudar
 # `get_readable_file`.
 _READ_GRANTS: tuple[Callable[[AsyncSession, User, File], Awaitable[bool]], ...] = (
     _is_visible_avatar,
     _is_visible_post_attachment,
     _is_visible_community_image,
+    _is_readable_message_attachment,
 )
 
 

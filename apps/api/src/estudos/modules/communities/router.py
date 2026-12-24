@@ -6,8 +6,9 @@ from pydantic import AfterValidator
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
+from estudos.core.storage import get_storage
 from estudos.core.text import no_nul
-from estudos.modules.communities import channels, invitations, members, service
+from estudos.modules.communities import channels, invitations, members, messages, service
 from estudos.modules.communities.schemas import (
     BanOut,
     ChannelIn,
@@ -25,6 +26,9 @@ from estudos.modules.communities.schemas import (
     InvitationOut,
     MemberPage,
     MembershipOut,
+    MessageIn,
+    MessageOut,
+    MessagePage,
     RequestAnswer,
     RequestOut,
     RoleIn,
@@ -33,6 +37,7 @@ from estudos.modules.communities.schemas import (
 
 router = APIRouter(prefix="/communities", tags=["communities"])
 channels_router = APIRouter(prefix="/channels", tags=["communities"])
+messages_router = APIRouter(prefix="/messages", tags=["communities"])
 invitations_router = APIRouter(prefix="/invitations", tags=["communities"])
 
 # Uma cota so para entrar, pedir e responder pedidos.
@@ -207,6 +212,33 @@ async def remove_channel_member(
 ):
     await channels.remove_channel_member(session, user, channel_id, user_id)
     return ChannelMembershipOut(user_id=user_id, in_channel=False)
+
+
+# --- mensagens ------------------------------------------------------------------------------
+
+
+@channels_router.get("/{channel_id}/messages", response_model=MessagePage)
+async def list_messages(
+    channel_id: UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+):
+    return await messages.list_messages(session, user, channel_id, cursor)
+
+
+@channels_router.post(
+    "/{channel_id}/messages",
+    response_model=MessageOut,
+    dependencies=[Depends(rate_limit("message", 30, 60))],
+)
+async def send_message(channel_id: UUID, body: MessageIn, user: CurrentUser, session: SessionDep):
+    return await messages.send_message(session, get_storage(), user, channel_id, body)
+
+
+@messages_router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(message_id: UUID, user: CurrentUser, session: SessionDep):
+    await messages.delete_message(session, user, message_id)
 
 
 # --- convites -------------------------------------------------------------------------------

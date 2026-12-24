@@ -1,4 +1,5 @@
-"""Paridade entre a regra pura (`can_read_channel`) e o SQL (`readable_channels`).
+"""Paridade entre a regra pura (`can_read_channel`) e o SQL (`readable_channels`), e entre
+`can_write_channel` e `can_write_here` (que parte de um canal ja lido).
 
 Produto cartesiano COMPLETO (visitante x comunidade x vinculo x papel x canal x estar no canal x
 apagados), gravado direto no banco: inclui estados que as rotas nao criam (menor em publica,
@@ -14,9 +15,10 @@ from sqlalchemy import insert, select
 
 from estudos.core.db import SessionLocal
 from estudos.modules.communities.models import Channel, ChannelMember, Community, CommunityMember
-from estudos.modules.communities.policy import can_read_channel
+from estudos.modules.communities.policy import can_read_channel, can_write_channel
 from estudos.modules.communities.visibility import (
     CHANNEL_NOT_FOUND,
+    can_write_here,
     get_readable_channel,
     readable_channels,
 )
@@ -93,7 +95,7 @@ async def test_pure_and_sql_agree_on_every_combination():
         await s.execute(insert(ChannelMember), channel_members)
         await s.commit()
 
-    checked, readable, mismatches = 0, {}, []
+    checked, readable, writable, mismatches = 0, {}, dict.fromkeys(viewers, 0), []
     async with SessionLocal() as s:
         for kind, row in viewers.items():
             viewer = await s.get(User, row["id"])
@@ -112,27 +114,31 @@ async def test_pure_and_sql_agree_on_every_combination():
             readable[kind] = len(alone)
             for chid, case in cases.items():
                 cid, visibility, gone, member_status, role, channel_visibility, in_channel = case
-                expected = not gone and can_read_channel(
-                    visibility=visibility,
-                    status=member_status,
+                facts = {
+                    "visibility": visibility,
+                    "status": member_status,
                     # O papel que vale e o de vinculo ativo, como em `active_role`.
-                    role=role if member_status == "active" else None,
-                    channel_visibility=channel_visibility,
-                    in_channel=in_channel,
-                    viewer_participates=can_participate(viewer.birth_date, viewer.username),
-                    restricted_minor=is_restricted_minor(viewer.birth_date),
-                )
+                    "role": role if member_status == "active" else None,
+                    "channel_visibility": channel_visibility,
+                    "in_channel": in_channel,
+                    "viewer_participates": can_participate(viewer.birth_date, viewer.username),
+                    "restricted_minor": is_restricted_minor(viewer.birth_date),
+                }
+                expected = not gone and can_read_channel(**facts)
+                may_write = not gone and can_write_channel(**facts)
                 try:
                     channel, community, membership = await get_readable_channel(s, viewer, chid)
                     one = True
+                    writes = can_write_here(viewer, community, membership)
                     got = (membership.status, membership.role) if membership else (None, None)
                     assert (channel.id, community.id, got) == (chid, cid, (member_status, role))
                     assert membership is None or membership.user_id == viewer.id
                 except HTTPException as exc:
                     assert (exc.status_code, exc.detail) == (404, CHANNEL_NOT_FOUND)
-                    one = False
+                    one = writes = False
                 checked += 1
-                if (chid in alone, one) != (expected, expected):
+                writable[kind] += writes
+                if (chid in alone, one, writes) != (expected, expected, may_write):
                     mismatches.append((kind, *case[1:]))
     assert not mismatches, mismatches[:10]
     assert checked == 4 * (2 * 2 * 10) * (2 * 2 * 2)
@@ -143,4 +149,11 @@ async def test_pure_and_sql_agree_on_every_combination():
         "adult_without_username": 6 * 2 + 2 * 4,
         "minor": 3 * 2 + 4,
         "no_birth_date": 3 * 2 + 4,
+    }
+    # So membro ativo: 3 papeis x 2 + 4 privados em cada comunidade em que o vinculo vale.
+    assert writable == {
+        "adult": 10 + 10,
+        "adult_without_username": 10,
+        "minor": 10,
+        "no_birth_date": 10,
     }

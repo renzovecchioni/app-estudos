@@ -18,4 +18,6 @@ CHANNEL_ROUTES: list[ChannelRoute] = [
     ("GET", "/channels/{channel_id}/members", None),
     ("PUT", "/channels/{channel_id}/members/{user_id}", None),
     ("DELETE", "/channels/{channel_id}/members/{user_id}", None),
+    ("GET", "/channels/{channel_id}/messages", None),
+    ("POST", "/channels/{channel_id}/messages", {"body": "oi"}),
 ]

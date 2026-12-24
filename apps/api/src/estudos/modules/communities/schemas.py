@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from estudos.core.text import fold_search, no_control_chars
+from estudos.modules.communities import policy
 
 Category = Literal[
     "enem", "vestibular", "concurso", "faculdade", "escola", "idiomas", "tecnologia", "outro"
@@ -294,3 +295,93 @@ class MemberPage(BaseModel):
 
 class RequestOut(CommunityPerson):
     requested_at: datetime
+
+
+# --- mensagens ----------------------------------------------------------------------------
+
+
+class MessageIn(BaseModel):
+    """Texto puro, anexos ou questao: ao menos um dos tres. Texto so de espacos e o mesmo que
+    nenhum."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    body: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, max_length=policy.BODY_MAX),
+            AfterValidator(no_control_chars),
+        ]
+        | None
+    ) = None
+    attachment_file_ids: list[UUID] = Field(default=[], max_length=policy.MAX_ATTACHMENTS)
+    reply_to_id: UUID | None = None
+    question_id: UUID | None = None
+
+    @field_validator("attachment_file_ids")
+    @classmethod
+    def _distinct_files(cls, ids: list[UUID]) -> list[UUID]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("o mesmo arquivo foi enviado mais de uma vez")
+        return ids
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> Self:
+        self.body = self.body or None
+        if not (self.body or self.attachment_file_ids or self.question_id):
+            raise ValueError("escreva um texto, anexe um arquivo ou escolha uma questao")
+        return self
+
+
+class MessageAttachmentOut(BaseModel):
+    file_id: UUID
+    mime: str
+    position: int
+
+
+class ReplyOut(BaseModel):
+    id: UUID
+    author_username: str | None
+    excerpt: str | None  # comeco do texto; `null` se a mensagem nao tem texto
+
+
+class ReplyUnavailable(BaseModel):
+    """O alvo existe, mas o visitante nao o le (apagado, oculto, de bloqueado...)."""
+
+    unavailable: Literal[True] = True
+
+
+class MessageQuestion(BaseModel):
+    """Questao do catalogo. Nunca leva alternativas, gabarito nem solucao."""
+
+    id: UUID
+    statement: str
+    subject_name: str
+
+
+class MentionOut(BaseModel):
+    user_id: UUID
+    username: str
+
+
+class MessageOut(BaseModel):
+    id: UUID
+    channel_id: UUID
+    author: CommunityPerson
+    body: str | None
+    created_at: datetime
+    attachments: list[MessageAttachmentOut]
+    reply_to: ReplyOut | ReplyUnavailable | None
+    question: MessageQuestion | None
+    mentions: list[MentionOut]
+    mentions_me: bool
+    reactions: dict[str, int]
+    my_reactions: list[str]
+    status: Literal["ok", "em_analise"]  # `em_analise` so chega ao autor
+
+
+class MessagePage(BaseModel):
+    """Da mais nova a mais antiga."""
+
+    items: list[MessageOut]
+    next_cursor: str | None

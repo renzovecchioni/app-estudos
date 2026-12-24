@@ -14,6 +14,8 @@ Ordem das travas, unica em todo o modulo (sem deadlock):
 4. as linhas dos admins ativos, por `user_id`;
 5. a linha do alvo;
 6. as linhas de `invitations` do usuario da trava 1.
+Enviar mensagem nao trava a comunidade: trava os arquivos anexados (antes de tudo), as pessoas do
+item 2 e so entao, compartilhada, a propria linha de `community_members` (item 5).
 Toda permissao e relida DEPOIS das travas: quem foi rebaixado enquanto esperava nao age mais.
 """
 
@@ -298,7 +300,7 @@ async def leave(session: AsyncSession, viewer: User, community_id: UUID) -> None
 # --- listas -------------------------------------------------------------------------------
 
 
-def _person_fields(viewer: User, user: User) -> dict:
+def person_fields(viewer: User, user: User) -> dict:
     """O que se mostra de alguem. A foto segue a regra do perfil (bloqueados ja sairam)."""
     show_avatar = user.id == viewer.id or (
         can_participate(user.birth_date, user.username) and user.profile_visibility != "private"
@@ -332,7 +334,7 @@ async def list_members(
     page = rows[:PAGE_SIZE]
     return MemberPage(
         items=[
-            MemberOut(**_person_fields(viewer, user), role=role, joined_at=joined_at)
+            MemberOut(**person_fields(viewer, user), role=role, joined_at=joined_at)
             for user, role, joined_at in page
         ],
         next_cursor=(
@@ -368,7 +370,7 @@ async def list_requests(session: AsyncSession, actor: User, community_id: UUID) 
     if hidden := await blocked_ids(session, actor.id):
         query = query.where(User.id.not_in(hidden))
     return [
-        RequestOut(**_person_fields(actor, user), requested_at=requested_at)
+        RequestOut(**person_fields(actor, user), requested_at=requested_at)
         for user, requested_at in await session.execute(query)
     ]
 
