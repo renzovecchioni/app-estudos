@@ -275,6 +275,21 @@ describe("Post: comentar", () => {
     expect(calls("POST", "/posts/p1/comments")[0][1].body).toEqual({ body: "Valeu", parent_id: "t1" });
   });
 
+  test("responder a uma resposta sob um comentário removido usa o id da resposta como pai", async () => {
+    serve({
+      comments: pageOf([thread("t1", null, [comment("r1", DANI)], { body: null, status: "removido" })]),
+      routes: { "POST /posts/p1/comments": comment("t9", ANA) },
+    });
+    await renderScreen(<PostScreen />);
+    await screen.findByText("Comentário removido");
+    await fireEvent.press(within(commentBox("r1")).getByRole("button", { name: /Responder/ }));
+    await fireEvent.changeText(screen.getByLabelText("Escreva um comentário"), "Valeu");
+    await fireEvent.press(screen.getByRole("button", { name: "Enviar resposta" }));
+    await waitFor(() => expect(calls("POST", "/posts/p1/comments")).toHaveLength(1));
+    // o servidor só aceita pai legível: o topo removido seria recusado (422)
+    expect(calls("POST", "/posts/p1/comments")[0][1].body).toEqual({ body: "Valeu", parent_id: "r1" });
+  });
+
   test("cancelar a resposta volta ao comentário de topo", async () => {
     serve({ comments: pageOf([thread("t1", CAIO)]), routes: { "POST /posts/p1/comments": comment("t9", ANA) } });
     await renderScreen(<PostScreen />);

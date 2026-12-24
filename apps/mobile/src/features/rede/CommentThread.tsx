@@ -48,7 +48,11 @@ function MarkBadge({ mark }: { mark: CommentMark }) {
   );
 }
 
-function CommentRow({ comment, ctx }: { comment: CommentOut; ctx: CommentContext }) {
+/**
+ * `topRemoved`: o comentário de topo foi apagado. O servidor só aceita como pai um comentário legível;
+ * responder à resposta (legível) segue sob o topo removido, então o alvo é a própria resposta.
+ */
+function CommentRow({ comment, ctx, topRemoved = false }: { comment: CommentOut; ctx: CommentContext; topRemoved?: boolean }) {
   const [armed, setArmed] = useState(false);
   const author = comment.author;
   const name = author ? authorName(author) : "Usuário";
@@ -72,7 +76,7 @@ function CommentRow({ comment, ctx }: { comment: CommentOut; ctx: CommentContext
           <Chip
             label="Responder"
             accessibilityLabel={label("Responder")}
-            onPress={() => ctx.onReply({ parentId: comment.parent_id ?? comment.id, name })}
+            onPress={() => ctx.onReply({ parentId: topRemoved ? comment.id : (comment.parent_id ?? comment.id), name })}
           />
         ) : null}
         {canMark ? (
@@ -137,7 +141,7 @@ export function CommentThreadItem({ thread, ctx }: { thread: CommentThread; ctx:
       {replies.length > 0 ? (
         <View style={[styles.replies, { borderLeftColor: colors.border }]}>
           {replies.map((reply) => (
-            <CommentRow key={reply.id} comment={reply} ctx={ctx} />
+            <CommentRow key={reply.id} comment={reply} ctx={ctx} topRemoved={removed} />
           ))}
         </View>
       ) : null}
