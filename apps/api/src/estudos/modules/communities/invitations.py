@@ -80,6 +80,9 @@ async def invite(
 ) -> Invitation:
     """Convida, ou devolve o convite pendente que ja existe (mesmo feito por outra pessoa).
 
+    Se o existente nao pode mais ser aceito (quem convidou perdeu o poder ou tem bloqueio com o
+    alvo), ele e revogado e `actor` passa a ser quem convida.
+
     Quem nao modera recebe 403 antes de qualquer consulta sobre o alvo. Todo alvo que nao pode
     ser convidado (inexistente, nome malformado, bloqueado, ja membro, banido, menor em publica)
     recebe o mesmo 404 de uma comunidade que `actor` nao ve.
@@ -104,7 +107,11 @@ async def invite(
     )
     existing = await session.scalar(pending.where(Invitation.invitee_id == target.id))
     if existing is not None:
-        return existing
+        if await _is_answerable(session, target, existing.id):
+            return existing
+        existing.status = "revoked"
+        existing.responded_at = clock.utcnow()
+        await session.flush()  # antes do INSERT: so um pendente por convidado (indice unico)
     total = await session.scalar(select(func.count()).select_from(pending.subquery()))
     if total >= policy.MAX_PENDING_INVITES:
         raise HTTPException(
@@ -123,19 +130,42 @@ async def _answerable(session: AsyncSession, viewer: User) -> ColumnElement[bool
     """Condicao sobre `Invitation` + `Community`: convites que `viewer` ve e pode responder.
 
     Definicao unica da lista e da resposta. Fora: comunidade apagada, quem ja e membro ou foi
-    banido, bloqueio com quem convidou e publica para quem nao participa da rede (menor).
+    banido, bloqueio com quem convidou, publica para quem nao participa da rede (menor) e convite
+    de quem nao e mais moderador ou admin ativo (volta a valer se a pessoa recuperar o papel).
     """
     hidden = await blocked_ids(session, viewer.id)
+    inviter_moderates = (
+        select(CommunityMember.user_id)
+        .where(
+            CommunityMember.community_id == Invitation.community_id,
+            CommunityMember.user_id == Invitation.inviter_id,
+            CommunityMember.status == "active",
+            CommunityMember.role.in_(("admin", "moderator")),  # `policy.can_moderate`
+        )
+        .correlate(Invitation)
+        .exists()
+    )
     return and_(
         Invitation.invitee_id == viewer.id,
         Invitation.status == "pending",
         Community.deleted_at.is_(None),
         ~membership_is(viewer, "active", "banned"),
+        inviter_moderates,
         Invitation.inviter_id.not_in(hidden) if hidden else true(),
         true()
         if can_participate(viewer.birth_date, viewer.username)
         else Community.visibility == "private",
     )
+
+
+async def _is_answerable(session: AsyncSession, viewer: User, invitation_id: UUID) -> bool:
+    """So vale ate o commit com a comunidade travada (papel e banimento mudam sob essa trava)."""
+    found = await session.scalar(
+        select(Invitation.id)
+        .join(Community, Community.id == Invitation.community_id)
+        .where(Invitation.id == invitation_id, await _answerable(session, viewer))
+    )
+    return found is not None
 
 
 async def list_mine(session: AsyncSession, viewer: User) -> list[InvitationOut]:
@@ -182,12 +212,7 @@ async def respond(
     if invitation.status != "pending":
         raise HTTPException(status.HTTP_409_CONFLICT, "Este convite ja foi respondido")
     await _lock_community(session, invitation.community_id)
-    allowed = await session.scalar(
-        select(Invitation.id)
-        .join(Community, Community.id == Invitation.community_id)
-        .where(Invitation.id == invitation_id, await _answerable(session, viewer))
-    )
-    if allowed is None:
+    if not await _is_answerable(session, viewer, invitation_id):
         raise _not_found()
     if accept:
         # Marca o convite como aceito, como em qualquer outra forma de entrar.

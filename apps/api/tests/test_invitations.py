@@ -29,8 +29,10 @@ from tests.test_community_members import (
     fill_members,
     fill_users,
     join,
+    leave,
     remove,
     rows,
+    set_role,
     unban,
     users,
     wait_until_blocked,
@@ -332,6 +334,109 @@ async def test_losing_username_hides_public_invite_only(client):
     assert [x["id"] for x in await inbox(client, bia)] == [j]
     assert (await respond(client, bia, i)).json() == GONE
     assert (await respond(client, bia, j)).status_code == 200
+
+
+# --- quem convidou perdeu o poder ou foi bloqueado --------------------------------------------
+
+
+async def status_of(invitation_id) -> str:
+    async with SessionLocal() as s:
+        return (await s.get(Invitation, UUID(invitation_id))).status
+
+
+async def _private_with_mods(client):
+    """Privada de ana com dois moderadores; bia e a convidada."""
+    ana, m1, m2, bia = await users(client, "ana", "mod1", "mod2", "bia")
+    c = await created(client, ana, visibility="private")
+    for mod in (m1, m2):
+        await set_member(c["id"], mod, role="moderator")
+    return ana, m1, m2, bia, c["id"]
+
+
+async def _lose_power(client, how, admin, mod, cid):
+    r = await {
+        "demoted": lambda: set_role(client, admin, cid, mod, "member"),
+        "removed": lambda: remove(client, admin, cid, mod),
+        "banned": lambda: ban(client, admin, cid, mod),
+        "left": lambda: leave(client, mod, cid),
+    }[how]()
+    assert r.status_code == 200, r.text
+
+
+LOSSES = ["demoted", "removed", "banned", "left"]
+
+
+@pytest.mark.parametrize("by_invitee", [True, False])
+async def test_new_invite_replaces_the_one_of_a_blocked_inviter(client, by_invitee):
+    ana, m1, m2, bia, cid = await _private_with_mods(client)
+    old = await invited(client, m1, cid, "bia")
+    await (block(client, bia, m1) if by_invitee else block(client, m1, bia))
+    new = await invited(client, m2, cid, "bia")
+    assert new != old and await status_of(old) == "revoked"
+    assert [(x["id"], x["inviter_username"]) for x in await inbox(client, bia)] == [(new, "mod2")]
+    assert (await respond(client, bia, old)).json() == GONE
+    assert (await respond(client, bia, new)).status_code == 200
+    assert (await rows(cid))[bia["id"]] == ("active", "member")
+
+
+@pytest.mark.parametrize("how", LOSSES)
+async def test_invite_is_worthless_when_the_inviter_loses_power(client, how):
+    ana, m1, _, bia, cid = await _private_with_mods(client)
+    i = await invited(client, m1, cid, "bia")
+    await _lose_power(client, how, ana, m1, cid)
+    await _assert_unavailable(client, bia, i)
+    assert bia["id"] not in await rows(cid)
+
+
+@pytest.mark.parametrize("how", LOSSES)
+async def test_new_invite_replaces_the_one_of_a_powerless_inviter(client, how):
+    ana, m1, m2, bia, cid = await _private_with_mods(client)
+    old = await invited(client, m1, cid, "bia")
+    await _lose_power(client, how, ana, m1, cid)
+    new = await invited(client, m2, cid, "bia")
+    assert new != old and await status_of(old) == "revoked"
+    assert await invited(client, ana, cid, "bia") == new  # valido: repetir nao duplica
+    assert await statuses(cid) == ["pending", "revoked"]
+    assert (await respond(client, bia, new)).status_code == 200
+
+
+async def test_invite_is_valid_again_when_the_inviter_is_promoted_back(client):
+    ana, m1, _, bia, cid = await _private_with_mods(client)
+    i = await invited(client, m1, cid, "bia")
+    await _lose_power(client, "demoted", ana, m1, cid)
+    await _assert_unavailable(client, bia, i)
+    assert (await set_role(client, ana, cid, m1, "moderator")).status_code == 200
+    assert [x["id"] for x in await inbox(client, bia)] == [i]
+    assert (await respond(client, bia, i)).status_code == 200
+
+
+@pytest.mark.parametrize("by", ["inviter", "admin"])
+@pytest.mark.parametrize("how", LOSSES)
+async def test_stale_invite_can_still_be_revoked(client, how, by):
+    ana, m1, _, _, cid = await _private_with_mods(client)
+    i = await invited(client, m1, cid, "bia")
+    await _lose_power(client, how, ana, m1, cid)
+    assert (await revoke(client, m1 if by == "inviter" else ana, i)).status_code == 204
+    assert await status_of(i) == "revoked"
+
+
+async def test_three_simultaneous_invites_replace_a_stale_one_once(client, slow_commit):  # noqa: F811
+    ana, m1, m2, _, cid = await _private_with_mods(client)
+    old = await invited(client, m1, cid, "bia")
+    await _lose_power(client, "demoted", ana, m1, cid)
+    results = await asyncio.gather(*[invite(client, m2, cid, "bia") for _ in range(3)])
+    assert [r.status_code for r in results] == [200] * 3, [r.text for r in results]
+    [new] = {r.json()["id"] for r in results}
+    assert new != old and await statuses(cid) == ["pending", "revoked"]
+
+
+async def test_replacing_a_stale_invite_at_the_limit(client):
+    """Trocar um convite velho nao gasta vaga: vale mesmo com a fila cheia."""
+    ana, m1, m2, _, cid = await _private_with_mods(client)
+    await _fill_invitations(cid, ana, 99)
+    old = await invited(client, m1, cid, "bia")
+    await _lose_power(client, "demoted", ana, m1, cid)
+    assert await invited(client, m2, cid, "bia") != old
 
 
 # --- revogar e isolamento ---------------------------------------------------------------------
