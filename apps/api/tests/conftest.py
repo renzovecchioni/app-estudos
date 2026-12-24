@@ -1,10 +1,14 @@
 import os
 import tempfile
 
+from tests.dbguard import assert_safe_test_database
+
 # Precisa vir antes de importar a aplicacao (settings sao lidas na importacao).
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://estudos@127.0.0.1:5434/estudos_test"
 )
+# Antes de importar a aplicacao e de qualquer conexao: as fixtures apagam o schema deste banco.
+assert_safe_test_database(os.environ["DATABASE_URL"])
 os.environ.setdefault("JWT_SECRET", "segredo-somente-para-testes-0123456789")
 # Uploads dos testes nunca vao para o `.storage/` de desenvolvimento.
 os.environ["STORAGE_LOCAL_DIR"] = tempfile.mkdtemp(prefix="estudos-test-storage-")
