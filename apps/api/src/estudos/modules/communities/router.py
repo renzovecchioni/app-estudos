@@ -7,21 +7,27 @@ from pydantic import AfterValidator
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.core.text import no_nul
-from estudos.modules.communities import members, service
+from estudos.modules.communities import invitations, members, service
 from estudos.modules.communities.schemas import (
+    BanOut,
     CommunityDetail,
     CommunityIn,
     CommunityOut,
     CommunityPage,
     CommunityUpdate,
+    InvitationAnswer,
+    InvitationIn,
+    InvitationOut,
     MemberPage,
     MembershipOut,
     RequestAnswer,
     RequestOut,
     RoleIn,
+    SentInvitationOut,
 )
 
 router = APIRouter(prefix="/communities", tags=["communities"])
+invitations_router = APIRouter(prefix="/invitations", tags=["communities"])
 
 # Uma cota so para entrar, pedir e responder pedidos.
 _join_limit = Depends(rate_limit("join", 20, 60))
@@ -132,6 +138,11 @@ async def remove_member(community_id: UUID, user_id: UUID, user: CurrentUser, se
     return members.membership_out(None)
 
 
+@router.get("/{community_id}/bans", response_model=list[BanOut])
+async def list_bans(community_id: UUID, user: CurrentUser, session: SessionDep):
+    return await members.list_bans(session, user, community_id)
+
+
 @router.put("/{community_id}/bans/{user_id}", response_model=MembershipOut)
 async def ban_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
     return members.membership_out(await members.ban(session, user, community_id, user_id))
@@ -141,3 +152,43 @@ async def ban_member(community_id: UUID, user_id: UUID, user: CurrentUser, sessi
 async def unban_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
     await members.unban(session, user, community_id, user_id)
     return members.membership_out(None)
+
+
+# --- convites -------------------------------------------------------------------------------
+
+
+@router.post(
+    "/{community_id}/invitations",
+    response_model=SentInvitationOut,
+    dependencies=[Depends(rate_limit("invite", 20, 60))],
+)
+async def invite_to_community(
+    community_id: UUID, body: InvitationIn, user: CurrentUser, session: SessionDep
+):
+    invitation = await invitations.invite(session, user, community_id, body.username)
+    return SentInvitationOut(
+        id=invitation.id,
+        community_id=invitation.community_id,
+        username=body.username.strip().lower(),
+        created_at=invitation.created_at,
+    )
+
+
+@invitations_router.get("", response_model=list[InvitationOut])
+async def list_invitations(user: CurrentUser, session: SessionDep):
+    """So os convites pendentes que eu recebi."""
+    return await invitations.list_mine(session, user)
+
+
+@invitations_router.put("/{invitation_id}", response_model=MembershipOut)
+async def answer_invitation(
+    invitation_id: UUID, body: InvitationAnswer, user: CurrentUser, session: SessionDep
+):
+    return members.membership_out(
+        await invitations.respond(session, user, invitation_id, body.accept)
+    )
+
+
+@invitations_router.delete("/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_invitation(invitation_id: UUID, user: CurrentUser, session: SessionDep):
+    await invitations.revoke(session, user, invitation_id)

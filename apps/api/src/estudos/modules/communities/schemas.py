@@ -149,6 +149,47 @@ class CommunityPerson(BaseModel):
     avatar_file_id: UUID | None  # so quando o visitante pode ver a foto
 
 
+class BanOut(BaseModel):
+    """So o que identifica a pessoa para desbanir."""
+
+    id: UUID
+    username: str | None
+    display_name: str | None
+
+
+class InvitationIn(BaseModel):
+    """O formato do `username` nao e validado aqui: malformado da o mesmo 404 de inexistente."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str
+
+
+class SentInvitationOut(BaseModel):
+    """Para quem convida. O convite pode ter sido feito antes por outro moderador."""
+
+    id: UUID
+    community_id: UUID
+    username: str  # do convidado
+    created_at: datetime
+
+
+class InvitationOut(BaseModel):
+    """Para o convidado, que ainda nao ve a comunidade: so o nome dela e quem convidou."""
+
+    id: UUID
+    community_id: UUID
+    community_name: str
+    inviter_username: str | None  # quem convidou pode ter apagado o proprio `username`
+    created_at: datetime
+
+
+class InvitationAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accept: bool
+
+
 class MemberOut(CommunityPerson):
     role: Role
     joined_at: datetime

@@ -23,8 +23,10 @@ COMMUNITY_ROUTES: list[CommunityRoute] = [
     ("PUT", "/communities/{community_id}/requests/{user_id}", {"accept": True}),
     ("PUT", "/communities/{community_id}/members/{user_id}/role", {"role": "admin"}),
     ("DELETE", "/communities/{community_id}/members/{user_id}", None),
+    ("GET", "/communities/{community_id}/bans", None),
     ("PUT", "/communities/{community_id}/bans/{user_id}", None),
     ("DELETE", "/communities/{community_id}/bans/{user_id}", None),
+    ("POST", "/communities/{community_id}/invitations", {"username": "ana"}),
     ("GET", "/files/{file_id}/link", None),
 ]
 

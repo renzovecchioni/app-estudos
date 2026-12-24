@@ -4,10 +4,12 @@ Quem sai, e removido, recusado ou desbanido fica SEM linha em `community_members
 conserva a sua. Papel vale so em vinculo ativo (`visibility.active_role`).
 
 Ordem das travas, unica em todo o modulo (sem deadlock):
-1. `lock_user_communities` de quem ganha ou perde vinculos por conta propria;
+1. `lock_user_communities` de quem ganha ou perde vinculos por conta propria, ou do CONVIDADO
+   (nunca de quem convida) em tudo o que cria, responde ou revoga um convite;
 2. a linha da comunidade;
 3. as linhas dos admins ativos, por `user_id`;
-4. a linha do alvo.
+4. a linha do alvo;
+5. as linhas de `invitations` do usuario da trava 1.
 Toda permissao e relida DEPOIS das travas: quem foi rebaixado enquanto esperava nao age mais.
 """
 
@@ -27,6 +29,7 @@ from estudos.modules.communities.models import (
     Invitation,
 )
 from estudos.modules.communities.schemas import (
+    BanOut,
     MemberOut,
     MemberPage,
     MembershipOut,
@@ -56,6 +59,7 @@ from estudos.modules.users.policy import is_restricted_minor
 
 PAGE_SIZE = 20
 REQUESTS_LIMIT = 100  # a fila mostra os mais antigos; responder abre lugar para os seguintes
+BANS_LIMIT = 100
 LAST_ADMIN = "Transfira a administracao ou apague a comunidade"
 MEMBER_NOT_FOUND = "Membro nao encontrado"
 REQUEST_NOT_FOUND = "Pedido nao encontrado"
@@ -142,6 +146,8 @@ async def activate_member(
     Toma a trava por usuario e rele a data de nascimento depois dela: quem esta virando menor
     em `PATCH /me` nao entra em publica. Banido, comunidade apagada e quem nao pode participar
     da publica recebem 404; o teto de participacoes, 409. Quem ja e ativo mantem o papel.
+    Entrar, por qualquer caminho, encerra o convite pendente: senao quem fosse removido depois
+    voltaria sozinho com ele.
 
     Quem chama ja conferiu a permissao e, se travar a comunidade, chamou
     `lock_user_communities` ANTES (ver a ordem no topo do modulo).
@@ -171,6 +177,15 @@ async def activate_member(
     membership.status = "active"
     membership.created_at = clock.utcnow()  # membro desde a entrada, nao desde o pedido
     await session.flush()
+    await session.execute(
+        update(Invitation)
+        .where(
+            Invitation.community_id == community_id,
+            Invitation.invitee_id == user_id,
+            Invitation.status == "pending",
+        )
+        .values(status="accepted", responded_at=clock.utcnow())
+    )
     return membership
 
 
@@ -321,15 +336,19 @@ async def list_members(
     )
 
 
-async def _require_moderator(session: AsyncSession, actor: User, community_id: UUID) -> None:
-    _, membership = await get_visible_community(session, actor, community_id)
+async def require_moderator(
+    session: AsyncSession, actor: User, community_id: UUID
+) -> tuple[Community, CommunityMember]:
+    """A comunidade e o vinculo de `actor`. 404 se ele nao a ve; 403 se nao a modera."""
+    community, membership = await get_visible_community(session, actor, community_id)
     if not policy.can_moderate(role=active_role(membership)):
         raise _forbidden("So a moderacao da comunidade pode fazer isso")
+    return community, membership
 
 
 async def list_requests(session: AsyncSession, actor: User, community_id: UUID) -> list[RequestOut]:
     """Os `REQUESTS_LIMIT` pedidos mais antigos que `actor` pode responder."""
-    await _require_moderator(session, actor, community_id)
+    await require_moderator(session, actor, community_id)
     query = (
         select(User, CommunityMember.created_at)
         .join(CommunityMember, CommunityMember.user_id == User.id)
@@ -349,6 +368,22 @@ async def list_requests(session: AsyncSession, actor: User, community_id: UUID) 
     ]
 
 
+async def list_bans(session: AsyncSession, actor: User, community_id: UUID) -> list[BanOut]:
+    """Os `BANS_LIMIT` banidos de vinculo mais antigo (a data do banimento nao e guardada).
+
+    Inclui quem tem bloqueio com `actor`: a moderacao precisa ver todos para poder desbanir.
+    """
+    await require_moderator(session, actor, community_id)
+    found = await session.scalars(
+        select(User)
+        .join(CommunityMember, CommunityMember.user_id == User.id)
+        .where(CommunityMember.community_id == community_id, CommunityMember.status == "banned")
+        .order_by(CommunityMember.created_at, User.id)
+        .limit(BANS_LIMIT)
+    )
+    return [BanOut(id=u.id, username=u.username, display_name=u.display_name) for u in found]
+
+
 async def answer_request(
     session: AsyncSession, actor: User, community_id: UUID, user_id: UUID, accept: bool
 ) -> CommunityMember | None:
@@ -358,10 +393,10 @@ async def answer_request(
     mais da rede: o mesmo 404.
     """
     # Primeiro sem trava: quem nao modera nao pode segurar a trava de outra pessoa.
-    await _require_moderator(session, actor, community_id)
+    await require_moderator(session, actor, community_id)
     await lock_user_communities(session, user_id)
     await lock_visible_community(session, actor, community_id)
-    await _require_moderator(session, actor, community_id)
+    await require_moderator(session, actor, community_id)
     target = await _lock_membership(session, community_id, user_id)
     if target is None or await is_blocked_between(session, actor.id, user_id):
         raise _not_found(REQUEST_NOT_FOUND)
@@ -509,15 +544,6 @@ async def leave_public_communities(session: AsyncSession, user: User) -> None:
     Quem chama ja tomou `lock_user_communities` ANTES de gravar qualquer coisa do usuario.
     """
     public = select(Community.id).where(Community.visibility == "public")
-    await session.execute(
-        update(Invitation)
-        .where(
-            Invitation.invitee_id == user.id,
-            Invitation.status == "pending",
-            Invitation.community_id.in_(public),
-        )
-        .values(status="revoked", responded_at=clock.utcnow())
-    )
     community_ids = await session.scalars(
         select(CommunityMember.community_id)
         .where(
@@ -546,3 +572,13 @@ async def leave_public_communities(session: AsyncSession, user: User) -> None:
             and not await _has_other_admin(session, community_id, user.id)
         ):
             await _hand_over(session, community)
+    # Por ultimo, na ordem das travas. Nenhum convite novo surge: exigiria a trava do usuario.
+    await session.execute(
+        update(Invitation)
+        .where(
+            Invitation.invitee_id == user.id,
+            Invitation.status == "pending",
+            Invitation.community_id.in_(public),
+        )
+        .values(status="revoked", responded_at=clock.utcnow())
+    )
