@@ -13,6 +13,18 @@ def no_nul(value: str) -> str:
     return value
 
 
+def no_control_chars(value: str) -> str:
+    """Texto puro, gravado sem nenhuma mudanca; caractere de controle (fora \\n e \\t) e 422.
+
+    Recusar (em vez de limpar) mantem a regra "gravado exatamente como enviado" e impede que
+    sequencias de escape cheguem ao terminal do operador.
+    """
+    for ch in value:
+        if ch not in "\n\t" and unicodedata.category(ch) == "Cc":
+            raise ValueError("texto com caractere de controle")
+    return value
+
+
 # Texto do usuario e sempre texto puro: nada de HTML/Markdown e nenhum tratamento alem disto.
 PlainText = Annotated[str, AfterValidator(no_nul)]
 
@@ -21,3 +33,13 @@ def normalize_search(text: str) -> str:
     """Sem acentos, sem caixa e sem espacos nas pontas (busca tolerante a digitacao)."""
     decomposed = unicodedata.normalize("NFKD", text)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold().strip()
+
+
+LIKE_ESCAPE = "\\"
+
+
+def escape_like(term: str) -> str:
+    """`%`, `_` e `\\` do termo valem como texto no LIKE (use com `escape=LIKE_ESCAPE`)."""
+    for special in (LIKE_ESCAPE, "%", "_"):
+        term = term.replace(special, LIKE_ESCAPE + special)
+    return term

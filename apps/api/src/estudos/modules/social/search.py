@@ -18,7 +18,7 @@ import re
 from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from estudos.core.text import normalize_search
+from estudos.core.text import LIKE_ESCAPE, escape_like, normalize_search
 from estudos.modules.profiles.service import blocked_ids, participant_filter
 from estudos.modules.questions.models import Question
 from estudos.modules.social.models import Post
@@ -40,7 +40,6 @@ MIN_QUERY = 2
 MAX_QUERY = 80
 PER_TYPE = 10
 EXCERPT_MAX = 160
-ESCAPE = "\\"
 _BLANKS = re.compile(r"\s+")
 
 
@@ -55,21 +54,16 @@ def clean_query(raw: str) -> str | None:
     return term if MIN_QUERY <= len(term) <= MAX_QUERY else None
 
 
-def _escape(term: str) -> str:
-    """`%`, `_` e `\\` do termo valem como texto no LIKE."""
-    return term.replace(ESCAPE, ESCAPE * 2).replace("%", ESCAPE + "%").replace("_", ESCAPE + "_")
-
-
 def _folded(column: ColumnElement[str]) -> ColumnElement[str]:
     return func.unaccent(func.lower(column))
 
 
 def _contains(column: ColumnElement[str], term: str) -> ColumnElement[bool]:
-    return column.like(f"%{_escape(term)}%", escape=ESCAPE)
+    return column.like(f"%{escape_like(term)}%", escape=LIKE_ESCAPE)
 
 
 def _starts_with(column: ColumnElement[str], term: str) -> ColumnElement[bool]:
-    return column.like(f"{_escape(term)}%", escape=ESCAPE)
+    return column.like(f"{escape_like(term)}%", escape=LIKE_ESCAPE)
 
 
 def _prefix_first(column: ColumnElement[str], term: str):
@@ -87,7 +81,7 @@ async def search_users(session: AsyncSession, viewer: User, term: str) -> list[U
             User.profile_visibility.in_(("public", "followers")),
             User.id != viewer.id,
             User.id.not_in(await blocked_ids(session, viewer.id)),
-            User.search_text.ilike(f"%{_escape(term)}%", escape=ESCAPE),
+            User.search_text.ilike(f"%{escape_like(term)}%", escape=LIKE_ESCAPE),
         )
         .order_by(
             _prefix_first(User.username, term),
@@ -106,7 +100,7 @@ async def search_posts(session: AsyncSession, viewer: User, term: str) -> list[P
     query = (
         select(Post)
         .where(
-            Post.search_text.ilike(f"%{_escape(term)}%", escape=ESCAPE),
+            Post.search_text.ilike(f"%{escape_like(term)}%", escape=LIKE_ESCAPE),
             visible_posts(viewer),
         )
         .order_by(Post.created_at.desc(), Post.id.desc())
