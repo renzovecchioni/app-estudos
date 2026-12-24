@@ -65,10 +65,11 @@ function serve(listFails: boolean) {
   });
 }
 
-// Só as chamadas FILTRADAS de console.error são examinadas: o resto continua sendo registrado.
+// O spy NÃO substitui o console.error (chama o original e só registra): nada fica escondido.
 let consoleError: jest.SpyInstance;
-const onLayoutWarnings = () =>
-  consoleError.mock.calls.filter((call) => call.map(String).join(" ").includes("onLayout"));
+const isOnLayout = (call: unknown[]) => call.map(String).join(" ").includes("onLayout");
+const onLayoutWarnings = () => consoleError.mock.calls.filter(isOnLayout);
+const otherErrors = () => consoleError.mock.calls.filter((call) => !isOnLayout(call));
 // A lista é um componente de classe: guardamos os props da última renderização.
 let lastListProps: FlatListProps<unknown>;
 beforeEach(() => {
@@ -78,7 +79,7 @@ beforeEach(() => {
     lastListProps = this.props;
     return render.call(this);
   });
-  consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+  consoleError = jest.spyOn(console, "error");
 });
 afterEach(() => {
   consoleError.mockRestore();
@@ -112,6 +113,7 @@ describe("ListEmptyComponent da PostList não é um Fragment (clone do react-nat
     else await screen.findAllByText(/./);
     await renderLikeWeb();
     expect(onLayoutWarnings()).toHaveLength(0);
+    expect(otherErrors()).toEqual([]);
   });
 
   test("feed carregando (indicador)", async () => {
@@ -120,5 +122,6 @@ describe("ListEmptyComponent da PostList não é um Fragment (clone do react-nat
     expect(await screen.findByLabelText("Carregando publicações")).toBeTruthy();
     await renderLikeWeb();
     expect(onLayoutWarnings()).toHaveLength(0);
+    expect(otherErrors()).toEqual([]);
   });
 });
