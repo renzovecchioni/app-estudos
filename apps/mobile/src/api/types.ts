@@ -188,7 +188,7 @@ export type Me = {
 };
 
 export type ProfilePatch = Partial<
-  Pick<Me, "username" | "display_name" | "bio" | "birth_date" | "timezone">
+  Pick<Me, "username" | "display_name" | "bio" | "birth_date" | "timezone" | "profile_visibility" | "interests">
 >;
 
 export type Exam = {

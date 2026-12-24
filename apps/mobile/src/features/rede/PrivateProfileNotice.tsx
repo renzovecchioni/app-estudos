@@ -14,8 +14,8 @@ export const PRIVATE_PROFILE_TEXT = "Seu perfil é privado. Para publicar, deixe
 
 /**
  * Aviso para quem pode participar (comentar, seguir) mas não publicar. Fica separado do
- * `RestrictedBanner`, que cobre quem não pode nem participar. O controle de visibilidade do
- * perfil ainda não existe em Editar perfil (chega na Task 18).
+ * `RestrictedBanner`, que cobre quem não pode nem participar. "Editar perfil" leva ao seletor de
+ * visibilidade (Privado, Só seguidores, Público).
  */
 export function PrivateProfileNotice() {
   const router = useRouter();

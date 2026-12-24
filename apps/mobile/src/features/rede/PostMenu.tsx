@@ -2,7 +2,7 @@ import { Ellipsis } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
-import { socialErrorMessage, useBlock, useDeletePost } from "@/api/social";
+import { socialErrorMessage, useDeletePost } from "@/api/social";
 import type { PostOut } from "@/api/types";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/ErrorState";
@@ -11,6 +11,7 @@ import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
 import { authorName } from "./AuthorLine";
+import { BlockPanel } from "./BlockPanel";
 import { ReportForm } from "./ReportForm";
 import { Sheet } from "./Sheet";
 
@@ -28,29 +29,18 @@ type Props = {
 export function PostMenu({ post, isOwn, onLeave }: Props) {
   const { colors } = useTheme();
   const [panel, setPanel] = useState<Panel>("closed");
-  const block = useBlock();
   const remove = useDeletePost();
   const handle = post.author.username ? `@${post.author.username}` : authorName(post.author);
 
   const close = () => {
     setPanel("closed");
-    block.reset();
     remove.reset();
   };
   const show = (next: Panel) => {
-    block.reset();
     remove.reset();
     setPanel(next);
   };
 
-  function confirmBlock() {
-    block.mutate(post.author.id, {
-      onSuccess: () => {
-        close();
-        onLeave();
-      },
-    });
-  }
   function confirmDelete() {
     remove.mutate(post.id, {
       onSuccess: () => {
@@ -89,15 +79,15 @@ export function PostMenu({ post, isOwn, onLeave }: Props) {
         ) : null}
         {panel === "report" ? <ReportForm targetType="post" targetId={post.id} onClose={close} /> : null}
         {panel === "block" ? (
-          <View style={styles.box}>
-            <Text variant="heading" accessibilityRole="header">{`Bloquear ${handle}?`}</Text>
-            <Text>
-              Vocês deixam de ver as publicações e os comentários um do outro. Você pode desbloquear depois.
-            </Text>
-            <ErrorText>{block.isError ? socialErrorMessage(block.error) : null}</ErrorText>
-            <Button label="Confirmar bloqueio" disabled={block.isPending} onPress={confirmBlock} />
-            <Button label="Cancelar" variant="ghost" onPress={close} />
-          </View>
+          <BlockPanel
+            userId={post.author.id}
+            handle={handle}
+            onCancel={close}
+            onBlocked={() => {
+              close();
+              onLeave();
+            }}
+          />
         ) : null}
         {panel === "delete" ? (
           <View style={styles.box}>

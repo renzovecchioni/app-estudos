@@ -35,10 +35,25 @@ export function useUpdateProfile() {
     mutationFn: (patch: ProfilePatch) => api<Me>("/me", { method: "PATCH", body: patch }),
     onSuccess: (me, patch) => {
       queryClient.setQueryData(productivityKeys.me, me);
+      // Nome, bio, interesses e visibilidade aparecem no perfil público (o meu e o dos outros).
+      queryClient.invalidateQueries({ queryKey: ["social", "profile"] });
       // O fuso define o dia local: Hoje, meta, sequência e estatísticas precisam ser refeitos.
       if (patch.timezone !== undefined) {
         for (const key of ["today", "activity", "learn"]) queryClient.invalidateQueries({ queryKey: [key] });
       }
+    },
+  });
+}
+
+/** Define a foto de perfil (`fileId` de um arquivo seu) ou a remove (`null`). Devolve o `Me` novo. */
+export function useSetAvatar() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (fileId: string | null) =>
+      api<Me>("/me/avatar", { method: "PUT", body: { file_id: fileId } }),
+    onSuccess: (me) => {
+      queryClient.setQueryData(productivityKeys.me, me);
+      queryClient.invalidateQueries({ queryKey: ["social", "profile"] });
     },
   });
 }

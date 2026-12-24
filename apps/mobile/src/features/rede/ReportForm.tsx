@@ -20,13 +20,19 @@ const REASONS: { value: ReportReason; label: string }[] = [
 
 export const REPORT_DETAILS_MAX = 500;
 
+const TITLE: Record<ReportTarget, string> = {
+  post: "Denunciar publicação",
+  comment: "Denunciar comentário",
+  user: "Denunciar perfil",
+};
+
 type Props = {
-  targetType: Extract<ReportTarget, "post" | "comment">;
+  targetType: ReportTarget;
   targetId: string;
   onClose: () => void;
 };
 
-/** Denúncia de publicação ou comentário: motivo obrigatório e detalhes opcionais. */
+/** Denúncia de publicação, comentário ou perfil: motivo obrigatório e detalhes opcionais. */
 export function ReportForm({ targetType, targetId, onClose }: Props) {
   const report = useReport();
   const [reason, setReason] = useState<ReportReason | null>(null);
@@ -58,7 +64,7 @@ export function ReportForm({ targetType, targetId, onClose }: Props) {
   return (
     <View style={styles.box}>
       <Text variant="heading" accessibilityRole="header">
-        {targetType === "post" ? "Denunciar publicação" : "Denunciar comentário"}
+        {TITLE[targetType]}
       </Text>
       <Text tone="muted">Qual é o problema?</Text>
       <View style={styles.reasons}>

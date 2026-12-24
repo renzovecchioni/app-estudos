@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import type { Achievement, PostKind, PostOut } from "@/api/types";
+import { plural } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
 import { Card } from "@/ui/Card";
 import { Text } from "@/ui/Text";
@@ -32,7 +33,6 @@ function achievementText(a: Achievement): string {
   return `Estudei ${parts.join(" ")} nos últimos 7 dias`;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const snippet = (text: string | null) => (text && text.length > 80 ? `${text.slice(0, 80)}…` : text);
 
 type Props = {

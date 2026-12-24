@@ -68,6 +68,8 @@ function route(rate: number | null) {
   apiMock.mockImplementation(async (path: string, opts?: { method?: string }) => {
     if (path.startsWith("/today")) return todayData;
     if (path === "/me") return meData;
+    if (path === "/profiles/ana_s") return { id: "u1", username: "ana_s", followers_count: 12, following_count: 3, posts_count: 4 };
+    if (path === "/follow-requests") return [{ id: "u9", username: "caio", display_name: "Caio" }];
     if (path === "/settings") return settingsData;
     if (path === "/activity/streak") return streakData;
     if (path === "/subjects") return [{ id: "s1", name: "Matemática", is_catalog: true }];
@@ -116,6 +118,19 @@ describe("tela Você", () => {
     await renderScreen(<VoceScreen />);
     expect(await screen.findByText("Ana Souza")).toBeTruthy();
     expect(screen.getByText("@ana_s")).toBeTruthy();
+    expect(await screen.findByText("12 seguidores")).toBeTruthy();
+    expect(screen.getByText("3 seguindo")).toBeTruthy();
+  });
+
+  test("tem os atalhos Salvos, Pedidos (com o número real) e Bloqueados", async () => {
+    route(0.75);
+    await renderScreen(<VoceScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Pedidos (1)" }));
+    expect(router.push).toHaveBeenLastCalledWith("/rede/pedidos");
+    await fireEvent.press(screen.getByRole("button", { name: "Bloqueados" }));
+    expect(router.push).toHaveBeenLastCalledWith("/voce/bloqueados");
+    await fireEvent.press(screen.getByRole("button", { name: "Salvos" }));
+    expect(router.push).toHaveBeenLastCalledWith("/rede/salvos");
   });
 
   test("mostra a meta de hoje e, com a sequência desligada, nada de sequência", async () => {
