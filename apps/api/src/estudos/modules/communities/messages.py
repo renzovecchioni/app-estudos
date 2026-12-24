@@ -1,8 +1,9 @@
 """Mensagens dos canais: enviar, listar e apagar (Fase 5).
 
 Toda leitura passa por `visibility.readable_messages` (listas, alvo de resposta, arquivos) ou
-`get_readable_message` (uma por id), e todo `MessageOut` sai de `_build_message_outs`, com um
-numero fixo de consultas para qualquer quantidade de mensagens.
+`get_readable_message` (uma por id); a excecao, que nada devolve, e apagar
+(`_get_deletable_message`). Todo `MessageOut` sai de `_build_message_outs`, com um numero fixo de
+consultas para qualquer quantidade de mensagens.
 """
 
 import re
@@ -12,7 +13,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import and_, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
@@ -46,6 +47,7 @@ from estudos.modules.communities.visibility import (
     can_write_here,
     get_readable_channel,
     get_readable_message,
+    readable_channels,
     readable_messages,
 )
 from estudos.modules.files.models import File
@@ -385,23 +387,56 @@ async def send_message(
 # --- apagar -------------------------------------------------------------------------------
 
 
-async def delete_message(session: AsyncSession, actor: User, message_id: UUID) -> None:
-    """Exclusao logica. O autor limpa o texto; a moderacao o conserva (prova de denuncia) e fica
-    registrada em `deleted_by`. 404 se `actor` nao le a mensagem; 403 se le mas nao pode.
+async def _get_deletable_message(session: AsyncSession, actor: User, message_id: UUID) -> Message:
+    """A mensagem que `actor` pode apagar. Rele tudo: repetir depois da trava da o estado atual.
 
-    A mensagem e relida depois da trava: se a moderacao apagou primeiro, o autor recebe 404 e a
-    prova fica.
+    UNICA rota com id de mensagem que nao exige le-la: a moderacao so precisa ler o CANAL, senao
+    bloquear os moderadores (ou uma denuncia ja ter ocultado a mensagem) protegeria o autor. Por
+    isso nada da mensagem pode sair daqui para a resposta.
+    404 unico se nao existe, foi apagada, o canal nao e legivel ou, para quem nao modera, a
+    mensagem nao e legivel; 403 se le a mensagem de outra pessoa e nao modera.
     """
-    message = await get_readable_message(session, actor, message_id)
-    await session.refresh(message, with_for_update={"key_share": True})
-    message = await get_readable_message(session, actor, message_id)
-    if message.author_id == actor.id:
-        message.body = None
-    else:
-        _, _, membership = await get_readable_channel(session, actor, message.channel_id)
-        if not policy.can_moderate(role=active_role(membership)):
+    found = (
+        await session.execute(
+            select(Message, CommunityMember, readable_messages(actor))
+            .join(Channel, Channel.id == Message.channel_id)
+            .outerjoin(
+                CommunityMember,
+                and_(
+                    CommunityMember.community_id == Channel.community_id,
+                    CommunityMember.user_id == actor.id,
+                ),
+            )
+            .where(Message.id == message_id, Message.deleted_at.is_(None), readable_channels(actor))
+            .execution_options(populate_existing=True)
+        )
+    ).first()
+    if found is not None:
+        message, membership, readable = found
+        if message.author_id == actor.id or policy.can_moderate(role=active_role(membership)):
+            return message
+        if readable:
             raise HTTPException(status.HTTP_403_FORBIDDEN, MODERATION_ONLY)
+    raise HTTPException(status.HTTP_404_NOT_FOUND, MESSAGE_NOT_FOUND)
+
+
+async def delete_message(session: AsyncSession, actor: User, message_id: UUID) -> None:
+    """Exclusao logica: a mensagem some para todos e nenhuma rota devolve o texto de apagada.
+
+    O texto so e limpo quando o autor apaga a propria mensagem fora de analise. Fica no banco,
+    como prova para o operador, se a moderacao apagou (`deleted_by`) ou se o autor apagou a que
+    estava oculta por denuncias (`deleted_by` nulo e `hidden_at` preenchido).
+
+    A trava da mensagem ordena autor, moderacao e denuncia que a oculta: quem espera decide pelo
+    estado final, entao a prova nao se perde numa corrida.
+    """
+    message = await _get_deletable_message(session, actor, message_id)
+    await session.refresh(message, with_for_update={"key_share": True})
+    message = await _get_deletable_message(session, actor, message_id)
+    if message.author_id != actor.id:
         message.deleted_by = actor.id
+    elif message.hidden_at is None:
+        message.body = None
     message.deleted_at = clock.utcnow()
     await session.flush()
     await events.message(session, message.channel_id)

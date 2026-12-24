@@ -576,7 +576,7 @@ async def test_block_hides_messages_both_ways(client):
 
 
 async def test_hidden_message_is_under_review_only_for_its_author(client):
-    _, chid, ana, mod, bia, _ = await room(client)
+    _, chid, ana, mod, bia, caio = await room(client)
     m = await sent(client, bia, chid, "denunciada")
     await sent(client, ana, chid, "resposta", reply_to_id=m["id"])
     await change_message(m["id"], hidden_at=WHEN)
@@ -586,7 +586,7 @@ async def test_hidden_message_is_under_review_only_for_its_author(client):
     for who in (ana, mod):
         [only] = await listed(client, who, chid)
         assert only["reply_to"] == {"unavailable": True}
-        assert (await erase(client, who, m["id"])).json() == MESSAGE_NOT_FOUND
+    assert (await erase(client, caio, m["id"])).json() == MESSAGE_NOT_FOUND
 
 
 @pytest.mark.parametrize("birth_date", [MINOR, None])
@@ -604,7 +604,6 @@ async def test_messages_of_who_became_minor(client, birth_date):
     await become_minor(client, bia, birth_date)
     assert await listed(client, ana, rooms["public"]) == []
     assert (await link(client, ana, rooms["public_f"])).status_code == 404
-    assert (await erase(client, ana, rooms["public_m"]["id"])).status_code == 404
     assert (await page(client, bia, rooms["public"])).json() == CHANNEL_NOT_FOUND
     assert await listed(client, ana, rooms["private"]) == [rooms["private_m"]]
     assert (await link(client, ana, rooms["private_f"])).status_code == 200
@@ -658,6 +657,108 @@ async def test_member_and_visitor_cannot_delete_from_others(client):
     # Quem deixou a comunidade ainda le a previa e apaga o que e seu.
     assert (await leave(client, bia, cid)).status_code == 200
     assert (await erase(client, bia, visible["id"])).status_code == 204
+
+
+async def make_unreadable(why, mid, author, *viewers) -> None:
+    """A mensagem deixa de ser legivel para `viewers`, que continuam lendo o canal."""
+    if why == "hidden":
+        await change_message(mid, hidden_at=WHEN)
+    elif why == "author_minor":
+        async with SessionLocal() as s:
+            (await s.get(User, UUID(author["id"]))).birth_date = None
+            await s.commit()
+    else:
+        for v in viewers:
+            await (block(author, v) if why == "blocked_by_author" else block(v, author))
+
+
+UNREADABLE = ["hidden", "blocked_by_author", "blocked_author", "author_minor"]
+
+
+@pytest.mark.parametrize("why", UNREADABLE)
+@pytest.mark.parametrize("who", ["mod", "ana"])
+async def test_moderation_deletes_what_it_cannot_read(client, notified, why, who):
+    """Bloquear a moderacao, por exemplo, nao protege a mensagem dela."""
+    _, chid, ana, mod, bia, caio = await room(client)
+    actor = {"mod": mod, "ana": ana}[who]
+    m = await sent(client, bia, chid, "ofensa")
+    notified.clear()
+    await make_unreadable(why, m["id"], bia, ana, mod, caio)
+    assert await listed(client, actor, chid) == []
+    r = await erase(client, caio, m["id"])  # membro comum: nada indica que ela existe
+    assert r.status_code == 404 and r.json() == MESSAGE_NOT_FOUND
+    r = await erase(client, actor, m["id"])
+    assert r.status_code == 204 and r.content == b""
+    saved = await row(m["id"])
+    assert saved.body == "ofensa" and saved.deleted_by == UUID(actor["id"])
+    assert notified == [chid]
+    assert (await erase(client, actor, m["id"])).json() == MESSAGE_NOT_FOUND  # ja apagada
+
+
+@pytest.mark.parametrize("why", [None, "hidden", "blocked_by_author"])
+async def test_moderation_only_reaches_channels_it_reads(client, why):
+    cid, ana, mod, bia, _ = await crew(client)
+    foreign = await make_user(client, "duda")  # admin de outra comunidade
+    await created(client, foreign, name="Outra turma")
+    secret = await new_channel(client, ana, cid, "Secreto", inside=[bia])
+    m = await sent(client, bia, secret, "oi")
+    if why:
+        await make_unreadable(why, m["id"], bia, mod, foreign)
+    for who in (mod, foreign):
+        for mid in (m["id"], str(uuid4())):
+            r = await erase(client, who, mid)
+            assert r.status_code == 404 and r.json() == MESSAGE_NOT_FOUND
+    assert (await row(m["id"])).deleted_at is None
+
+
+async def test_foreign_moderator_on_a_hidden_message_of_a_public_channel(client):
+    """Le o canal pela previa, mas o papel de outra comunidade nao vale aqui."""
+    _, chid, _, _, bia, _ = await room(client)
+    foreign = await make_user(client, "duda")
+    await created(client, foreign, name="Outra turma")
+    m = await sent(client, bia, chid, "oi")
+    assert (await erase(client, foreign, m["id"])).status_code == 403
+    await change_message(m["id"], hidden_at=WHEN)
+    assert (await erase(client, foreign, m["id"])).json() == MESSAGE_NOT_FOUND
+
+
+async def test_author_deleting_under_review_keeps_the_proof_out_of_sight(client, notified):
+    _, chid, ana, mod, bia, _ = await room(client)
+    file_id = await pdf(client, bia)
+    m = await sent(client, bia, chid, "ofensa", attachment_file_ids=[file_id])
+    await sent(client, bia, chid, "resposta", reply_to_id=m["id"])
+    await change_message(m["id"], hidden_at=WHEN)
+    notified.clear()
+    r = await erase(client, bia, m["id"])
+    assert r.status_code == 204 and r.content == b""
+    saved = await row(m["id"])
+    assert saved.deleted_at and saved.body == "ofensa" and saved.deleted_by is None
+    assert notified == [chid]
+    for who in (ana, mod, bia):
+        r = await page(client, who, chid)
+        assert "ofensa" not in r.text
+        [only] = r.json()["items"]
+        assert only["reply_to"] == {"unavailable": True}
+        r = await send(client, who, chid, "oi", reply_to_id=m["id"])
+        assert r.status_code == 404 and "ofensa" not in r.text
+        r = await erase(client, who, m["id"])
+        assert r.status_code == 404 and r.json() == MESSAGE_NOT_FOUND
+    for who in (ana, mod):
+        assert (await link(client, who, file_id)).json() == FILE_NOT_FOUND
+    assert (await row(m["id"])).body == "ofensa"
+
+
+async def test_message_hidden_while_the_author_deletes_keeps_the_proof(client):
+    _, chid, _, _, bia, _ = await room(client)
+    m = await sent(client, bia, chid, "ofensa")
+    async with SessionLocal() as s:
+        await s.execute(update(Message).where(Message.id == UUID(m["id"])).values(hidden_at=WHEN))
+        task = asyncio.create_task(erase(client, bia, m["id"]))
+        await wait_until_blocked()
+        await s.commit()
+    assert (await task).status_code == 204
+    saved = await row(m["id"])
+    assert saved.deleted_at and saved.body == "ofensa"
 
 
 # --- arquivos ---------------------------------------------------------------------------------
@@ -790,6 +891,7 @@ async def test_author_and_moderator_deleting_together_keep_the_proof(client):
 # --- matriz de rotas --------------------------------------------------------------------------
 
 # cenario -> (comunidade, canal, vinculo do visitante, papel gravado, esta no canal)
+# Nos quatro ultimos o visitante e membro comum: a moderacao apaga o que nao le (testado acima).
 SCENARIOS = {
     "private_community_outsider": ("private", "public", None, None, False),
     "private_community_pending": ("private", "public", "pending", "admin", True),
@@ -802,10 +904,10 @@ SCENARIOS = {
     "community_deleted": ("public", "public", "active", "admin", True),
     "channel_deleted": ("public", "public", "active", "admin", True),
     "message_deleted": ("public", "public", "active", "admin", True),
-    "message_hidden": ("public", "public", "active", "admin", True),
-    "blocked_by_author": ("public", "public", "active", "admin", True),
-    "blocked_author": ("private", "public", "active", "admin", True),
-    "author_became_minor": ("public", "public", "active", "admin", True),
+    "message_hidden": ("public", "public", "active", "member", True),
+    "blocked_by_author": ("public", "public", "active", "member", True),
+    "blocked_author": ("private", "public", "active", "member", True),
+    "author_became_minor": ("public", "public", "active", "member", True),
 }
 
 
