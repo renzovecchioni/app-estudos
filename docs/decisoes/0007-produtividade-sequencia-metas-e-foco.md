@@ -53,4 +53,4 @@ A Fase 3 liga a tela Você a dados reais: perfil, várias provas, meta diária, 
 - Mudar o fuso refaz Hoje, atividade e estatísticas, mas não regrava dias passados.
 - **Migration:** o `downgrade` apaga `exams`, `user_settings` e `activity_days`; como `enrollments.exam_date` deixou de ser atualizada, descer e subir de novo recria como "Prova" as provas que o usuário já havia apagado. É aceitável para reverter em desenvolvimento, não em produção.
 - O fuso vem de `users.timezone`; mudá-lo vale só para as escritas seguintes (dias antigos ficam como foram gravados).
-- Perfil: sem foto, seguidores e comunidades (só passam a existir nas Fases 4 e 5).
+- Perfil: foto e seguidores passaram a existir na Fase 4 (ADR 0008); comunidades só na Fase 5.
