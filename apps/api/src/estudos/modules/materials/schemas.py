@@ -6,7 +6,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Kind = Literal["note", "link", "pdf", "image"]
-Origin = Literal["own", "post"]
+Origin = Literal["own", "post", "message"]
 
 
 def _clean_url(url: str) -> str:

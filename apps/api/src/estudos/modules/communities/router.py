@@ -11,6 +11,7 @@ from estudos.core.text import no_nul
 from estudos.modules.communities import (
     channels,
     invitations,
+    library,
     members,
     messages,
     policy,
@@ -43,6 +44,9 @@ from estudos.modules.communities.schemas import (
     RoleIn,
     SentInvitationOut,
 )
+from estudos.modules.materials.schemas import MaterialOut
+from estudos.modules.social.router import save_post_limit
+from estudos.modules.social.schemas import SaveToSubjectIn
 
 router = APIRouter(prefix="/communities", tags=["communities"])
 channels_router = APIRouter(prefix="/channels", tags=["communities"])
@@ -275,6 +279,20 @@ async def unreact_to_message(
     message_id: UUID, code: ReactionCode, user: CurrentUser, session: SessionDep
 ):
     return await reactions.unreact(session, user, message_id, code)
+
+
+@messages_router.post(
+    "/{message_id}/save-to-subject",
+    response_model=list[MaterialOut],
+    dependencies=[save_post_limit],
+)
+async def save_message_to_subject(
+    message_id: UUID, body: SaveToSubjectIn, user: CurrentUser, session: SessionDep
+):
+    """Copia a mensagem para a biblioteca da materia: um material por anexo, ou uma nota."""
+    return await library.save_message_to_subject(
+        session, get_storage(), user, message_id, body.subject_id
+    )
 
 
 # --- convites -------------------------------------------------------------------------------

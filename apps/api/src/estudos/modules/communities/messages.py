@@ -165,7 +165,7 @@ async def _load_replies(
     }
 
 
-async def _load_questions(
+async def load_questions(
     session: AsyncSession, ids: Collection[UUID]
 ) -> dict[UUID, MessageQuestion]:
     """So do catalogo e so o que pode ser mostrado: o gabarito nem sai do banco."""
@@ -201,7 +201,7 @@ async def _build_message_outs(
     reactions = await _load_reactions(session, viewer, ids)
     mentions = await _load_mentions(session, viewer, channel, community, ids)
     replies = await _load_replies(session, viewer, {m.reply_to_id for m, _ in rows} - {None})
-    questions = await _load_questions(session, {m.question_id for m, _ in rows} - {None})
+    questions = await load_questions(session, {m.question_id for m, _ in rows} - {None})
     out = []
     for m, author in rows:
         summary = reaction_summary(reactions.get(m.id, {}))
@@ -376,7 +376,7 @@ async def send_message(
         target = await get_readable_message(session, user, data.reply_to_id)
         if target.channel_id != channel.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, MESSAGE_NOT_FOUND)
-    if data.question_id is not None and not await _load_questions(session, {data.question_id}):
+    if data.question_id is not None and not await load_questions(session, {data.question_id}):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Questao nao encontrada")
 
     message = Message(

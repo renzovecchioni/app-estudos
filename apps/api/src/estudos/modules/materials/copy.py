@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.imagemeta import InvalidImage, strip_image_metadata
@@ -105,6 +106,7 @@ async def copy_files_to_materials(
                 "Nao foi possivel copiar o material agora. Tente de novo.",
             ) from None
         raise
-    for material in materials:
-        await session.refresh(material)
-    return materials
+    # Uma consulta so, seja qual for o numero de anexos (a data vem do banco).
+    query = select(Material).where(Material.id.in_([m.id for m in materials]))
+    query = query.order_by(Material.source_position).execution_options(populate_existing=True)
+    return list(await session.scalars(query))

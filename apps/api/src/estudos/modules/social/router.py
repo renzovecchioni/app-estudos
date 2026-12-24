@@ -35,9 +35,10 @@ saved_router = APIRouter(prefix="/saved-posts", tags=["posts"])
 comments_router = APIRouter(prefix="/comments", tags=["comments"])
 search_router = APIRouter(prefix="/search", tags=["search"])
 
-# Um balde so para o marcador "Salvos" e o salvar na materia: cada `rate_limit(...)` cria um
-# limitador proprio, entao a dependencia e criada uma vez e reutilizada nas duas rotas.
-_save_post_limit = Depends(rate_limit("save_post", 30, 60))
+# Um balde so para o marcador "Salvos" e o salvar na materia (post e mensagem de canal): cada
+# `rate_limit(...)` cria um limitador proprio, entao a dependencia e criada uma vez e reutilizada
+# aqui e em `communities/router.py`.
+save_post_limit = Depends(rate_limit("save_post", 30, 60))
 
 
 @posts_router.post(
@@ -77,7 +78,7 @@ async def unsupport_post(post_id: UUID, user: CurrentUser, session: SessionDep):
 @posts_router.put(
     "/{post_id}/saved",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[_save_post_limit],
+    dependencies=[save_post_limit],
 )
 async def save_post(post_id: UUID, user: CurrentUser, session: SessionDep):
     await service.save_post(session, user, post_id)
@@ -94,7 +95,7 @@ async def unsave_post(post_id: UUID, user: CurrentUser, session: SessionDep):
     "/{post_id}/save-to-subject",
     response_model=list[MaterialOut],
     status_code=status.HTTP_201_CREATED,
-    dependencies=[_save_post_limit],
+    dependencies=[save_post_limit],
 )
 async def save_post_to_subject(
     post_id: UUID, body: SaveToSubjectIn, user: CurrentUser, session: SessionDep

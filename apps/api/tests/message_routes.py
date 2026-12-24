@@ -20,5 +20,11 @@ MESSAGE_ROUTES: list[MessageRoute] = [
     ("DELETE", "/messages/{message_id}", None),
     ("PUT", "/messages/{message_id}/reactions/{code}", None),
     ("DELETE", "/messages/{message_id}/reactions/{code}", None),
+    # A materia nao existe, mas a mensagem vem primeiro: o 404 e sempre o da mensagem.
+    (
+        "POST",
+        "/messages/{message_id}/save-to-subject",
+        {"subject_id": "00000000-0000-4000-8000-000000000000"},
+    ),
     ("GET", "/files/{attachment_id}/link", None),
 ]

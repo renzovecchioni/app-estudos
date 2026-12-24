@@ -148,7 +148,7 @@ class AnswerIn(BaseModel):
 
 
 class SaveToSubjectIn(BaseModel):
-    """Materia (do catalogo ou do proprio usuario) que recebe a copia do post."""
+    """Materia (do catalogo ou do proprio usuario) que recebe a copia do post ou da mensagem."""
 
     model_config = ConfigDict(extra="forbid")
 
