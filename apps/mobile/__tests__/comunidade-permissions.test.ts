@@ -1,11 +1,16 @@
 import type { CommunityOut, Me, Role } from "@/api/types";
 import {
+  canAdminister,
   canBanMember,
   canChangeRole,
   canConfigure,
+  canDeleteChannel,
+  canDeleteCommunity,
   canDeleteMessage,
+  canEditCommunity,
   canInviteMembers,
   canRemoveMember,
+  canUnban,
   entryAction,
   readOnlyReason,
   roleChoices,
@@ -112,6 +117,31 @@ describe("convidar e configurar", () => {
     expect(canConfigure("moderator")).toBe(true);
     expect(canConfigure("member")).toBe(false);
     expect(canConfigure(null)).toBe(false);
+  });
+});
+
+describe("administrar (can_administer): o que só o admin faz", () => {
+  test.each([
+    // papel, pode
+    ["admin", true],
+    ["moderator", false],
+    ["member", false],
+    [null, false],
+  ] as [Role | null, boolean][])("%s: %s", (role, allowed) => {
+    expect(canAdminister(role)).toBe(allowed);
+    // Editar a comunidade, apagá-la, apagar canal e desbanir usam a mesma regra da API.
+    expect(canEditCommunity(role)).toBe(allowed);
+    expect(canDeleteCommunity(role)).toBe(allowed);
+    expect(canDeleteChannel(role)).toBe(allowed);
+    expect(canUnban(role)).toBe(allowed);
+  });
+
+  test("nada que o admin faz e o moderador não, vira controle do moderador", () => {
+    for (const fn of [canEditCommunity, canDeleteCommunity, canDeleteChannel, canUnban]) {
+      expect(fn("moderator")).toBe(false);
+    }
+    // O que o moderador faz (convidar, pedidos, canais) é `canConfigure`.
+    expect(canConfigure("moderator")).toBe(true);
   });
 });
 

@@ -460,16 +460,17 @@ const cases: [string, () => AnyMutation, unknown, [string, string, unknown?], Ca
   [
     "pôr no canal",
     useChannelMember,
-    { channelId: "c1", userId: "u2", inChannel: true },
+    { communityId: "k1", channelId: "c1", userId: "u2", inChannel: true },
     ["PUT", "/channels/c1/members/u2"],
     ["channelMembers"],
   ],
   [
     "tirar do canal",
     useChannelMember,
-    { channelId: "c1", userId: "u2", inChannel: false },
+    { communityId: "k1", channelId: "c1", userId: "u2", inChannel: false },
     ["DELETE", "/channels/c1/members/u2"],
-    ["channelMembers"],
+    // Quem se tira do canal pode deixar de lê-lo: os canais e o detalhe também mudam.
+    ["channelMembers", "channels", "k1"],
   ],
 ];
 
@@ -564,6 +565,34 @@ test("convidar expõe o erro da API como veio, para a tela escolher o texto", as
   await expect(
     act(async () => void (await result.current.mutateAsync({ communityId: "k1", username: "x" }))),
   ).rejects.toBe(error);
+});
+
+test("pedido que já não vale (404) também sai da lista, sem mexer nos membros", async () => {
+  apiMock.mockRejectedValue(new ApiError(404, "Pedido nao encontrado"));
+  const { result, client } = await setup(() => useAnswerRequest());
+  client.setQueryData(K.requests("k1"), []);
+  client.setQueryData(K.members("k1"), {});
+  client.setQueryData(K.list("mine"), {});
+  await act(async () => {
+    await result.current.mutateAsync({ communityId: "k1", userId: "u5", accept: true }).catch(() => {});
+  });
+  expect(client.getQueryState(K.requests("k1"))!.isInvalidated).toBe(true);
+  expect(client.getQueryState(K.members("k1"))!.isInvalidated).toBe(false);
+  expect(client.getQueryState(K.list("mine"))!.isInvalidated).toBe(false);
+});
+
+test("pôr ou tirar de canal que já mudou (404) relê a lista de membros do canal", async () => {
+  apiMock.mockRejectedValue(new ApiError(404, "Membro nao encontrado"));
+  const { result, client } = await setup(() => useChannelMember());
+  client.setQueryData(K.channelMembers("c1"), {});
+  client.setQueryData(K.channels("k1"), {});
+  await act(async () => {
+    await result.current
+      .mutateAsync({ communityId: "k1", channelId: "c1", userId: "u2", inChannel: false })
+      .catch(() => {});
+  });
+  expect(client.getQueryState(K.channelMembers("c1"))!.isInvalidated).toBe(true);
+  expect(client.getQueryState(K.channels("k1"))!.isInvalidated).toBe(false);
 });
 
 test("convite que já não vale (404/409) também sai da lista", async () => {

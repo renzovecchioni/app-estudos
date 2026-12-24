@@ -11,6 +11,16 @@ import { canParticipate } from "@/lib/participation";
 export const canConfigure = (role: Role | null): boolean => role === "admin" || role === "moderator";
 
 /**
+ * O que só o administrador faz (`can_administer`): editar a comunidade, apagá-la, apagar canal e
+ * desbanir. O moderador alcança o resto de `canConfigure`, não isto.
+ */
+export const canAdminister = (role: Role | null): boolean => role === "admin";
+export const canEditCommunity = canAdminister;
+export const canDeleteCommunity = canAdminister;
+export const canDeleteChannel = canAdminister;
+export const canUnban = canAdminister;
+
+/**
  * Convidar por `username`. A API checa o convidado; para quem convida, vale a Definição: menor
  * restrito só convida em comunidade privada. Sem o perfil carregado, não se sabe: não mostra.
  */

@@ -395,10 +395,11 @@ export function useAnswerRequest() {
         method: "PUT",
         body: { accept },
       }),
-    onSuccess: (_data, { communityId, accept }) => {
-      const requests = communityKeys.requests(communityId);
-      return accept ? invalidateMembers(client, communityId, requests) : invalidate(client, requests);
-    },
+    // Aceito, entra um membro; recusado, só sai da fila.
+    onSuccess: (_data, { communityId, accept }) =>
+      accept ? invalidateMembers(client, communityId) : undefined,
+    // Também no erro: 404 diz que outro moderador já respondeu e a fila precisa ser relida.
+    onSettled: (_data, _error, { communityId }) => invalidate(client, communityKeys.requests(communityId)),
   });
 }
 
@@ -666,14 +667,23 @@ export function useDeleteMessage(channelId: string) {
   });
 }
 
-/** Põe (`inChannel: true`) ou tira uma pessoa de um canal privado. */
+/**
+ * Põe (`inChannel: true`) ou tira uma pessoa de um canal privado. Quem tira a si mesmo (um moderador)
+ * deixa de ler o canal: a lista de canais e o detalhe da comunidade também mudam.
+ */
 export function useChannelMember() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ channelId, userId, inChannel }: { channelId: string; userId: string; inChannel: boolean }) =>
+    mutationFn: ({
+      channelId,
+      userId,
+      inChannel,
+    }: ChannelInCommunity & { userId: string; inChannel: boolean }) =>
       api<ChannelMembershipOut>(`${channelPath(channelId)}/members/${enc(userId)}`, {
         method: inChannel ? "PUT" : "DELETE",
       }),
-    onSuccess: (_data, { channelId }) => invalidate(client, communityKeys.channelMembers(channelId)),
+    onSuccess: (_data, { communityId, inChannel }) => (inChannel ? undefined : invalidateChannels(client, communityId)),
+    // Também no erro: 404 diz que a lista do canal já mudou por outro lado.
+    onSettled: (_data, _error, { channelId }) => invalidate(client, communityKeys.channelMembers(channelId)),
   });
 }
