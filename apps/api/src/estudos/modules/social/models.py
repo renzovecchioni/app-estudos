@@ -74,6 +74,8 @@ class PostSupport(Base):
     """Apoio (curtida) de um usuario a um post."""
 
     __tablename__ = "post_supports"
+    # A chave primaria comeca por `user_id`: contar por post precisa do proprio indice.
+    __table_args__ = (Index("ix_post_supports_post", "post_id"),)
 
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
@@ -87,6 +89,7 @@ class PostAnswer(Base):
     """Primeira (e unica) resposta de um usuario a uma questao publicada num post."""
 
     __tablename__ = "post_answers"
+    __table_args__ = (Index("ix_post_answers_post", "post_id"),)
 
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
@@ -124,6 +127,8 @@ class Comment(IdMixin, CreatedAtMixin, Base):
             postgresql_where=text("mark = 'accepted'"),
         ),
         Index("ix_comments_post_created", "post_id", "created_at"),
+        # Respostas de um topo, na ordem da lista.
+        Index("ix_comments_parent_created", "parent_id", "created_at", "id"),
     )
 
     post_id: Mapped[UUID] = mapped_column(ForeignKey("posts.id", ondelete="CASCADE"))

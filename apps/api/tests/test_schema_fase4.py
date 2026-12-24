@@ -403,3 +403,21 @@ async def test_indexes_declared_on_models():
         "ix_comments_post_created",
         "ix_reports_target",
     } <= set(defs)
+
+
+@pytest.mark.parametrize(
+    ("name", "columns"),
+    [
+        ("ix_post_supports_post", "post_supports USING btree (post_id)"),
+        ("ix_post_answers_post", "post_answers USING btree (post_id)"),
+        ("ix_comments_parent_created", "comments USING btree (parent_id, created_at, id)"),
+        ("ix_users_avatar_file", "users USING btree (avatar_file_id)"),
+    ],
+)
+async def test_counter_reply_and_avatar_indexes_exist(name, columns):
+    async with engine.connect() as conn:
+        definition = await conn.scalar(
+            text("SELECT indexdef FROM pg_indexes WHERE indexname = :name"), {"name": name}
+        )
+    assert definition is not None, f"falta o indice {name}"
+    assert columns in definition
