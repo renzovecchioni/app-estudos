@@ -66,7 +66,8 @@ async def get_visible_community(
     """A comunidade e o vinculo do visitante, ou 404 sem dizer por que.
 
     O vinculo pode ser `None` (previa de publica) ou `pending`: use `active_role` para saber o
-    papel que vale. Uma consulta so, para que permissao e vinculo sejam do mesmo instante.
+    papel que vale. Uma consulta so, para que permissao e vinculo sejam do mesmo instante; ela
+    rele o que ja estava na sessao, entao repeti-la depois de uma trava da o estado atual.
     """
     row = (
         await session.execute(
@@ -79,6 +80,7 @@ async def get_visible_community(
                 ),
             )
             .where(Community.id == community_id, visible_communities(viewer))
+            .execution_options(populate_existing=True)
         )
     ).first()
     if row is None:

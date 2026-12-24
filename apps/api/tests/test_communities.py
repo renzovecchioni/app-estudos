@@ -471,8 +471,8 @@ async def test_every_community_route_returns_404_when_not_visible(client, route,
         assert r.status_code == 204
 
     method, path, body = route
-    real = {"community_id": c["id"], "file_id": file_id}
-    fake = {"community_id": uuid4(), "file_id": uuid4()}
+    real = {"community_id": c["id"], "file_id": file_id, "user_id": ana["id"]}
+    fake = {"community_id": uuid4(), "file_id": uuid4(), "user_id": uuid4()}
     r, missing = [
         await client.request(
             method, path.format(**values), json=_fill(body, **values), headers=auth(viewer)

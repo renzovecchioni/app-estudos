@@ -7,16 +7,24 @@ from pydantic import AfterValidator
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.core.text import no_nul
-from estudos.modules.communities import service
+from estudos.modules.communities import members, service
 from estudos.modules.communities.schemas import (
     CommunityDetail,
     CommunityIn,
     CommunityOut,
     CommunityPage,
     CommunityUpdate,
+    MemberPage,
+    MembershipOut,
+    RequestAnswer,
+    RequestOut,
+    RoleIn,
 )
 
 router = APIRouter(prefix="/communities", tags=["communities"])
+
+# Uma cota so para entrar, pedir e responder pedidos.
+_join_limit = Depends(rate_limit("join", 20, 60))
 
 
 @router.post(
@@ -64,3 +72,72 @@ async def update_community(
 @router.delete("/{community_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_community(community_id: UUID, user: CurrentUser, session: SessionDep):
     await service.delete_community(session, user, community_id)
+
+
+# --- membros: toda mudanca de vinculo devolve o estado resultante ----------------------------
+
+
+@router.post("/{community_id}/join", response_model=MembershipOut, dependencies=[_join_limit])
+async def join_community(community_id: UUID, user: CurrentUser, session: SessionDep):
+    return members.membership_out(await members.join(session, user, community_id))
+
+
+@router.delete("/{community_id}/membership", response_model=MembershipOut)
+async def leave_community(community_id: UUID, user: CurrentUser, session: SessionDep):
+    """Sai, ou cancela o pedido de entrada."""
+    await members.leave(session, user, community_id)
+    return members.membership_out(None)
+
+
+@router.get("/{community_id}/members", response_model=MemberPage)
+async def list_members(
+    community_id: UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+):
+    return await members.list_members(session, user, community_id, cursor)
+
+
+@router.get("/{community_id}/requests", response_model=list[RequestOut])
+async def list_requests(community_id: UUID, user: CurrentUser, session: SessionDep):
+    return await members.list_requests(session, user, community_id)
+
+
+@router.put(
+    "/{community_id}/requests/{user_id}",
+    response_model=MembershipOut,
+    dependencies=[_join_limit],
+)
+async def answer_request(
+    community_id: UUID, user_id: UUID, body: RequestAnswer, user: CurrentUser, session: SessionDep
+):
+    return members.membership_out(
+        await members.answer_request(session, user, community_id, user_id, body.accept)
+    )
+
+
+@router.put("/{community_id}/members/{user_id}/role", response_model=MembershipOut)
+async def change_role(
+    community_id: UUID, user_id: UUID, body: RoleIn, user: CurrentUser, session: SessionDep
+):
+    return members.membership_out(
+        await members.change_role(session, user, community_id, user_id, body.role)
+    )
+
+
+@router.delete("/{community_id}/members/{user_id}", response_model=MembershipOut)
+async def remove_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
+    await members.remove_member(session, user, community_id, user_id)
+    return members.membership_out(None)
+
+
+@router.put("/{community_id}/bans/{user_id}", response_model=MembershipOut)
+async def ban_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
+    return members.membership_out(await members.ban(session, user, community_id, user_id))
+
+
+@router.delete("/{community_id}/bans/{user_id}", response_model=MembershipOut)
+async def unban_member(community_id: UUID, user_id: UUID, user: CurrentUser, session: SessionDep):
+    await members.unban(session, user, community_id, user_id)
+    return members.membership_out(None)

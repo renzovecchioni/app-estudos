@@ -4,6 +4,8 @@ from sqlalchemy.exc import IntegrityError
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.text import normalize_search
+from estudos.modules.communities.members import leave_public_communities
+from estudos.modules.communities.service import lock_user_communities
 from estudos.modules.files.models import File
 from estudos.modules.files.service import FILE_IN_USE, get_owned_file, in_use
 from estudos.modules.profiles.service import drop_all_follows
@@ -25,9 +27,9 @@ def _search_text(user: User) -> str | None:
 
 async def _enforce_minor_invariant(session: SessionDep, user: User, changes: dict) -> None:
     """Invariante sobre o estado final: menor restrito nunca fica com perfil nao privado, com
-    foto de perfil nem com seguimentos (como seguidor ou seguido). Por pedido explicito -> 403;
-    por trocar/apagar a data de nascimento -> volta a privado, sem foto e sem seguimentos, na
-    mesma transacao.
+    foto de perfil, com seguimentos (como seguidor ou seguido) nem em comunidade publica. Por
+    pedido explicito -> 403; por trocar/apagar a data de nascimento -> volta a privado, sem foto,
+    sem seguimentos e fora das comunidades publicas, na mesma transacao.
     """
     if not is_restricted_minor(user.birth_date):
         return
@@ -39,6 +41,7 @@ async def _enforce_minor_invariant(session: SessionDep, user: User, changes: dic
         user.profile_visibility = "private"
     user.avatar_file_id = None
     await drop_all_follows(session, user.id)
+    await leave_public_communities(session, user)
 
 
 @router.get("/me", response_model=UserOut)
@@ -49,6 +52,10 @@ async def get_me(user: CurrentUser):
 @router.patch("/me", response_model=UserOut)
 async def update_me(body: UserUpdate, user: CurrentUser, session: SessionDep):
     changes = body.model_dump(exclude_unset=True)
+    if is_restricted_minor(changes.get("birth_date", user.birth_date)):
+        # Antes de gravar qualquer campo (ordem unica das travas). Quem estiver entrando em uma
+        # comunidade ou criando uma termina antes, ou espera e le a data nova.
+        await lock_user_communities(session, user.id)
     for field in _PLAIN_FIELDS:
         if field in changes:
             setattr(user, field, changes[field])
@@ -56,12 +63,15 @@ async def update_me(body: UserUpdate, user: CurrentUser, session: SessionDep):
         user.interests = changes["interests"] or []
     if "profile_visibility" in changes:
         user.profile_visibility = changes["profile_visibility"]
-    await _enforce_minor_invariant(session, user, changes)
     user.search_text = _search_text(user)
+    # Grava antes do invariante: as consultas dele descarregariam estes campos, e o username
+    # repetido viraria 500 em vez de 409.
     try:
         await session.flush()
     except IntegrityError:
         raise HTTPException(status.HTTP_409_CONFLICT, "Nome de usuario ja em uso") from None
+    await _enforce_minor_invariant(session, user, changes)
+    await session.flush()
     return user
 
 

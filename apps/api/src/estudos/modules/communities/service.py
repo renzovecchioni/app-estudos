@@ -41,6 +41,7 @@ from estudos.modules.users.policy import is_restricted_minor
 PAGE_SIZE = 20
 SEARCH_TEXT_MAX = 200  # tamanho da coluna `communities.search_text`
 DEFAULT_CHANNEL = "Geral"
+ADMIN_ONLY = "So um administrador da comunidade pode fazer isso"
 
 
 def _fold(text: str) -> str:
@@ -63,8 +64,8 @@ async def lock_user_communities(session: AsyncSession, user_id: UUID) -> None:
     )
 
 
-async def _check_limits(session: AsyncSession, user_id: UUID) -> None:
-    """409 no teto de comunidades criadas ou de participacoes ativas (apagadas nao contam)."""
+async def _check_owned_limit(session: AsyncSession, user_id: UUID) -> None:
+    """409 no teto de comunidades criadas (apagadas nao contam)."""
     owned = await session.scalar(
         select(func.count())
         .select_from(Community)
@@ -74,6 +75,13 @@ async def _check_limits(session: AsyncSession, user_id: UUID) -> None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"Voce ja criou {policy.MAX_OWNED} comunidades"
         )
+
+
+async def check_membership_limit(session: AsyncSession, user_id: UUID) -> None:
+    """409 no teto de participacoes ativas (apagadas nao contam). Exige `lock_user_communities`.
+
+    A mensagem serve tambem para quem aprova o pedido de outra pessoa.
+    """
     joined = await session.scalar(
         select(func.count())
         .select_from(CommunityMember)
@@ -86,17 +94,22 @@ async def _check_limits(session: AsyncSession, user_id: UUID) -> None:
     )
     if joined >= policy.MAX_MEMBERSHIPS:
         raise HTTPException(
-            status.HTTP_409_CONFLICT, f"Voce ja participa de {policy.MAX_MEMBERSHIPS} comunidades"
+            status.HTTP_409_CONFLICT,
+            f"Limite de {policy.MAX_MEMBERSHIPS} comunidades por pessoa atingido",
         )
 
 
-async def _claim_image(session: AsyncSession, user: User, file_id: UUID) -> None:
-    """Confere e trava (ate o commit) a imagem: do proprio usuario, imagem e ainda sem uso."""
+def _require_can_send_image(user: User) -> None:
     if not policy.can_send_image(restricted_minor=is_restricted_minor(user.birth_date)):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Imagem de comunidade so para maiores de 18 anos com data de nascimento informada",
         )
+
+
+async def _claim_image(session: AsyncSession, user: User, file_id: UUID) -> None:
+    """Confere e trava (ate o commit) a imagem: do proprio usuario, imagem e ainda sem uso."""
+    _require_can_send_image(user)
     record = await get_owned_file(session, user, file_id, lock=True)
     if not record.mime.startswith("image/"):
         raise HTTPException(
@@ -108,13 +121,21 @@ async def _claim_image(session: AsyncSession, user: User, file_id: UUID) -> None
 
 
 async def create_community(session: AsyncSession, user: User, data: CommunityIn) -> Community:
-    """Cria a comunidade, o vinculo `admin` de quem cria e o canal publico `Geral`."""
-    if data.visibility == "public":
-        require_participation(user, "criar uma comunidade publica")
+    """Cria a comunidade, o vinculo `admin` de quem cria e o canal publico `Geral`.
+
+    Participacao e idade sao conferidas DEPOIS da trava, com o usuario relido: `PATCH /me` que o
+    torna menor toma a mesma trava, entao um menor nunca fica como admin de publica.
+    """
     if data.image_file_id is not None:
         await _claim_image(session, user, data.image_file_id)
     await lock_user_communities(session, user.id)
-    await _check_limits(session, user.id)
+    await session.refresh(user)
+    if data.visibility == "public":
+        require_participation(user, "criar uma comunidade publica")
+    if data.image_file_id is not None:
+        _require_can_send_image(user)
+    await _check_owned_limit(session, user.id)
+    await check_membership_limit(session, user.id)
     community = Community(
         name=data.name,
         description=data.description or None,
@@ -310,19 +331,25 @@ async def discover(
 # --- editar e apagar ----------------------------------------------------------------------
 
 
-async def _get_administered(session: AsyncSession, actor: User, community_id: UUID) -> Community:
-    """A comunidade, travada ate o commit. 404 se `actor` nao a ve; 403 se nao e admin ativo.
+async def lock_visible_community(
+    session: AsyncSession, viewer: User, community_id: UUID
+) -> tuple[Community, CommunityMember | None]:
+    """Como `get_visible_community`, com a comunidade travada ate o commit e tudo relido depois
+    da trava: apagada, rebaixado ou banido durante a espera ja aparecem.
 
-    A trava (que nao impede entradas nem mensagens) serializa edicao e exclusao.
+    A trava (que nao impede entradas livres nem mensagens) serializa edicao, exclusao e tudo o
+    que muda papeis ou tira gente.
     """
-    community, membership = await get_visible_community(session, actor, community_id)
-    if not policy.can_administer(role=active_role(membership)):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "So um administrador da comunidade pode fazer isso"
-        )
+    community, _ = await get_visible_community(session, viewer, community_id)
     await session.refresh(community, with_for_update={"key_share": True})
-    if community.deleted_at is not None:  # apagada enquanto esperavamos a trava
-        raise HTTPException(status.HTTP_404_NOT_FOUND, COMMUNITY_NOT_FOUND)
+    return await get_visible_community(session, viewer, community_id)
+
+
+async def _get_administered(session: AsyncSession, actor: User, community_id: UUID) -> Community:
+    """A comunidade, travada ate o commit. 404 se `actor` nao a ve; 403 se nao e admin ativo."""
+    community, membership = await lock_visible_community(session, actor, community_id)
+    if not policy.can_administer(role=active_role(membership)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, ADMIN_ONLY)
     return community
 
 

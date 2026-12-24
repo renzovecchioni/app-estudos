@@ -4,8 +4,8 @@
 lista, e `test_route_matrix_is_complete` falha se uma rota com `{community_id}` ficar de fora:
 toda rota nova entra AQUI, na task que a cria.
 
-Cada item: (metodo, caminho com `{community_id}` e/ou `{file_id}` da imagem, corpo JSON minimo
-e valido; os textos do corpo sao preenchidos como o caminho).
+Cada item: (metodo, caminho com `{community_id}`, `{file_id}` da imagem e/ou `{user_id}` de um
+membro ativo, corpo JSON minimo e valido; os textos do corpo sao preenchidos como o caminho).
 """
 
 from typing import Any
@@ -16,6 +16,15 @@ COMMUNITY_ROUTES: list[CommunityRoute] = [
     ("GET", "/communities/{community_id}", None),
     ("PATCH", "/communities/{community_id}", {"name": "Outro nome"}),
     ("DELETE", "/communities/{community_id}", None),
+    ("POST", "/communities/{community_id}/join", None),
+    ("DELETE", "/communities/{community_id}/membership", None),
+    ("GET", "/communities/{community_id}/members", None),
+    ("GET", "/communities/{community_id}/requests", None),
+    ("PUT", "/communities/{community_id}/requests/{user_id}", {"accept": True}),
+    ("PUT", "/communities/{community_id}/members/{user_id}/role", {"role": "admin"}),
+    ("DELETE", "/communities/{community_id}/members/{user_id}", None),
+    ("PUT", "/communities/{community_id}/bans/{user_id}", None),
+    ("DELETE", "/communities/{community_id}/bans/{user_id}", None),
     ("GET", "/files/{file_id}/link", None),
 ]
 

@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -118,3 +119,45 @@ class CommunityPage(BaseModel):
     items: list[CommunityOut]
     pending: list[CommunityOut] = []
     next_cursor: str | None = None
+
+
+class MembershipOut(BaseModel):
+    """Estado do vinculo depois de entrar, sair, aprovar, mudar papel, remover ou banir."""
+
+    status: Literal["none", "pending", "active", "banned"]
+    role: Role | None  # so de vinculo ativo
+
+
+class RequestAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    accept: bool
+
+
+class RoleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Role
+
+
+class CommunityPerson(BaseModel):
+    """Nunca leva e-mail, nascimento, fuso nem dado de estudo."""
+
+    id: UUID
+    username: str | None
+    display_name: str | None
+    avatar_file_id: UUID | None  # so quando o visitante pode ver a foto
+
+
+class MemberOut(CommunityPerson):
+    role: Role
+    joined_at: datetime
+
+
+class MemberPage(BaseModel):
+    items: list[MemberOut]
+    next_cursor: str | None
+
+
+class RequestOut(CommunityPerson):
+    requested_at: datetime
