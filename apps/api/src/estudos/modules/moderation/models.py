@@ -12,7 +12,7 @@ class Report(IdMixin, CreatedAtMixin, Base):
     __tablename__ = "reports"
     __table_args__ = (
         CheckConstraint(
-            "target_type IN ('post', 'comment', 'user')", name="ck_reports_target_type"
+            "target_type IN ('post', 'comment', 'user', 'message')", name="ck_reports_target_type"
         ),
         CheckConstraint(
             "reason IN ('spam', 'abuso', 'inadequado', 'menor', 'outro')", name="ck_reports_reason"
@@ -25,7 +25,7 @@ class Report(IdMixin, CreatedAtMixin, Base):
     )
 
     reporter_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    # Sem FK: o alvo pode ser post, comentario ou usuario (e a denuncia sobrevive a ele).
+    # Sem FK: o alvo pode ser post, comentario, usuario ou mensagem (e a denuncia sobrevive a ele).
     target_type: Mapped[str] = mapped_column(String(10))
     target_id: Mapped[UUID] = mapped_column()
     reason: Mapped[str] = mapped_column(String(16))

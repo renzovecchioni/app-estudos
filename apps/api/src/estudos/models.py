@@ -4,6 +4,17 @@ from estudos.core.db import Base
 from estudos.modules.activity.models import ActivityDay
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.auth.models import RefreshToken
+from estudos.modules.communities.models import (
+    Channel,
+    ChannelMember,
+    Community,
+    CommunityMember,
+    Invitation,
+    Message,
+    MessageAttachment,
+    MessageMention,
+    MessageReaction,
+)
 from estudos.modules.exams.models import Exam
 from estudos.modules.files.models import File
 from estudos.modules.materials.models import Flashcard, Material
@@ -30,13 +41,22 @@ __all__ = [
     "Attempt",
     "Base",
     "Block",
+    "Channel",
+    "ChannelMember",
     "Comment",
+    "Community",
+    "CommunityMember",
     "Enrollment",
     "Exam",
     "File",
     "Flashcard",
     "Follow",
+    "Invitation",
     "Material",
+    "Message",
+    "MessageAttachment",
+    "MessageMention",
+    "MessageReaction",
     "Mistake",
     "Post",
     "PostAnswer",

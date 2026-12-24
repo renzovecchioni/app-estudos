@@ -13,7 +13,7 @@ class Material(IdMixin, CreatedAtMixin, Base):
     __table_args__ = (
         CheckConstraint("kind IN ('note','link','pdf','image')", name="ck_materials_kind"),
         Index("ix_materials_user_subject", "user_id", "subject_id"),
-        CheckConstraint("origin IN ('own','post')", name="ck_materials_origin"),
+        CheckConstraint("origin IN ('own','post','message')", name="ck_materials_origin"),
         # Um material por anexo do post (posicao); salvar de novo na mesma materia nao duplica.
         Index(
             "uq_materials_post_per_subject",
@@ -29,6 +29,25 @@ class Material(IdMixin, CreatedAtMixin, Base):
             "source_post_id IS NULL OR source_position IS NOT NULL",
             name="ck_materials_source_position",
         ),
+        # Material salvo de mensagem de canal: mesma regra do post, em indice proprio.
+        Index(
+            "uq_materials_message_per_subject",
+            "user_id",
+            "source_message_id",
+            "subject_id",
+            "source_position",
+            unique=True,
+            postgresql_where=text("source_message_id IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "source_message_id IS NULL OR source_position IS NOT NULL",
+            name="ck_materials_message_position",
+        ),
+        # A copia vem de um post ou de uma mensagem, nunca dos dois.
+        CheckConstraint(
+            "source_post_id IS NULL OR source_message_id IS NULL",
+            name="ck_materials_one_source",
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -42,8 +61,11 @@ class Material(IdMixin, CreatedAtMixin, Base):
     # Material salvo da rede: guarda de onde veio (o post pode sumir, a copia fica).
     origin: Mapped[str] = mapped_column(String(10), server_default="own")
     source_post_id: Mapped[UUID | None] = mapped_column(ForeignKey("posts.id", ondelete="SET NULL"))
+    source_message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("messages.id", ondelete="SET NULL")
+    )
     source_label: Mapped[str | None] = mapped_column(String(100))
-    # Posicao do anexo no post (0 a 3); a nota de um post sem anexo usa 0.
+    # Posicao do anexo no post ou na mensagem (0 a 3); a nota de um post sem anexo usa 0.
     source_position: Mapped[int | None] = mapped_column(SmallInteger)
 
 

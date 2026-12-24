@@ -35,6 +35,7 @@ class Post(IdMixin, CreatedAtMixin, Base):
             text("id DESC"),
         ),
         Index("ix_posts_created", text("created_at DESC"), text("id DESC")),
+        Index("ix_posts_community_created", "community_id", text("created_at DESC")),
         Index(
             "ix_posts_search_trgm",
             "search_text",
@@ -50,6 +51,10 @@ class Post(IdMixin, CreatedAtMixin, Base):
     visibility: Mapped[str] = mapped_column(String(16))
     subject_id: Mapped[UUID | None] = mapped_column(ForeignKey("subjects.id", ondelete="SET NULL"))
     topic_id: Mapped[UUID | None] = mapped_column(ForeignKey("topics.id", ondelete="SET NULL"))
+    # Comunidade escolhida ao publicar (nula na Rede comum); apagar a comunidade solta o post.
+    community_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("communities.id", ondelete="SET NULL")
+    )
     # Questao do post (enunciado, alternativas, gabarito) e retrato da conquista.
     question: Mapped[dict | None] = mapped_column(JSONB)
     achievement: Mapped[dict | None] = mapped_column(JSONB)
