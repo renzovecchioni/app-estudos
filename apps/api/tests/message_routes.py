@@ -4,7 +4,8 @@
 `test_message_route_matrix_is_complete` falha se uma rota com `{message_id}` ficar de fora: toda
 rota nova entra AQUI, na task que a cria. `community_routes.py` tambem a inclui.
 
-Cada item: (metodo, caminho com `{message_id}` ou `{attachment_id}`, corpo JSON minimo e valido).
+Cada item: (metodo, caminho com `{message_id}` ou `{attachment_id}`, corpo JSON minimo e valido;
+os textos do corpo sao preenchidos como o caminho).
 `{code}` (reacao) e preenchido com um codigo valido, sempre o mesmo, tambem no id que nao existe.
 Todos os cenarios das matrizes sao de mensagem ilegivel (404); quem le sem ser membro tem 403 em
 `tests/test_reactions.py`.
@@ -26,5 +27,7 @@ MESSAGE_ROUTES: list[MessageRoute] = [
         "/messages/{message_id}/save-to-subject",
         {"subject_id": "00000000-0000-4000-8000-000000000000"},
     ),
+    # O alvo vai no corpo: mensagem ilegivel e o mesmo 404 de uma inexistente.
+    ("POST", "/reports", {"target_type": "message", "target_id": "{message_id}", "reason": "spam"}),
     ("GET", "/files/{attachment_id}/link", None),
 ]

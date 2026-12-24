@@ -7,7 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 
 from estudos.core.text import no_control_chars
 
-TargetType = Literal["post", "comment", "user"]
+TargetType = Literal["post", "comment", "user", "message"]
 Reason = Literal["spam", "abuso", "inadequado", "menor", "outro"]
 # Resolucao do operador: `dismissed` (dispensada) ou `actioned` (o conteudo foi ocultado).
 Resolution = Literal["dismissed", "actioned"]

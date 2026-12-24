@@ -32,6 +32,7 @@ from tests.queries import count_queries
 from tests.test_channels import crew, geral, new_channel
 from tests.test_communities import (
     WHEN,
+    _fill,
     created,
     ids,
     set_member,
@@ -952,8 +953,10 @@ async def test_every_message_route_returns_404_when_not_readable(client, route, 
     method, path, body = route
     real = {"message_id": m["id"], "attachment_id": file_id, "code": "like"}
     for values in (real, {**{key: uuid4() for key in real}, "code": "like"}):
-        r = await client.request(method, path.format(**values), json=body, headers=auth(viewer))
-        expected = MESSAGE_NOT_FOUND if "{message_id}" in path else FILE_NOT_FOUND
+        r = await client.request(
+            method, path.format(**values), json=_fill(body, **values), headers=auth(viewer)
+        )
+        expected = FILE_NOT_FOUND if "{attachment_id}" in path else MESSAGE_NOT_FOUND
         assert r.status_code == 404 and r.json() == expected, r.text
 
 

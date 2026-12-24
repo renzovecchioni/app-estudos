@@ -1,14 +1,16 @@
-"""Fila de denuncias para o operador (Fase 4). Nao ha painel nem rota para isto.
+"""Fila de denuncias para o operador. Nao ha painel nem rota para isto.
 
 Uso:
     .venv/bin/python scripts/reports.py list [--open]
-    .venv/bin/python scripts/reports.py hide <post|comment> <id>
-    .venv/bin/python scripts/reports.py restore <post|comment> <id>
+    .venv/bin/python scripts/reports.py hide <post|comment|message> <id>
+    .venv/bin/python scripts/reports.py restore <post|comment|message> <id>
     .venv/bin/python scripts/reports.py dismiss <report_id>
 
 `list` mostra id, tipo, alvo, motivo, denunciantes distintos com denuncia aberta naquele alvo,
 status, estado do alvo e um trecho do conteudo (uma linha, ate 80 caracteres; caracteres de
-controle viram espaco, entao texto de usuario nunca vira sequencia de escape no terminal).
+controle viram espaco, entao texto de usuario nunca vira sequencia de escape no terminal). De
+mensagem de canal mostra tambem comunidade, canal e autor, e o trecho vai ate 200 caracteres,
+INCLUSIVE de comunidades e canais privados: sem ler o texto o operador nao tem como julgar.
 `hide` oculta sem precisar de denuncias; `restore` devolve a visibilidade e dispensa as
 denuncias abertas do alvo (nunca ressuscita conteudo apagado); `dismiss` dispensa uma denuncia
 sem ocultar nem restaurar. Saida 0 em sucesso, 1 em erro (mensagem no stderr).
@@ -29,12 +31,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from estudos import models  # noqa: F401  (registra todas as tabelas no mapper)
 from estudos.core.config import get_settings
+from estudos.modules.communities.models import Channel, Community, Message
 from estudos.modules.moderation import service
 from estudos.modules.moderation.models import Report
 from estudos.modules.social.models import Comment, Post
 from estudos.modules.users.models import User
 
 SNIPPET = 80
+MESSAGE_SNIPPET = 200
 
 
 def one_line(text: str, limit: int = SNIPPET) -> str:
@@ -49,23 +53,45 @@ def one_line(text: str, limit: int = SNIPPET) -> str:
     return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
+def _state(target: Post | Comment | Message) -> str:
+    return "apagado" if target.deleted_at else ("oculto" if target.hidden_at else "visivel")
+
+
+def _username(user: User) -> str:
+    return f"@{user.username}" if user.username else "(sem username)"
+
+
 async def _snippets(session: AsyncSession, rows: Sequence[Report]) -> dict[tuple, str]:
     """(tipo, alvo) -> "[estado] trecho" de cada alvo, com uma consulta por tipo."""
     out: dict[tuple, str] = {}
-    ids = {t: {r.target_id for r in rows if r.target_type == t} for t in ("post", "comment")}
+    ids = {
+        t: {r.target_id for r in rows if r.target_type == t} for t in ("post", "comment", "message")
+    }
     users = {r.target_id for r in rows if r.target_type == "user"}
     if ids["post"]:
         for p in await session.scalars(select(Post).where(Post.id.in_(ids["post"]))):
-            state = "apagado" if p.deleted_at else ("oculto" if p.hidden_at else "visivel")
-            out[("post", p.id)] = f"[{state}] {one_line(p.body or p.title or '(sem texto)')}"
+            out[("post", p.id)] = f"[{_state(p)}] {one_line(p.body or p.title or '(sem texto)')}"
     if ids["comment"]:
         for c in await session.scalars(select(Comment).where(Comment.id.in_(ids["comment"]))):
-            state = "apagado" if c.deleted_at else ("oculto" if c.hidden_at else "visivel")
-            out[("comment", c.id)] = f"[{state}] {one_line(c.body)}"
+            out[("comment", c.id)] = f"[{_state(c)}] {one_line(c.body)}"
+    if ids["message"]:
+        # Sem filtrar canal ou comunidade apagados: a denuncia continua a ser julgada.
+        found = await session.execute(
+            select(Message, Channel.name, Community.name, User)
+            .join(Channel, Channel.id == Message.channel_id)
+            .join(Community, Community.id == Channel.community_id)
+            .join(User, User.id == Message.author_id)
+            .where(Message.id.in_(ids["message"]))
+        )
+        for m, channel, community, author in found:
+            body = one_line(m.body or "(sem texto)", MESSAGE_SNIPPET)
+            out[("message", m.id)] = (
+                f"[{_state(m)}] {one_line(community)} / #{one_line(channel)} / "
+                f"{_username(author)}: {body}"
+            )
     if users:
         for u in await session.scalars(select(User).where(User.id.in_(users))):
-            name = f"@{u.username}" if u.username else "(sem username)"
-            out[("user", u.id)] = f"[usuario] {one_line(name)}"
+            out[("user", u.id)] = f"[usuario] {one_line(_username(u))}"
     return out
 
 
@@ -110,8 +136,8 @@ def _parser() -> argparse.ArgumentParser:
     lst = sub.add_parser("list", help="lista as denuncias")
     lst.add_argument("--open", action="store_true", help="so as abertas")
     for name in ("hide", "restore"):
-        cmd = sub.add_parser(name, help=f"{name} um post ou comentario")
-        cmd.add_argument("target_type", choices=["post", "comment"])
+        cmd = sub.add_parser(name, help=f"{name} um post, comentario ou mensagem")
+        cmd.add_argument("target_type", choices=["post", "comment", "message"])
         cmd.add_argument("target_id", type=UUID)
     dismiss = sub.add_parser("dismiss", help="dispensa uma denuncia")
     dismiss.add_argument("report_id", type=UUID)
