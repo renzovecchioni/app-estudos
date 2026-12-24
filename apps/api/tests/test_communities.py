@@ -500,8 +500,9 @@ async def test_every_community_route_returns_404_when_not_visible(client, route,
         "user_id": ana["id"],
         "message_id": message_id,
         "attachment_id": attachment_id,
+        "code": "like",
     }
-    fake = {key: uuid4() for key in real}
+    fake = {**{key: uuid4() for key in real}, "code": "like"}
     r, missing = [
         await client.request(
             method, path.format(**values), json=_fill(body, **values), headers=auth(viewer)

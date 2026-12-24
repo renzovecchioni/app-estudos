@@ -380,6 +380,13 @@ class MessageOut(BaseModel):
     status: Literal["ok", "em_analise"]  # `em_analise` so chega ao autor
 
 
+class ReactionsOut(BaseModel):
+    """Contagem por codigo e os codigos de quem pediu. Nunca diz QUEM reagiu."""
+
+    reactions: dict[str, int]
+    my_reactions: list[str]
+
+
 class MessagePage(BaseModel):
     """Da mais nova a mais antiga."""
 

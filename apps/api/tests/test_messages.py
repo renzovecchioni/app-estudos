@@ -950,8 +950,8 @@ async def test_every_message_route_returns_404_when_not_readable(client, route, 
         await block(viewer, caio)
 
     method, path, body = route
-    real = {"message_id": m["id"], "attachment_id": file_id}
-    for values in (real, {key: uuid4() for key in real}):
+    real = {"message_id": m["id"], "attachment_id": file_id, "code": "like"}
+    for values in (real, {**{key: uuid4() for key in real}, "code": "like"}):
         r = await client.request(method, path.format(**values), json=body, headers=auth(viewer))
         expected = MESSAGE_NOT_FOUND if "{message_id}" in path else FILE_NOT_FOUND
         assert r.status_code == 404 and r.json() == expected, r.text

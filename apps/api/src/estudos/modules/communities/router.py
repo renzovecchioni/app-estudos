@@ -8,7 +8,15 @@ from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
 from estudos.core.storage import get_storage
 from estudos.core.text import no_nul
-from estudos.modules.communities import channels, invitations, members, messages, service
+from estudos.modules.communities import (
+    channels,
+    invitations,
+    members,
+    messages,
+    policy,
+    reactions,
+    service,
+)
 from estudos.modules.communities.schemas import (
     BanOut,
     ChannelIn,
@@ -29,6 +37,7 @@ from estudos.modules.communities.schemas import (
     MessageIn,
     MessageOut,
     MessagePage,
+    ReactionsOut,
     RequestAnswer,
     RequestOut,
     RoleIn,
@@ -40,8 +49,13 @@ channels_router = APIRouter(prefix="/channels", tags=["communities"])
 messages_router = APIRouter(prefix="/messages", tags=["communities"])
 invitations_router = APIRouter(prefix="/invitations", tags=["communities"])
 
+# Os seis codigos de `policy.REACTION_CODES`; qualquer outro e 422 antes de tocar no banco.
+ReactionCode = Literal[*policy.REACTION_CODES]
+
 # Uma cota so para entrar, pedir e responder pedidos.
 _join_limit = Depends(rate_limit("join", 20, 60))
+# Idem para reagir e desfazer.
+_reaction_limit = Depends(rate_limit("reaction", 60, 60))
 
 
 @router.post(
@@ -239,6 +253,28 @@ async def send_message(channel_id: UUID, body: MessageIn, user: CurrentUser, ses
 @messages_router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_message(message_id: UUID, user: CurrentUser, session: SessionDep):
     await messages.delete_message(session, user, message_id)
+
+
+@messages_router.put(
+    "/{message_id}/reactions/{code}",
+    response_model=ReactionsOut,
+    dependencies=[_reaction_limit],
+)
+async def react_to_message(
+    message_id: UUID, code: ReactionCode, user: CurrentUser, session: SessionDep
+):
+    return await reactions.react(session, user, message_id, code)
+
+
+@messages_router.delete(
+    "/{message_id}/reactions/{code}",
+    response_model=ReactionsOut,
+    dependencies=[_reaction_limit],
+)
+async def unreact_to_message(
+    message_id: UUID, code: ReactionCode, user: CurrentUser, session: SessionDep
+):
+    return await reactions.unreact(session, user, message_id, code)
 
 
 # --- convites -------------------------------------------------------------------------------

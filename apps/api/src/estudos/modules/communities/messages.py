@@ -37,6 +37,7 @@ from estudos.modules.communities.schemas import (
     MessageOut,
     MessagePage,
     MessageQuestion,
+    ReactionsOut,
     ReplyOut,
     ReplyUnavailable,
 )
@@ -105,6 +106,20 @@ async def _load_reactions(
     for message_id, code, count, mine in found:
         out[message_id][code] = (count, mine)
     return out
+
+
+def reaction_summary(reacted: dict[str, tuple[int, bool]]) -> ReactionsOut:
+    """Os codigos na ordem de `policy.REACTION_CODES`, sempre a mesma."""
+    codes = [c for c in policy.REACTION_CODES if c in reacted]
+    return ReactionsOut(
+        reactions={c: reacted[c][0] for c in codes},
+        my_reactions=[c for c in codes if reacted[c][1]],
+    )
+
+
+async def reactions_of(session: AsyncSession, viewer: User, message_id: UUID) -> ReactionsOut:
+    """O resumo de uma mensagem que quem chama ja conferiu que `viewer` le."""
+    return reaction_summary((await _load_reactions(session, viewer, [message_id]))[message_id])
 
 
 async def _load_mentions(
@@ -189,8 +204,7 @@ async def _build_message_outs(
     questions = await _load_questions(session, {m.question_id for m, _ in rows} - {None})
     out = []
     for m, author in rows:
-        reacted = reactions.get(m.id, {})
-        codes = [c for c in policy.REACTION_CODES if c in reacted]
+        summary = reaction_summary(reactions.get(m.id, {}))
         mentioned = mentions.get(m.id, [])
         reply = None
         if m.reply_to_id is not None:
@@ -207,8 +221,8 @@ async def _build_message_outs(
                 question=questions.get(m.question_id),
                 mentions=mentioned,
                 mentions_me=any(x.user_id == viewer.id for x in mentioned),
-                reactions={c: reacted[c][0] for c in codes},
-                my_reactions=[c for c in codes if reacted[c][1]],
+                reactions=summary.reactions,
+                my_reactions=summary.my_reactions,
                 status="ok" if m.hidden_at is None else "em_analise",
             )
         )
@@ -332,7 +346,7 @@ async def _resolve_mentions(
     return list(found)
 
 
-async def _lock_own_membership(session: AsyncSession, community_id: UUID, user_id: UUID) -> None:
+async def lock_own_membership(session: AsyncSession, community_id: UUID, user_id: UUID) -> None:
     """Quem remove ou bane espera o fim deste envio, ou este envio espera e ve a remocao."""
     await session.execute(
         select(CommunityMember.user_id)
@@ -355,7 +369,7 @@ async def send_message(
     await _claim_attachments(session, user, data.attachment_file_ids)
     mentioned = await _resolve_mentions(session, user, channel, community, data.body)
     await lock_people(session, user.id, *mentioned)
-    await _lock_own_membership(session, community.id, user.id)
+    await lock_own_membership(session, community.id, user.id)
     channel, community = await _get_writable_channel(session, user, channel_id)
 
     if data.reply_to_id is not None:
