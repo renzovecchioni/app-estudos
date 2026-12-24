@@ -43,3 +43,13 @@ export function relativeTime(iso: string, now: Date = new Date()): string {
   const days = Math.floor(hours / 24);
   return days < 7 ? `há ${days} d` : formatBrDate(iso);
 }
+
+/** Hora de uma mensagem, curta e no fuso do aparelho: "10:05" hoje, "24/12 10:05" antes disso. */
+export function messageTime(iso: string, now: Date = new Date()): string {
+  const d = new Date(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (d.toDateString() === now.toDateString()) return time;
+  const day = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+  return `${day}${d.getFullYear() === now.getFullYear() ? "" : `/${d.getFullYear()}`} ${time}`;
+}

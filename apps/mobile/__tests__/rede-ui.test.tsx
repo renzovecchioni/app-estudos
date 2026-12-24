@@ -10,7 +10,7 @@ import { PostCard } from "@/features/rede/PostCard";
 import { QuestionBlock } from "@/features/rede/QuestionBlock";
 import { RestrictedBanner } from "@/features/rede/RestrictedBanner";
 import { SaveToSubjectSheet } from "@/features/rede/SaveToSubjectSheet";
-import { relativeTime } from "@/lib/date";
+import { messageTime, relativeTime } from "@/lib/date";
 import { canShare, sharePost } from "@/lib/share";
 import { Avatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
@@ -657,4 +657,12 @@ describe("share", () => {
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
+});
+
+test("messageTime: só a hora hoje, com a data antes disso e o ano se for outro", () => {
+  const now = new Date(2026, 11, 24, 18, 0);
+  const time = (...d: [number, number, number, number, number]) => messageTime(new Date(...d).toISOString(), now);
+  expect(time(2026, 11, 24, 9, 5)).toBe("09:05");
+  expect(time(2026, 11, 23, 23, 59)).toBe("23/12 23:59");
+  expect(time(2025, 0, 2, 10, 0)).toBe("02/01/2025 10:00");
 });

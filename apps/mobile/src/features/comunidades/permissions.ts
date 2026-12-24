@@ -57,3 +57,23 @@ export function entryAction(
   if (community.join_policy === "open") return "join";
   return community.join_policy === "approval" ? "request" : null;
 }
+
+/**
+ * Por que a pessoa só lê, ou `null` se escreve e reage (`can_write_channel`): membro ativo que, em
+ * comunidade pública, também participa da Rede. Vale para um canal que ela JÁ lê.
+ */
+export function readOnlyReason(
+  community: Pick<CommunityOut, "visibility" | "my_status">,
+  me: Me,
+): string | null {
+  if (community.my_status === "pending") {
+    return "Seu pedido de entrada ainda não foi aceito. Por enquanto você só lê.";
+  }
+  if (community.my_status !== "active") {
+    return "Entre na comunidade para enviar mensagens e reagir. Por enquanto você só lê.";
+  }
+  if (community.visibility === "private" || canParticipate(me)) return null;
+  return me.username
+    ? "Participar de comunidades públicas exige 18 anos ou mais, com data de nascimento informada no perfil."
+    : "Escolha um nome de usuário no perfil para enviar mensagens e reagir.";
+}

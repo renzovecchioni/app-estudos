@@ -6,6 +6,7 @@ import {
   canInviteMembers,
   canRemoveMember,
   entryAction,
+  readOnlyReason,
   roleChoices,
 } from "@/features/comunidades/permissions";
 
@@ -115,5 +116,20 @@ describe("botão de entrada (can_join)", () => {
     expect(entryAction(community({ my_status: "active", my_role: "member" }), undefined)).toBe("leave");
     // O vínculo ativo vale mesmo em comunidade privada e para menor restrito.
     expect(entryAction(community({ visibility: "private", my_status: "active", my_role: "admin" }), minor)).toBe("leave");
+  });
+});
+
+describe("readOnlyReason (can_write_channel de um canal que já se lê)", () => {
+  test.each([
+    ["public", "active", adult, true],
+    ["public", "active", noUsername, false],
+    ["public", "active", minor, false],
+    ["public", "pending", adult, false],
+    ["public", null, adult, false],
+    ["private", "active", adult, true],
+    ["private", "active", noUsername, true],
+    ["private", "active", minor, true],
+  ] as const)("%s, %s", (visibility, my_status, who, writes) => {
+    expect(readOnlyReason(community({ visibility, my_status }), who) === null).toBe(writes);
   });
 });

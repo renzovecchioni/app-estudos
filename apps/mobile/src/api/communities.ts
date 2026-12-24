@@ -8,7 +8,7 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 
-import { api } from "./client";
+import { ApiError, api } from "./client";
 import { readItem, retryTransient, socialKeys } from "./social";
 import type {
   ChannelIn,
@@ -25,8 +25,12 @@ import type {
   JoinRequestOut,
   MemberPage,
   MembershipOut,
+  MessageIn,
+  MessageOut,
   MessagePage,
   PersonOut,
+  ReactionCode,
+  ReactionsOut,
   Role,
   SentInvitationOut,
 } from "./types";
@@ -131,19 +135,33 @@ export const useChannelMembers = (channelId: string, { enabled = true } = {}) =>
 
 type MessagePages = InfiniteData<MessagePage, string | null>;
 
-const fetchMessages = (channelId: string, cursor: string | null, signal?: AbortSignal) =>
-  api<MessagePage>(`${channelPath(channelId)}/messages${cursor ? `?cursor=${enc(cursor)}` : ""}`, { signal });
+const messagesPath = (channelId: string, cursor: string | null = null) =>
+  `${channelPath(channelId)}/messages${cursor ? `?cursor=${enc(cursor)}` : ""}`;
 
-/** Mensagens do canal, da mais nova à mais antiga; a página seguinte traz as mais antigas. */
+/**
+ * Mensagens do canal, da mais nova à mais antiga; a página seguinte traz as mais antigas. O 404 vence
+ * o cache, como em `useCommunity`.
+ */
 export const useMessages = (channelId: string) =>
   useInfiniteQuery({
     queryKey: communityKeys.messages(channelId),
-    queryFn: ({ pageParam }) => fetchMessages(channelId, pageParam),
+    queryFn: ({ client, queryKey, pageParam }) =>
+      readItem<MessagePage>(client, queryKey, messagesPath(channelId, pageParam)),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     enabled: channelId !== "",
     retry: retryTransient,
   });
+
+/** As mensagens das páginas, sem repetir `id` (uma página pode trazer de novo o que já veio). */
+export function flattenMessages(data: MessagePages | undefined): MessageOut[] {
+  const byId = new Map<string, MessageOut>();
+  for (const m of data?.pages.flatMap((p) => p.items) ?? []) if (!byId.has(m.id)) byId.set(m.id, m);
+  return [...byId.values()];
+}
+
+export const cachedMessages = (client: QueryClient, channelId: string): MessageOut[] =>
+  flattenMessages(client.getQueryData<MessagePages>(communityKeys.messages(channelId)));
 
 /**
  * Troca o começo da lista pela primeira página recém-lida e conserva as mensagens mais antigas que
@@ -175,10 +193,20 @@ async function settled(client: QueryClient, queryKey: QueryKey) {
 /** Relê só a primeira página do canal e a junta à lista em cache. Lança o erro da API. */
 export async function refreshMessages(client: QueryClient, channelId: string, signal: AbortSignal) {
   const queryKey = communityKeys.messages(channelId);
-  const first = await fetchMessages(channelId, null, signal);
+  const before = new Set(cachedMessages(client, channelId).map((m) => m.id));
+  const first = await api<MessagePage>(messagesPath(channelId), { signal });
   await settled(client, queryKey);
   if (signal.aborted) return;
-  client.setQueryData<MessagePages>(queryKey, (old) => mergeFirstPage(old, first));
+  client.setQueryData<MessagePages>(queryKey, (old) => {
+    // O que entrou na lista durante esta leitura e é mais novo que ela (a mensagem que acabei de
+    // enviar): a resposta é de antes e não pode apagá-lo.
+    const read = new Set(first.items.map((m) => m.id));
+    const newest = first.items.length ? Date.parse(first.items[0].created_at) : -Infinity;
+    const arrived = flattenMessages(old).filter(
+      (m) => !before.has(m.id) && !read.has(m.id) && Date.parse(m.created_at) > newest,
+    );
+    return mergeFirstPage(old, arrived.length ? { ...first, items: [...arrived, ...first.items] } : first);
+  });
 }
 
 /**
@@ -445,6 +473,82 @@ export function useDeleteChannel() {
       client.removeQueries({ queryKey: communityKeys.messages(channelId) });
       client.removeQueries({ queryKey: communityKeys.channelMembers(channelId) });
       return invalidateChannels(client, communityId);
+    },
+  });
+}
+
+/**
+ * Envia e põe a mensagem do servidor no começo da lista. `mutateAsync` só termina depois disso: quem
+ * mostra a versão otimista pode tirá-la sem deixar buraco. A API não tem chave de idempotência.
+ */
+export function useSendMessage({ communityId, channelId }: ChannelInCommunity) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: MessageIn) => api<MessageOut>(messagesPath(channelId), { method: "POST", body }),
+    onSuccess: async (message) => {
+      const queryKey = communityKeys.messages(channelId);
+      await settled(client, queryKey);
+      client.setQueryData<MessagePages>(queryKey, (old) => {
+        if (!old || flattenMessages(old).some((m) => m.id === message.id)) return old;
+        const [first, ...rest] = old.pages;
+        return { ...old, pages: [{ ...first, items: [message, ...first.items] }, ...rest] };
+      });
+    },
+    // Perdi a escrita (ou a comunidade): o detalhe relido troca o campo pelo motivo.
+    onError: (error) => {
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        void invalidateDetail(client, communityId);
+      }
+    },
+  });
+}
+
+const patchReactions = (
+  client: QueryClient,
+  channelId: string,
+  messageId: string,
+  patch: (m: ReactionsOut) => ReactionsOut,
+) =>
+  client.setQueryData<MessagePages>(communityKeys.messages(channelId), (old) =>
+    old && {
+      ...old,
+      pages: old.pages.map((page) => ({
+        ...page,
+        items: page.items.map((m) => (m.id === messageId ? { ...m, ...patch(m) } : m)),
+      })),
+    },
+  );
+
+/** Liga ou desliga a MINHA reação; se já está no estado pedido, nada muda. */
+function withMyReaction(m: ReactionsOut, code: ReactionCode, on: boolean): ReactionsOut {
+  if (m.my_reactions.includes(code) === on) return m;
+  const { [code]: count = 0, ...others } = m.reactions;
+  const next = count + (on ? 1 : -1);
+  return {
+    reactions: next > 0 ? { ...others, [code]: next } : others,
+    my_reactions: on ? [...m.my_reactions, code] : m.my_reactions.filter((c) => c !== code),
+  };
+}
+
+/** `on` é o estado desejado. Muda na hora, volta se falhar; as de uma mensagem vão uma por vez. */
+export function useReaction(channelId: string, messageId: string) {
+  const client = useQueryClient();
+  const mutationKey = ["communities", "reaction", messageId];
+  return useMutation({
+    mutationKey,
+    scope: { id: mutationKey.join("/") },
+    mutationFn: ({ code, on }: { code: ReactionCode; on: boolean }) =>
+      api<ReactionsOut>(`/messages/${enc(messageId)}/reactions/${code}`, { method: on ? "PUT" : "DELETE" }),
+    onMutate: ({ code, on }) => {
+      patchReactions(client, channelId, messageId, (m) => withMyReaction(m, code, on));
+    },
+    onError: (_error, { code, on }) => {
+      patchReactions(client, channelId, messageId, (m) => withMyReaction(m, code, !on));
+    },
+    onSuccess: ({ reactions, my_reactions }) => {
+      // Com outro toque na fila, este resumo já nasceu velho (1 = só esta em andamento).
+      if (client.isMutating({ mutationKey }) > 1) return;
+      patchReactions(client, channelId, messageId, () => ({ reactions, my_reactions }));
     },
   });
 }
