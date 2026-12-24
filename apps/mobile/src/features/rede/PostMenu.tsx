@@ -2,7 +2,7 @@ import { Ellipsis } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
-import { socialErrorMessage, useDeletePost } from "@/api/social";
+import { socialErrorMessage, useDeletePost, useIsBlocking } from "@/api/social";
 import type { PostOut } from "@/api/types";
 import { Button } from "@/ui/Button";
 import { ErrorText } from "@/ui/ErrorState";
@@ -10,7 +10,7 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-import { authorName } from "./AuthorLine";
+import { authorHandle } from "./AuthorLine";
 import { BlockPanel } from "./BlockPanel";
 import { ReportForm } from "./ReportForm";
 import { Sheet } from "./Sheet";
@@ -30,7 +30,8 @@ export function PostMenu({ post, isOwn, onLeave }: Props) {
   const { colors } = useTheme();
   const [panel, setPanel] = useState<Panel>("closed");
   const remove = useDeletePost();
-  const handle = post.author.username ? `@${post.author.username}` : authorName(post.author);
+  const blocking = useIsBlocking();
+  const handle = authorHandle(post.author);
 
   const close = () => {
     setPanel("closed");
@@ -60,7 +61,7 @@ export function PostMenu({ post, isOwn, onLeave }: Props) {
       >
         <Ellipsis size={22} color={colors.ink} />
       </Pressable>
-      <Sheet visible={panel !== "closed"} onClose={close}>
+      <Sheet visible={panel !== "closed"} onClose={close} locked={blocking}>
         {panel === "menu" ? (
           <View style={styles.box}>
             <Text variant="heading" accessibilityRole="header">

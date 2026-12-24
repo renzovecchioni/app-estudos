@@ -4,13 +4,22 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-type Props = { visible: boolean; onClose: () => void; children: ReactNode };
+type Props = {
+  visible: boolean;
+  onClose: () => void;
+  /** Ação em andamento: tocar no fundo e o botão voltar não fecham a folha. */
+  locked?: boolean;
+  children: ReactNode;
+};
 
 /** Folha de baixo para cima (menu, denúncia). O conteúdo e os botões vêm de quem usa. */
-export function Sheet({ visible, onClose, children }: Props) {
+export function Sheet({ visible, onClose, locked = false, children }: Props) {
   const { colors } = useTheme();
+  const dismiss = () => {
+    if (!locked) onClose();
+  };
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal testID="sheet" visible={visible} transparent animationType="slide" onRequestClose={dismiss}>
       <KeyboardAvoidingView
         style={styles.overlay}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -18,8 +27,9 @@ export function Sheet({ visible, onClose, children }: Props) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Fechar painel"
+          accessibilityState={{ disabled: locked }}
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={dismiss}
         />
         <View style={[styles.sheet, { backgroundColor: colors.background }]}>
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

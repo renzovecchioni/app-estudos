@@ -2,14 +2,14 @@ import { CircleCheck, ThumbsUp, type LucideIcon } from "lucide-react-native";
 import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
-import type { CommentMark, CommentOut, CommentThread, PostKind } from "@/api/types";
+import type { AuthorOut, CommentMark, CommentOut, CommentThread, PostKind } from "@/api/types";
 import { Badge } from "@/ui/Badge";
 import { Chip } from "@/ui/Chip";
 import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-import { AuthorLine, authorName } from "./AuthorLine";
+import { AuthorLine, authorHandle, authorName } from "./AuthorLine";
 
 export type ReplyTarget = { parentId: string; name: string };
 
@@ -23,6 +23,7 @@ export type CommentContext = {
   busy: boolean;
   onReply: (target: ReplyTarget) => void;
   onReport: (commentId: string) => void;
+  onBlock: (author: AuthorOut) => void;
   onDelete: (commentId: string) => void;
   onMark: (commentId: string, mark: CommentMark | null) => void;
 };
@@ -97,6 +98,13 @@ function CommentRow({ comment, ctx, topRemoved = false }: { comment: CommentOut;
         ) : null}
         {!own ? (
           <Chip label="Denunciar" accessibilityLabel={label("Denunciar")} onPress={() => ctx.onReport(comment.id)} />
+        ) : null}
+        {author && ctx.meId !== null && !own ? (
+          <Chip
+            label={`Bloquear ${authorHandle(author)}`}
+            accessibilityLabel={label(`Bloquear ${authorHandle(author)}`)}
+            onPress={() => ctx.onBlock(author)}
+          />
         ) : null}
         {canDelete ? (
           armed ? (

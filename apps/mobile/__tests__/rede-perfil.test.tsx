@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import { ApiError, api } from "@/api/client";
 import type { Me, PersonOut, PostOut, PublicProfile } from "@/api/types";
@@ -9,6 +9,7 @@ import PerfilScreen from "@/app/(tabs)/rede/perfil/[username]";
 import { PrivateProfileNotice } from "@/features/rede/PrivateProfileNotice";
 import * as upload from "@/lib/upload";
 
+import { socialKeys } from "@/api/social";
 import { focusScreen, renderScreen } from "./helpers/render";
 
 const mockRouter = { replace: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
@@ -225,6 +226,23 @@ describe("perfil público: botão de seguir", () => {
   });
 });
 
+describe("perfil público: quem deixou de participar", () => {
+  test.each([
+    ["accepted", "public", "Seguindo"],
+    ["pending", "followers", "Pedido enviado — cancelar"],
+  ] as const)("com seguimento %s ainda pode desfazer, mesmo sem username", async (following, visibility, label) => {
+    state.me = meOf({ username: null });
+    state.profile = profileOf({ visibility }, { following });
+    await renderScreen(<PerfilScreen />);
+    await screen.findByText(/Para publicar, comentar e seguir/);
+    await fireEvent.press(await screen.findByRole("button", { name: label }));
+    await waitFor(() => expect(callsTo("DELETE", "/profiles/bia/follow")).toHaveLength(1));
+    // Desfeito, não há como seguir de novo sem participar.
+    await waitFor(() => expect(screen.queryByRole("button", { name: label })).toBeNull());
+    expect(screen.queryByRole("button", { name: /^(Seguir|Pedir para seguir)$/ })).toBeNull();
+  });
+});
+
 describe("perfil público: conteúdo", () => {
   test("mostra nome, @usuario, contagens do servidor, interesses e bio como texto puro", async () => {
     await renderScreen(<PerfilScreen />);
@@ -294,6 +312,19 @@ describe("perfil público: estados", () => {
     expect(screen.queryByRole("button", { name: "Seguir" })).toBeNull();
     expect(screen.queryByLabelText("Menu do perfil")).toBeNull();
     expect(callsTo("GET", "/profiles/bia/posts")).toHaveLength(0);
+  });
+
+  test("perfil que deixou de ser visível depois de aberto some da tela e do cache", async () => {
+    const { client } = await renderScreen(<PerfilScreen />);
+    await screen.findByRole("header", { name: "Bia Lima" });
+    await screen.findByText("Primeira");
+    state.profile = new ApiError(404, "Perfil nao encontrado");
+    await act(async () => client.invalidateQueries({ queryKey: socialKeys.profile("bia") }));
+    expect(await screen.findByText("Perfil não encontrado")).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Bia Lima" })).toBeNull();
+    expect(screen.queryByText("Primeira")).toBeNull();
+    expect(screen.queryByLabelText("Menu do perfil")).toBeNull();
+    expect(client.getQueryData(socialKeys.profile("bia"))).toBeUndefined();
   });
 
   test("erro de servidor oferece tentar de novo, que relê o perfil", async () => {

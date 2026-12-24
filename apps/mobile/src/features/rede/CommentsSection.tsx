@@ -7,9 +7,10 @@ import {
   useComments,
   useCreateComment,
   useDeleteComment,
+  useIsBlocking,
   useMarkComment,
 } from "@/api/social";
-import type { CommentMark, CommentThread, PostOut } from "@/api/types";
+import type { AuthorOut, CommentMark, CommentThread, PostOut } from "@/api/types";
 import { canParticipate } from "@/lib/participation";
 import { Button } from "@/ui/Button";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
@@ -18,6 +19,8 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
+import { authorHandle } from "./AuthorLine";
+import { BlockPanel } from "./BlockPanel";
 import { CommentThreadItem, type CommentContext, type ReplyTarget } from "./CommentThread";
 import { ReportForm } from "./ReportForm";
 import { RestrictedBanner } from "./RestrictedBanner";
@@ -50,6 +53,8 @@ export function CommentsSection({ post }: { post: PostOut }) {
   const [text, setText] = useState("");
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [reporting, setReporting] = useState<string | null>(null);
+  const [blocking, setBlocking] = useState<AuthorOut | null>(null);
+  const blockPending = useIsBlocking();
   const [actionError, setActionError] = useState<string | null>(null);
 
   const threads = useMemo(() => flattenThreads(comments.data?.pages), [comments.data]);
@@ -78,6 +83,7 @@ export function CommentsSection({ post }: { post: PostOut }) {
     busy: remove.isPending || mark.isPending,
     onReply: (target) => setReplyTo(target),
     onReport: (commentId) => setReporting(commentId),
+    onBlock: (author) => setBlocking(author),
     onDelete: (commentId) => {
       setActionError(null);
       remove.mutate({ postId: post.id, commentId }, { onError: fail });
@@ -153,6 +159,17 @@ export function CommentsSection({ post }: { post: PostOut }) {
 
       <Sheet visible={reporting !== null} onClose={() => setReporting(null)}>
         {reporting ? <ReportForm targetType="comment" targetId={reporting} onClose={() => setReporting(null)} /> : null}
+      </Sheet>
+      <Sheet visible={blocking !== null} onClose={() => setBlocking(null)} locked={blockPending}>
+        {/* Bloqueado, os comentários são relidos e os da pessoa somem; a publicação continua aberta. */}
+        {blocking ? (
+          <BlockPanel
+            userId={blocking.id}
+            handle={authorHandle(blocking)}
+            onCancel={() => setBlocking(null)}
+            onBlocked={() => setBlocking(null)}
+          />
+        ) : null}
       </Sheet>
     </View>
   );

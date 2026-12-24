@@ -21,6 +21,7 @@ type Props = { profile: PublicProfile; onLeave: () => void };
 export function ProfileHead({ profile, onLeave }: Props) {
   const router = useRouter();
   const me = useMe();
+  const participates = !!me.data && canParticipate(me.data);
   const { relationship: rel } = profile;
   const handle = profile.username ? `@${profile.username}` : null;
   const name = profile.display_name ?? handle ?? "Usuário";
@@ -51,10 +52,12 @@ export function ProfileHead({ profile, onLeave }: Props) {
       </View>
       {rel.is_self ? (
         <Button label="Editar perfil" variant="ghost" onPress={() => router.push("/voce/editar-perfil")} />
-      ) : me.data && !canParticipate(me.data) ? (
-        <RestrictedBanner />
       ) : me.data ? (
-        <FollowButton profile={profile} />
+        <>
+          {!participates ? <RestrictedBanner /> : null}
+          {/* Quem deixou de participar (ficou sem @usuário) ainda pode deixar de seguir ou cancelar o pedido. */}
+          {participates || rel.following !== "none" ? <FollowButton profile={profile} /> : null}
+        </>
       ) : null}
     </View>
   );

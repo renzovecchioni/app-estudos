@@ -36,7 +36,12 @@ export default function PostScreen() {
   const notFound = post.error instanceof ApiError && post.error.status === 404;
 
   let body;
-  if (post.data) {
+  // O 404 vem ANTES do dado: um post aberto e depois apagado, oculto ou bloqueado não fica na tela.
+  if (notFound) {
+    body = (
+      <EmptyState icon={FileX} title="Esta publicação não está disponível" message="Ela pode ter sido apagada ou ficar visível só para outras pessoas." />
+    );
+  } else if (post.data) {
     const data = post.data;
     const username = data.author.username;
     body = (
@@ -47,11 +52,7 @@ export default function PostScreen() {
       </>
     );
   } else if (post.isError) {
-    body = notFound ? (
-      <EmptyState icon={FileX} title="Esta publicação não está disponível" message="Ela pode ter sido apagada ou ficar visível só para outras pessoas." />
-    ) : (
-      <ErrorState message={loadMessage(post.error)} onRetry={() => post.refetch()} />
-    );
+    body = <ErrorState message={loadMessage(post.error)} onRetry={() => post.refetch()} />;
   } else {
     body = (
       <View style={styles.center}>

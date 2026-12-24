@@ -15,7 +15,10 @@ type Props = {
   onBlocked: () => void;
 };
 
-/** Segunda etapa do bloqueio (menu da publicação e do perfil): explica o efeito e só então bloqueia. */
+/**
+ * Segunda etapa do bloqueio (menu da publicação, do perfil e comentário): explica o efeito e só então
+ * bloqueia. A `Sheet` em volta usa `locked={useIsBlocking()}` para não fechar com o pedido em andamento.
+ */
 export function BlockPanel({ userId, handle, onCancel, onBlocked }: Props) {
   const block = useBlock();
   return (
@@ -28,7 +31,7 @@ export function BlockPanel({ userId, handle, onCancel, onBlocked }: Props) {
         disabled={block.isPending}
         onPress={() => block.mutate(userId, { onSuccess: onBlocked })}
       />
-      <Button label="Cancelar" variant="ghost" onPress={onCancel} />
+      <Button label="Cancelar" variant="ghost" disabled={block.isPending} onPress={onCancel} />
     </View>
   );
 }

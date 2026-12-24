@@ -19,7 +19,9 @@ export default function PerfilScreen() {
   const { username } = useLocalSearchParams<{ username: string }>();
   const name = username ?? "";
   const profile = useProfile(name);
-  const data = profile.data;
+  // O 404 vale mais que o dado guardado: perfil bloqueado ou que ficou privado não continua na tela.
+  const notFound = profile.error instanceof ApiError && profile.error.status === 404;
+  const data = notFound ? undefined : profile.data;
   // Perfil só para seguidores: sem seguimento aceito não há o que listar (e nem se pergunta ao servidor).
   const locked =
     !!data && data.visibility === "followers" && !data.relationship.is_self && data.relationship.following !== "accepted";
@@ -30,7 +32,6 @@ export default function PerfilScreen() {
 
   if (!data) {
     // Mensagem igual para perfil inexistente, privado ou bloqueado: nenhuma pista de qual deles é.
-    const notFound = profile.error instanceof ApiError && profile.error.status === 404;
     return (
       <Screen scroll>
         {back}

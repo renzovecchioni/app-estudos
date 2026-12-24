@@ -10,6 +10,10 @@ import { tokens } from "@/ui/tokens";
 export const authorName = (author: AuthorOut): string =>
   author.display_name ?? (author.username ? `@${author.username}` : "Usuário");
 
+/** Como citar a pessoa numa ação ("Bloquear @ana"): o @usuário, senão o nome. */
+export const authorHandle = (author: AuthorOut): string =>
+  author.username ? `@${author.username}` : authorName(author);
+
 type Props = { author: AuthorOut; createdAt: string; size?: number };
 
 /** Avatar, nome, @usuário e há quanto tempo (comentários e publicações). */

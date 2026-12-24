@@ -1,10 +1,12 @@
 import {
   keepPreviousData,
   useInfiniteQuery,
+  useIsMutating,
   useMutation,
   useQuery,
   useQueryClient,
   type QueryClient,
+  type QueryKey,
 } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useCallback } from "react";
@@ -54,6 +56,25 @@ const retryTransient = (count: number, error: Error) =>
   count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
 const enc = encodeURIComponent;
+
+/**
+ * Leitura de UM item (post, perfil). No 404 o servidor diz que ele não é mais visível (apagado,
+ * oculto, bloqueio, perfil privado): o dado guardado sai do cache, senão a tela, ou uma releitura
+ * que falhe por outro motivo, voltaria a mostrar o conteúdo antigo.
+ */
+async function readItem<T>(client: QueryClient, queryKey: QueryKey, path: string): Promise<T> {
+  try {
+    return await api<T>(path);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) {
+      client
+        .getQueryCache()
+        .find({ queryKey, exact: true })
+        ?.setState({ data: undefined, dataUpdatedAt: 0, status: "pending" });
+    }
+    throw error;
+  }
+}
 
 // --- mensagens de erro -------------------------------------------------------------------------
 
@@ -115,7 +136,7 @@ export function useFeed(tab: FeedTab) {
 export const usePost = (id: string) =>
   useQuery({
     queryKey: socialKeys.post(id),
-    queryFn: () => api<PostOut>(`/posts/${enc(id)}`),
+    queryFn: ({ client, queryKey }) => readItem<PostOut>(client, queryKey, `/posts/${enc(id)}`),
     enabled: id !== "",
     retry: retryTransient,
   });
@@ -137,7 +158,7 @@ export const useComments = (postId: string) =>
 export const useProfile = (username: string) =>
   useQuery({
     queryKey: socialKeys.profile(username),
-    queryFn: () => api<PublicProfile>(`/profiles/${enc(username)}`),
+    queryFn: ({ client, queryKey }) => readItem<PublicProfile>(client, queryKey, `/profiles/${enc(username)}`),
     enabled: username !== "",
     retry: retryTransient,
   });
@@ -508,16 +529,31 @@ export function useRespondFollowRequest() {
   });
 }
 
-/** Bloquear e desbloquear mudam o que aparece em quase tudo na Rede. */
-function useBlockMutation(method: "PUT" | "DELETE") {
+const BLOCK_KEY = ["social", "block"] as const;
+
+/**
+ * Bloquear muda o que aparece em quase tudo na Rede. NÃO espera as releituras: a do post (ou perfil)
+ * bloqueado dá 404 e desmonta o painel, e o `onSuccess` de quem chamou (fechar, sair) se perderia.
+ */
+export function useBlock() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method }),
+    mutationKey: BLOCK_KEY,
+    mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method: "PUT" }),
+    onSuccess: () => void invalidateVisibility(queryClient),
+  });
+}
+
+/** Há um bloqueio em andamento: a folha que o mostra não pode fechar no meio. */
+export const useIsBlocking = () => useIsMutating({ mutationKey: BLOCK_KEY }) > 0;
+
+export function useUnblock() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) => api<void>(`/blocks/${enc(userId)}`, { method: "DELETE" }),
     onSuccess: () => invalidateVisibility(queryClient),
   });
 }
-export const useBlock = () => useBlockMutation("PUT");
-export const useUnblock = () => useBlockMutation("DELETE");
 
 /** `status: "received"` = denúncia registrada (a moderação é humana e fora do app). */
 export const useReport = () =>

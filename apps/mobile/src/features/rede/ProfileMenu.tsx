@@ -2,6 +2,7 @@ import { Ellipsis } from "lucide-react-native";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
+import { useIsBlocking } from "@/api/social";
 import { Button } from "@/ui/Button";
 import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
@@ -25,6 +26,7 @@ type Props = {
 export function ProfileMenu({ userId, handle, onLeave }: Props) {
   const { colors } = useTheme();
   const [panel, setPanel] = useState<Panel>("closed");
+  const blocking = useIsBlocking();
   const close = () => setPanel("closed");
   return (
     <>
@@ -36,7 +38,7 @@ export function ProfileMenu({ userId, handle, onLeave }: Props) {
       >
         <Ellipsis size={22} color={colors.ink} />
       </Pressable>
-      <Sheet visible={panel !== "closed"} onClose={close}>
+      <Sheet visible={panel !== "closed"} onClose={close} locked={blocking}>
         {panel === "menu" ? (
           <View style={styles.box}>
             <Text variant="heading" accessibilityRole="header">

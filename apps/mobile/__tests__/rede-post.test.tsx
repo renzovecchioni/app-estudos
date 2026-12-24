@@ -3,6 +3,7 @@ import { Share } from "react-native";
 
 import PostScreen from "@/app/(tabs)/rede/post/[id]";
 import { ApiError, api } from "@/api/client";
+import { socialKeys } from "@/api/social";
 import type { AuthorOut, CommentOut, CommentPage, CommentThread, Me, PostOut } from "@/api/types";
 
 import { renderScreen } from "./helpers/render";
@@ -169,6 +170,38 @@ describe("Post: leitura", () => {
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Voltar" }));
     expect(mockRouter.back).toHaveBeenCalled();
+  });
+
+  test.each([
+    ["apagado ou ocultado", "Publicacao nao encontrada"],
+    ["de quem foi bloqueado", "Post nao encontrado"],
+  ])("post %s depois de aberto: some da tela e do cache, mesmo com dado guardado", async (_caso, detail) => {
+    let current: PostOut | Error = post();
+    serve({ comments: pageOf([thread("t1", CAIO)]), routes: { "GET /posts/p1": () => current } });
+    const { client } = await renderScreen(<PostScreen />);
+    expect(await screen.findByText("Alguem explica P(A|B)?")).toBeTruthy();
+    current = new ApiError(404, detail);
+    await act(async () => client.invalidateQueries({ queryKey: socialKeys.post("p1") }));
+    expect(await screen.findByText("Esta publicação não está disponível")).toBeTruthy();
+    expect(screen.queryByText("Alguem explica P(A|B)?")).toBeNull();
+    expect(screen.queryByText("Texto t1")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Menu da publicação" })).toBeNull();
+    expect(client.getQueryData(socialKeys.post("p1"))).toBeUndefined();
+    // Uma releitura que falha por outro motivo não traz o conteúdo antigo de volta.
+    current = new ApiError(403, "Sem permissao");
+    await act(async () => client.invalidateQueries({ queryKey: socialKeys.post("p1") }));
+    expect(await screen.findByText("Sem permissao")).toBeTruthy();
+    expect(screen.queryByText("Alguem explica P(A|B)?")).toBeNull();
+  });
+
+  test("falha passageira ao reler mantém o post na tela", async () => {
+    let current: PostOut | Error = post();
+    serve({ routes: { "GET /posts/p1": () => current } });
+    const { client } = await renderScreen(<PostScreen />);
+    await screen.findByText("Alguem explica P(A|B)?");
+    current = new ApiError(429, "Muitas requisicoes");
+    await act(async () => client.invalidateQueries({ queryKey: socialKeys.post("p1") }));
+    expect(screen.getByText("Alguem explica P(A|B)?")).toBeTruthy();
   });
 
   test("erro ao carregar mostra Tentar de novo e relê o post", async () => {
@@ -695,6 +728,87 @@ describe("Post: menu", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Confirmar bloqueio" }));
     expect(await screen.findByText("Muitas requisicoes")).toBeTruthy();
     expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  test("enquanto o bloqueio está em andamento o painel não fecha nem cancela", async () => {
+    let finish!: () => void;
+    serve({ routes: { "PUT /blocks/u2": () => new Promise<void>((resolve) => (finish = () => resolve())) } });
+    await renderScreen(<PostScreen />);
+    await openMenu();
+    await fireEvent.press(screen.getByRole("button", { name: "Bloquear @bia" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Confirmar bloqueio" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Cancelar" }).props.accessibilityState.disabled).toBe(true),
+    );
+    await fireEvent.press(screen.getByRole("button", { name: "Cancelar" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Fechar painel" }));
+    await fireEvent(screen.getByTestId("sheet"), "requestClose"); // botão voltar do Android
+    expect(screen.getByRole("button", { name: "Confirmar bloqueio" })).toBeTruthy();
+    await act(async () => finish());
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Confirmar bloqueio" })).toBeNull();
+  });
+
+  test("bloquear sai da tela sem esperar as releituras da Rede", async () => {
+    let blocked = false;
+    serve({
+      routes: {
+        "PUT /blocks/u2": () => void (blocked = true),
+        "GET /posts/p1": () => (blocked ? new Promise(() => {}) : post()),
+      },
+    });
+    await renderScreen(<PostScreen />);
+    await openMenu();
+    await fireEvent.press(screen.getByRole("button", { name: "Bloquear @bia" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Confirmar bloqueio" }));
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+  });
+
+  test("depois de um erro no bloqueio o painel volta a fechar", async () => {
+    serve({ routes: { "PUT /blocks/u2": new ApiError(429, "Muitas requisicoes") } });
+    await renderScreen(<PostScreen />);
+    await openMenu();
+    await fireEvent.press(screen.getByRole("button", { name: "Bloquear @bia" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Confirmar bloqueio" }));
+    await screen.findByText("Muitas requisicoes");
+    await fireEvent.press(screen.getByRole("button", { name: "Fechar painel" }));
+    expect(screen.queryByRole("button", { name: "Confirmar bloqueio" })).toBeNull();
+  });
+
+  test("bloquear o autor de um comentário: confirma, chama PUT /blocks/{id} e o comentário some", async () => {
+    let blocked = false;
+    serve({
+      comments: () => pageOf(blocked ? [thread("t2", DANI)] : [thread("t1", CAIO), thread("t2", DANI)]),
+      routes: { "PUT /blocks/u3": () => void (blocked = true) },
+    });
+    await renderScreen(<PostScreen />);
+    await screen.findByText("Texto t1");
+    await fireEvent.press(
+      await within(commentBox("t1")).findByRole("button", { name: "Bloquear @caio: comentário de Caio Reis" }),
+    );
+    expect(calls("PUT", "/blocks/u3")).toHaveLength(0);
+    expect(screen.getByRole("header", { name: "Bloquear @caio?" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirmar bloqueio" }));
+    await waitFor(() => expect(screen.queryByText("Texto t1")).toBeNull());
+    expect(calls("PUT", "/blocks/u3")).toHaveLength(1);
+    // Continua na publicação, que é de outra pessoa, com o painel fechado.
+    expect(screen.getByText("Texto t2")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirmar bloqueio" })).toBeNull();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  test("bloquear também aparece em resposta, e nunca no próprio comentário nem no removido", async () => {
+    serve({
+      comments: pageOf([
+        thread("t1", ANA, [comment("r1", DANI)]),
+        thread("t2", null, [comment("r2", CAIO)], { body: null, status: "removido" }),
+      ]),
+    });
+    await renderScreen(<PostScreen />);
+    await screen.findByText("Texto r1");
+    expect(await within(commentBox("r1")).findByRole("button", { name: /^Bloquear @dani/ })).toBeTruthy();
+    expect(within(commentBox("t1")).queryByRole("button", { name: /^Bloquear/ })).toBeNull();
+    expect(within(commentBox("t2")).queryByRole("button", { name: /^Bloquear/ })).toBeNull();
   });
 
   test("apagar a publicação exige dois toques e volta ao feed", async () => {
