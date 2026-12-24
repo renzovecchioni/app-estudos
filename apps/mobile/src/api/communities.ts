@@ -228,13 +228,43 @@ export function useUpdateCommunity() {
   });
 }
 
+/**
+ * Canais da comunidade que o cache conhece (do detalhe e da lista de canais). O canal não diz de qual
+ * comunidade é, então é por aqui que se acha o que esquecer; leia ANTES de remover essas consultas.
+ */
+function cachedChannelIds(client: QueryClient, communityId: string): string[] {
+  const idsOf = (data: unknown) => (Array.isArray(data) ? data : []).map((c: { id?: string }) => c.id);
+  const detail = client.getQueryData<Partial<CommunityDetail>>(communityKeys.community(communityId));
+  const listed = client.getQueryData<ChannelOut[]>(communityKeys.channels(communityId));
+  return [...new Set([...idsOf(detail?.channels), ...idsOf(listed)])].filter(
+    (id): id is string => typeof id === "string",
+  );
+}
+
+/** Mensagens e lista de membros dos canais: quem perdeu a comunidade não deve ver isso de novo do cache. */
+function forgetChannelsOf(client: QueryClient, channelIds: string[]) {
+  for (const channelId of channelIds) {
+    client.removeQueries({ queryKey: communityKeys.messages(channelId) });
+    client.removeQueries({ queryKey: communityKeys.channelMembers(channelId) });
+  }
+}
+
+/** Entrar, sair e apagar mudam de onde vêm os posts do feed "Seguindo" (ADR 0009). */
+const invalidateMine = (client: QueryClient, ...more: QueryKey[]) =>
+  invalidate(client, communityKeys.lists, socialKeys.feed("following"), ...more);
+
+/**
+ * NÃO espera as releituras: a tela da comunidade pode estar montada e uma releitura que dê 404 a
+ * desmontaria, perdendo o `onSuccess` de quem chamou (a mesma razão de `useLeave`).
+ */
 export function useDeleteCommunity() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (communityId: string) => api<void>(communityPath(communityId), { method: "DELETE" }),
     onSuccess: (_data, communityId) => {
+      forgetChannelsOf(client, cachedChannelIds(client, communityId));
       client.removeQueries({ queryKey: communityKeys.community(communityId) });
-      return invalidate(client, communityKeys.lists);
+      void invalidateMine(client);
     },
   });
 }
@@ -247,7 +277,7 @@ export function useJoin() {
       api<MembershipOut>(`${communityPath(communityId)}/join`, { method: "POST" }),
     // Um convite pendente para a mesma comunidade deixa de valer.
     onSuccess: (_data, communityId) =>
-      invalidate(client, communityKeys.lists, communityKeys.community(communityId), communityKeys.invitations),
+      invalidateMine(client, communityKeys.community(communityId), communityKeys.invitations),
   });
 }
 
@@ -260,8 +290,10 @@ export function useLeave() {
   return useMutation({
     mutationFn: (communityId: string) =>
       api<MembershipOut>(`${communityPath(communityId)}/membership`, { method: "DELETE" }),
-    onSuccess: (_data, communityId) =>
-      void invalidate(client, communityKeys.lists, communityKeys.community(communityId)),
+    onSuccess: (_data, communityId) => {
+      forgetChannelsOf(client, cachedChannelIds(client, communityId));
+      void invalidateMine(client, communityKeys.community(communityId));
+    },
   });
 }
 

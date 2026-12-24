@@ -371,14 +371,14 @@ const cases: [string, () => AnyMutation, unknown, [string, string, unknown?], Ca
     useJoin,
     "k1",
     ["POST", "/communities/k1/join"],
-    ["mine", "discover", "k1", "channels", "members", "requests", "bans", "invitations"],
+    ["mine", "discover", "k1", "channels", "members", "requests", "bans", "invitations", "following"],
   ],
   [
     "sair",
     useLeave,
     "k1",
     ["DELETE", "/communities/k1/membership"],
-    ["mine", "discover", "k1", "channels", "members", "requests", "bans"],
+    ["mine", "discover", "k1", "channels", "members", "requests", "bans", "following"],
   ],
   [
     "aceitar pedido",
@@ -487,7 +487,7 @@ test.each(cases)("%s: rota certa e invalida só o que muda", async (_name, hook,
   expect(invalidated.sort()).toEqual([...changed].sort());
 });
 
-test("apagar comunidade tira do cache só o que é dela", async () => {
+test("apagar comunidade tira do cache só o que é dela e relê as listas e o feed Seguindo", async () => {
   apiMock.mockResolvedValue(undefined);
   const { result, client } = await setup(() => useDeleteCommunity());
   for (const key of Object.values(CACHE)) client.setQueryData(key, {});
@@ -496,7 +496,53 @@ test("apagar comunidade tira do cache só o que é dela", async () => {
   expect(client.getQueryState(CACHE.k1)).toBeUndefined();
   expect(client.getQueryState(CACHE.members)).toBeUndefined();
   expect(client.getQueryState(CACHE.mine)!.isInvalidated).toBe(true);
+  expect(client.getQueryState(CACHE.following)!.isInvalidated).toBe(true);
+  expect(client.getQueryState(CACHE.social)!.isInvalidated).toBe(false);
   expect(client.getQueryState(CACHE.k2)!.isInvalidated).toBe(false);
+});
+
+/** Cache de duas comunidades: k1 tem os canais c1 e c2; k2 tem c9. */
+function seedChannels(client: QueryClient) {
+  client.setQueryData(K.community("k1"), { channels: [{ id: "c1" }] });
+  client.setQueryData(K.channels("k1"), [{ id: "c1" }, { id: "c2" }]);
+  client.setQueryData(K.community("k2"), { channels: [{ id: "c9" }] });
+  for (const id of ["c1", "c2", "c9"]) {
+    client.setQueryData(K.messages(id), { pages: [], pageParams: [] });
+    client.setQueryData(K.channelMembers(id), { items: [], public: true });
+  }
+}
+const cachedChannels = (client: QueryClient) =>
+  ["c1", "c2", "c9"].filter(
+    (id) => client.getQueryState(K.messages(id)) || client.getQueryState(K.channelMembers(id)),
+  );
+
+test.each([
+  ["sair", useLeave],
+  ["apagar a comunidade", useDeleteCommunity],
+])("%s: as mensagens e os membros dos canais dela saem do cache, os de outra comunidade ficam", async (_n, hook) => {
+  apiMock.mockResolvedValue({});
+  const { result, client } = await setup(hook as () => AnyMutation);
+  seedChannels(client);
+  await act(async () => void (await result.current.mutateAsync("k1" as never)));
+  expect(cachedChannels(client)).toEqual(["c9"]);
+});
+
+test.each([
+  ["sair", useLeave],
+  ["apagar a comunidade", useDeleteCommunity],
+])("%s não espera as releituras (a de uma privada daria 404 e desmontaria a tela)", async (_n, hook) => {
+  apiMock.mockResolvedValue({});
+  const { result, client } = await setup(hook as () => AnyMutation);
+  client.setQueryData(K.list("mine"), {});
+  // A releitura nunca termina: se o `onSuccess` a esperasse, a mutação não resolveria.
+  const refetch = jest.spyOn(client, "invalidateQueries").mockReturnValue(new Promise(() => {}));
+  let resolved = false;
+  await act(async () => {
+    await result.current.mutateAsync("k1" as never);
+    resolved = true;
+  });
+  expect(resolved).toBe(true);
+  expect(refetch).toHaveBeenCalled();
 });
 
 test("apagar canal tira as mensagens dele do cache e relê os canais", async () => {
