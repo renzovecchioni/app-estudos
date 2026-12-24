@@ -25,7 +25,7 @@ from estudos.modules.social.schemas import (
     SearchOut,
 )
 
-SearchType = Literal["all", "users", "posts", "subjects", "topics", "questions"]
+SearchType = Literal["all", "users", "posts", "subjects", "topics", "questions", "communities"]
 
 router = APIRouter()
 posts_router = APIRouter(prefix="/posts", tags=["posts"])
@@ -193,7 +193,9 @@ async def search(
     q: Annotated[str, Query(max_length=500)],
     kind: Annotated[SearchType, Query(alias="type")] = "all",
 ):
-    """Usuarios, posts, materias, assuntos e questoes que o usuario ja pode ver (10 por tipo)."""
+    """Usuarios, posts, materias, assuntos e questoes que o usuario ja pode ver (10 por tipo).
+
+    `type=communities` traz so comunidades publicas; `all` nao as inclui."""
     term = search_service.clean_query(q)
     if term is None:  # a forma do pedido e validada antes de qualquer consulta
         raise HTTPException(

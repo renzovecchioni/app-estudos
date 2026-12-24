@@ -25,6 +25,7 @@ from estudos.modules.communities.schemas import (
 )
 from estudos.modules.communities.visibility import (
     COMMUNITY_NOT_FOUND,
+    active_member_count,
     active_role,
     get_visible_community,
     membership_is,
@@ -190,15 +191,8 @@ async def build_community_outs(
     ids = [c.id for c in communities]
     if not ids:
         return []
-    members = (
-        select(func.count())
-        .select_from(CommunityMember)
-        .where(CommunityMember.community_id == Community.id, CommunityMember.status == "active")
-        .correlate(Community)
-        .scalar_subquery()
-    )
     rows = await session.execute(
-        select(Community.id, members, CommunityMember)
+        select(Community.id, active_member_count(), CommunityMember)
         .outerjoin(
             CommunityMember,
             and_(

@@ -69,6 +69,7 @@ class PostIn(BaseModel):
     visibility: Visibility
     subject_id: UUID | None = None
     topic_id: UUID | None = None
+    community_id: UUID | None = None  # publica, com o autor como membro ativo
     attachment_file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
     question: QuestionIn | None = None
     achievement_type: AchievementType | None = None
@@ -181,6 +182,9 @@ class PostOut(BaseModel):
     audience: EffectiveAudience
     subject: NamedRef | None
     topic: NamedRef | None
+    # Selo da comunidade. So vem quando ela existe, nao foi apagada e e publica; sem selo a chave
+    # nao aparece na resposta (o formato do post da Rede comum nao muda).
+    community: NamedRef | None = Field(default=None, exclude_if=lambda v: v is None)
     attachments: list[AttachmentOut]
     question: QuestionView | None
     achievement: dict | None
@@ -283,11 +287,22 @@ class QuestionHit(BaseModel):
     subject_name: str
 
 
+class CommunityHit(BaseModel):
+    id: UUID
+    name: str
+    category: str
+    member_count: int  # so membros ativos
+
+
 class SearchOut(BaseModel):
-    """Ate 10 itens por tipo; o tipo nao pedido vem como lista vazia."""
+    """Ate 10 itens por tipo; o tipo nao pedido vem como lista vazia.
+
+    `communities` so existe na resposta de `type=communities`: `all` e os outros tipos nao mudam.
+    """
 
     users: list[UserHit]
     posts: list[PostOut]
     subjects: list[SubjectHit]
     topics: list[TopicHit]
     questions: list[QuestionHit]
+    communities: list[CommunityHit] | None = Field(default=None, exclude_if=lambda v: v is None)

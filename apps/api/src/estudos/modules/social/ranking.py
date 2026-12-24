@@ -9,13 +9,20 @@ RECENCY_WINDOW_HOURS = 48
 RECENCY_MAX = 10.0
 SUBJECT_BONUS = 5.0
 FOLLOWED_BONUS = 3.0
+COMMUNITY_BONUS = 3.0
 ENGAGEMENT_CAP = 5.0
 
 
 def feed_score(
-    age_hours: float, subject_match: bool, author_followed: bool, supports: int, comments: int
+    age_hours: float,
+    subject_match: bool,
+    author_followed: bool,
+    supports: int,
+    comments: int,
+    community_member: bool = False,
 ) -> float:
-    """Recencia (10 -> 0 em 48 h) + materia do aluno + autor seguido + engajamento (maximo 5)."""
+    """Recencia (10 -> 0 em 48 h) + materia do aluno + autor seguido + comunidade de que participa
+    + engajamento (maximo 5)."""
     recency = (RECENCY_WINDOW_HOURS - age_hours) / RECENCY_WINDOW_HOURS * RECENCY_MAX
     recency = min(RECENCY_MAX, max(0.0, recency))
     engagement = min(ENGAGEMENT_CAP, 0.5 * supports + 1.0 * comments)
@@ -23,6 +30,7 @@ def feed_score(
         recency
         + (SUBJECT_BONUS if subject_match else 0.0)
         + (FOLLOWED_BONUS if author_followed else 0.0)
+        + (COMMUNITY_BONUS if community_member else 0.0)
         + engagement
     )
 
@@ -36,6 +44,7 @@ class FeedCandidate:
     author_followed: bool
     supports: int
     comments: int
+    community_member: bool = False
 
     @property
     def score(self) -> float:
@@ -45,6 +54,7 @@ class FeedCandidate:
             self.author_followed,
             self.supports,
             self.comments,
+            self.community_member,
         )
 
 

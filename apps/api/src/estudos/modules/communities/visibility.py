@@ -13,7 +13,7 @@ from collections.abc import Collection
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Uuid, and_, any_, literal, or_, select
+from sqlalchemy import ColumnElement, Uuid, and_, any_, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,6 +113,24 @@ def active_role(membership: CommunityMember | None) -> str | None:
     if membership is None or membership.status != "active":
         return None
     return membership.role
+
+
+def active_member_count():
+    """Subconsulta escalar: membros ativos da `Community` da consulta externa."""
+    return (
+        select(func.count())
+        .select_from(CommunityMember)
+        .where(CommunityMember.community_id == Community.id, CommunityMember.status == "active")
+        .correlate(Community)
+        .scalar_subquery()
+    )
+
+
+def listed_communities() -> ColumnElement[bool]:
+    """Condicao sobre `Community`: publica e nao apagada, o que a Rede pode citar a qualquer um
+    (selo do post e busca). NAO da acesso: abrir a comunidade continua em `visible_communities`.
+    """
+    return and_(Community.visibility == "public", Community.deleted_at.is_(None))
 
 
 # --- canais -------------------------------------------------------------------------------

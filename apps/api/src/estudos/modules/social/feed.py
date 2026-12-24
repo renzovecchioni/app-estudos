@@ -11,6 +11,8 @@ from sqlalchemy import and_, exists, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
+from estudos.modules.communities.models import Community
+from estudos.modules.communities.visibility import membership_is, visible_communities
 from estudos.modules.profiles.models import Follow
 from estudos.modules.profiles.policy import can_participate
 from estudos.modules.social import ranking
@@ -41,14 +43,35 @@ def _followed_by(viewer: User):
     )
 
 
+def _in_my_communities(viewer: User):
+    """Posts com o rotulo de uma comunidade publica de que `viewer` e membro ativo.
+
+    So escolhe posts; quem pode le-los continua decidido por `visible_posts`. Os dois predicados
+    de comunidade juntos negam a apagada e o vinculo antigo de um menor restrito.
+    """
+    return (
+        select(Community.id)
+        .where(
+            Community.id == Post.community_id,
+            Community.visibility == "public",
+            visible_communities(viewer),
+            membership_is(viewer, "active"),
+        )
+        .correlate(Post)
+        .exists()
+    )
+
+
 async def following_feed(session: AsyncSession, viewer: User, cursor: str | None) -> FeedPage:
-    """Posts dos seguidos (aceitos) e os proprios, mais novos primeiro, 20 por pagina."""
-    # Quem nao participa da rede (menor restrito, sem username) nao tem "seguindo": so os
-    # proprios posts, mesmo que sobre um seguimento antigo (a idade pode ter mudado).
-    authors = Post.author_id == viewer.id
+    """Posts dos seguidos (aceitos), das comunidades publicas de que `viewer` e membro ativo e os
+    proprios, mais novos primeiro, 20 por pagina."""
+    # Seguimento so vale para quem participa da rede: em menor restrito ou sem username, um
+    # vinculo antigo pode ter sobrado (a idade pode ter mudado). As comunidades tem a propria
+    # regra: o adulto que perdeu o username continua membro, entao segue vendo os posts delas.
+    chosen = or_(Post.author_id == viewer.id, _in_my_communities(viewer))
     if can_participate(viewer.birth_date, viewer.username):
-        authors = or_(authors, _followed_by(viewer))
-    query = select(Post).where(authors, visible_posts(viewer))
+        chosen = or_(chosen, _followed_by(viewer))
+    query = select(Post).where(chosen, visible_posts(viewer))
     if cursor is not None:
         before_at, before_id = decode_cursor(cursor)
         query = query.where(tuple_(Post.created_at, Post.id) < tuple_(before_at, before_id))
@@ -75,6 +98,7 @@ async def for_you_feed(session: AsyncSession, viewer: User, page: int) -> FeedPa
                 Post,
                 enrolled.correlate(Post).label("subject_match"),
                 _followed_by(viewer).label("author_followed"),
+                _in_my_communities(viewer).label("community_member"),
                 post_counter(PostSupport).label("supports"),
                 # Mesmos contadores do `PostOut`: comentario apagado ou oculto nao conta.
                 post_counter(
@@ -102,6 +126,7 @@ async def for_you_feed(session: AsyncSession, viewer: User, page: int) -> FeedPa
             author_followed=row.author_followed,
             supports=row.supports,
             comments=row.comments,
+            community_member=row.community_member,
         )
         for row in rows
     )

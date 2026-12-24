@@ -9,13 +9,20 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import and_, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.text import normalize_search
+from estudos.modules.communities.models import Community
+from estudos.modules.communities.visibility import (
+    COMMUNITY_NOT_FOUND,
+    active_role,
+    get_visible_community,
+    listed_communities,
+)
 from estudos.modules.files.models import File
 from estudos.modules.files.service import in_use
 from estudos.modules.profiles.policy import can_participate, can_publish, effective_audience
@@ -93,6 +100,18 @@ async def _resolve_scope(
     return subject_id, topic_id
 
 
+async def _check_community(session: AsyncSession, user: User, community_id: UUID | None) -> None:
+    """404 (o mesmo de comunidade inexistente) se ela nao e publica ou o autor nao e membro ativo.
+
+    Quem PODE publicar ja foi conferido por `_publish_denial`; todo papel ativo publica.
+    """
+    if community_id is None:
+        return
+    community, membership = await get_visible_community(session, user, community_id)
+    if community.visibility != "public" or active_role(membership) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, COMMUNITY_NOT_FOUND)
+
+
 def _search_text(*parts: str | None) -> str:
     return normalize_search(" ".join(p for p in parts if p))[:SEARCH_TEXT_MAX]
 
@@ -107,6 +126,7 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
             "Seu perfil e so para seguidores: o post tambem precisa ser so para seguidores",
         )
 
+    await _check_community(session, user, data.community_id)
     subject_id, topic_id = await _resolve_scope(session, user, data.subject_id, data.topic_id)
     files = await _lock_attachments(session, user, data.attachment_file_ids)
     if data.kind == "routine" and not any(f.mime.startswith("image/") for f in files):
@@ -145,6 +165,7 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
         visibility=data.visibility,
         subject_id=subject_id,
         topic_id=topic_id,
+        community_id=data.community_id,
         question=question,
         achievement=achievement,
         search_text=_search_text(data.title, body, question["statement"] if question else None),
@@ -212,7 +233,7 @@ async def build_post_outs(
 ) -> list[PostOut]:
     """`PostOut` de cada post, na ordem recebida, em DUAS consultas para qualquer quantidade.
 
-    1) autor, materia, assunto, contadores e marcas do visitante (subconsultas por post);
+    1) autor, materia, assunto, comunidade, contadores e marcas do visitante;
     2) anexos de todos os posts por `IN`.
     Defesa em profundidade: a 1a consulta repete `visible_posts`; um post que o visitante nao
     pode ver e descartado (quem chama ja deveria ter filtrado).
@@ -239,6 +260,8 @@ async def build_post_outs(
             Subject.name.label("subject_name"),
             Topic.id.label("topic_id"),
             Topic.name.label("topic_name"),
+            Community.id.label("community_id"),
+            Community.name.label("community_name"),
             post_counter(PostSupport).label("support_count"),
             post_counter(Comment, Comment.deleted_at.is_(None), Comment.hidden_at.is_(None)).label(
                 "comment_count"
@@ -252,6 +275,8 @@ async def build_post_outs(
         .join(User, User.id == Post.author_id)
         .outerjoin(Subject, Subject.id == Post.subject_id)
         .outerjoin(Topic, Topic.id == Post.topic_id)
+        # Apagar a comunidade e logico: a FK continua, o selo e que some.
+        .outerjoin(Community, and_(Community.id == Post.community_id, listed_communities()))
         .where(Post.id.in_(ids), visible_posts(viewer))
     )
     extra = {row.id: row for row in rows}
@@ -291,6 +316,11 @@ async def build_post_outs(
                     {"id": row.subject_id, "name": row.subject_name} if row.subject_id else None
                 ),
                 topic={"id": row.topic_id, "name": row.topic_name} if row.topic_id else None,
+                community=(
+                    {"id": row.community_id, "name": row.community_name}
+                    if row.community_id
+                    else None
+                ),
                 attachments=attachments.get(post.id, []),
                 question=question_view(
                     post.question,

@@ -1,16 +1,17 @@
-"""Busca da Rede (Fase 4): usuarios, posts, materias, assuntos e questoes.
+"""Busca da Rede: usuarios, posts, materias, assuntos, questoes e comunidades.
 
 Regra de ouro: o filtro de visibilidade entra na MESMA consulta que filtra pelo termo e antes
 do `LIMIT`. Item invisivel nunca ocupa vaga, nunca muda a ordem e nunca gera erro diferente
 (sem oraculo de existencia). A visibilidade vem das portas unicas: `visible_posts` (posts),
 `visible_subjects` (materias, assuntos e questoes) e `blocked_ids` + `participant_filter`
-(usuarios); nada e reimplementado aqui.
+(usuarios); nada e reimplementado aqui. Comunidades: so as publicas e nao apagadas
+(`listed_communities`), iguais para todos.
 
 O termo chega normalizado de `normalize_search` (Python); `users.search_text` e
-`posts.search_text` foram gravados com a mesma funcao. Materias, assuntos e questoes comparam
-`unaccent(lower(campo))` no SQL.
+`posts.search_text` foram gravados com a mesma funcao. Materias, assuntos, questoes e comunidades
+comparam `unaccent(lower(campo))` no SQL.
 Limite conhecido: letras que o Python e o `unaccent` do Postgres tratam diferente (ß, ø, ł, đ,
-æ) podem nao casar entre si nessas tres buscas; fica para quando houver coluna normalizada.
+æ) podem nao casar entre si nessas buscas; fica para quando houver coluna normalizada.
 """
 
 import re
@@ -19,10 +20,13 @@ from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.text import LIKE_ESCAPE, escape_like, normalize_search
+from estudos.modules.communities.models import Community
+from estudos.modules.communities.visibility import active_member_count, listed_communities
 from estudos.modules.profiles.service import blocked_ids, participant_filter
 from estudos.modules.questions.models import Question
 from estudos.modules.social.models import Post
 from estudos.modules.social.schemas import (
+    CommunityHit,
     PostOut,
     QuestionHit,
     SearchOut,
@@ -157,8 +161,20 @@ async def search_questions(session: AsyncSession, viewer: User, term: str) -> li
     ]
 
 
+async def search_communities(session: AsyncSession, term: str) -> list[CommunityHit]:
+    """So pelo nome. Nao depende de quem busca: abrir a comunidade tem a propria regra."""
+    query = select(
+        Community.id, Community.name, Community.category, active_member_count().label("members")
+    ).where(listed_communities(), _contains(_folded(Community.name), term))
+    rows = await session.execute(_by_name(query, Community.name, term, Community.id))
+    return [CommunityHit(id=i, name=n, category=c, member_count=m) for i, n, c, m in rows]
+
+
 async def search(session: AsyncSession, viewer: User, term: str, kind: str = "all") -> SearchOut:
-    """Ate 10 itens por tipo pedido; os outros tipos voltam como lista vazia."""
+    """Ate 10 itens por tipo pedido; os outros tipos voltam como lista vazia.
+
+    Comunidades so quando pedidas (`communities`): `all` continua com os tipos da Fase 4.
+    """
     out = SearchOut(users=[], posts=[], subjects=[], topics=[], questions=[])
     if kind in ("all", "users"):
         out.users = await search_users(session, viewer, term)
@@ -170,4 +186,6 @@ async def search(session: AsyncSession, viewer: User, term: str, kind: str = "al
         out.topics = await search_topics(session, viewer, term)
     if kind in ("all", "questions"):
         out.questions = await search_questions(session, viewer, term)
+    if kind == "communities":
+        out.communities = await search_communities(session, term)
     return out
