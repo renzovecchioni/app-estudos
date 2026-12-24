@@ -1,4 +1,4 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
@@ -17,7 +17,9 @@ const DEFAULT_MINUTES = 20;
 
 export default function AdicionarScreen() {
   const router = useRouter();
-  const [query, setQuery] = useState("");
+  // Vindo da busca da Rede, a matéria escolhida já chega digitada e aparece no topo da lista.
+  const { q } = useLocalSearchParams<{ q?: string }>();
+  const [query, setQuery] = useState(q ?? "");
   const debounced = useDebouncedValue(query.trim(), 300);
   const results = useSubjectSearch(debounced);
   const enrollments = useEnrollments();

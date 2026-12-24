@@ -5,7 +5,7 @@ import { tokens } from "./tokens";
 
 type Props = Pick<
   TextInputProps,
-  "value" | "onChangeText" | "secureTextEntry" | "keyboardType" | "autoCapitalize" | "placeholder" | "maxLength" | "multiline"
+  "value" | "onChangeText" | "secureTextEntry" | "keyboardType" | "autoCapitalize" | "placeholder" | "maxLength" | "multiline" | "autoFocus"
 > & { label: string };
 
 export function Field({ label, ...input }: Props) {

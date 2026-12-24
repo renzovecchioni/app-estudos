@@ -1,12 +1,14 @@
-import { act, fireEvent, screen } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 
 import { ApiError, api } from "@/api/client";
 import AdicionarScreen from "@/app/(tabs)/aprender/adicionar";
 
 import { renderScreen, router } from "./helpers/render";
 
+let mockParams: { q?: string } = {};
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
@@ -28,6 +30,7 @@ function calls(method: string, prefix: string) {
 }
 
 beforeEach(() => {
+  mockParams = {};
   apiMock.mockReset();
   router.replace.mockReset();
   apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
@@ -152,4 +155,12 @@ describe("Outros", () => {
 test("no tema escuro a tela renderiza", async () => {
   await renderScreen(<AdicionarScreen />, { scheme: "dark" });
   expect(await screen.findByText("Química")).toBeTruthy();
+});
+
+test("vindo da busca da Rede, a matéria já chega digitada e é buscada", async () => {
+  mockParams = { q: "cond" };
+  await renderScreen(<AdicionarScreen />);
+  expect(screen.getByLabelText("Buscar matéria ou assunto").props.value).toBe("cond");
+  expect(await screen.findByText("Probabilidade")).toBeTruthy();
+  await waitFor(() => expect(calls("GET", "/subjects?q=cond")).toHaveLength(1));
 });
