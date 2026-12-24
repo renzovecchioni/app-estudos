@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.text import LIKE_ESCAPE, escape_like, fold_search
-from estudos.modules.communities import policy
+from estudos.modules.communities import events, policy
 from estudos.modules.communities.models import Channel, Community, CommunityMember
 from estudos.modules.communities.schemas import (
     ChannelRef,
@@ -379,3 +379,4 @@ async def delete_community(session: AsyncSession, actor: User, community_id: UUI
     community = await _get_administered(session, actor, community_id)
     community.deleted_at = clock.utcnow()
     await session.flush()
+    await events.community_deleted(session, community_id)

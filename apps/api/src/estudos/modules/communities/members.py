@@ -562,9 +562,11 @@ async def _hand_over(session: AsyncSession, community: Community) -> None:
     )
     if successor is None:
         community.deleted_at = clock.utcnow()
+        await session.flush()
+        await events.community_deleted(session, community.id)
     else:
         successor.role = "admin"
-    await session.flush()
+        await session.flush()
 
 
 async def leave_public_communities(session: AsyncSession, user: User) -> None:

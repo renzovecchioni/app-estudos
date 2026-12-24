@@ -1,13 +1,18 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
+from estudos.core.realtime import dsn_from, hub
 from estudos.modules.activity.router import router as activity_router
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
 from estudos.modules.communities.router import channels_router, invitations_router, messages_router
 from estudos.modules.communities.router import router as communities_router
+from estudos.modules.communities.ws import router as ws_router
 from estudos.modules.exams.router import router as exams_router
 from estudos.modules.files import service as files_service
 from estudos.modules.files.router import router as files_router
@@ -28,8 +33,18 @@ from estudos.modules.users.router import router as users_router
 _MULTIPART_OVERHEAD = 64 * 1024  # delimitadores e cabecalhos das partes
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Sobe e derruba o tempo real. Sem isto (testes com `ASGITransport`) o resto funciona."""
+    await hub.start(dsn_from(get_settings().database_url))
+    try:
+        yield
+    finally:
+        await hub.stop()
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="Estudos API", version="0.1.0")
+    app = FastAPI(title="Estudos API", version="0.1.0", lifespan=lifespan)
 
     # Teto do corpo (arquivo + folga do multipart), valido para todas as rotas.
     app.add_middleware(
@@ -72,6 +87,7 @@ def create_app() -> FastAPI:
         channels_router,
         messages_router,
         invitations_router,
+        ws_router,
     ):
         app.include_router(router)
     return app

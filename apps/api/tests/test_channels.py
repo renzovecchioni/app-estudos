@@ -361,12 +361,26 @@ async def test_making_public_opens_to_all_and_forgets_the_list(client, revoked):
 # --- apagar -----------------------------------------------------------------------------------
 
 
-async def test_delete_is_logical_and_admin_only(client, revoked):
+@pytest.fixture
+def changed(monkeypatch):
+    calls = []
+
+    async def record(session, channel_id):
+        assert session.in_transaction()
+        calls.append(str(channel_id))
+
+    monkeypatch.setattr(events, "changed", record)
+    return calls
+
+
+async def test_delete_is_logical_and_admin_only(client, changed):
     cid, ana, mod, bia, _ = await crew(client)
     chid = await new_channel(client, mod, cid, inside=[bia])
     for who in (mod, bia):
         assert (await delete(client, who, chid)).status_code == 403
+    assert changed == []
     assert (await delete(client, ana, chid)).status_code == 204
+    assert changed == [chid]  # quem assina o canal confere a leitura de novo e a perde
     r = await delete(client, ana, chid)
     assert r.status_code == 404 and r.json() == CHANNEL_NOT_FOUND
     assert await listing(client, bia, cid) == ["Geral"]
@@ -674,9 +688,8 @@ SCENARIOS = {
 }
 
 
-@pytest.mark.parametrize("scenario", SCENARIOS)
-@pytest.mark.parametrize("route", CHANNEL_ROUTES, ids=route_id)
-async def test_every_channel_route_returns_404_when_not_readable(client, route, scenario):
+async def unreadable_channel(client, scenario) -> tuple[dict, str, dict]:
+    """Monta um cenario de `SCENARIOS`: (visitante que nao le, canal, um membro do canal)."""
     visibility, channel_visibility, status, role, is_inside = SCENARIOS[scenario]
     ana, caio = await users(client, "ana", "caio")
     viewer = await make_user(
@@ -702,7 +715,13 @@ async def test_every_channel_route_returns_404_when_not_readable(client, route, 
                 update(Community).where(Community.id == UUID(c["id"])).values(deleted_at=WHEN)
             )
         await s.commit()
+    return viewer, chid, caio
 
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("route", CHANNEL_ROUTES, ids=route_id)
+async def test_every_channel_route_returns_404_when_not_readable(client, route, scenario):
+    viewer, chid, caio = await unreadable_channel(client, scenario)
     method, path, body = route
     for values in (
         {"channel_id": chid, "user_id": caio["id"]},

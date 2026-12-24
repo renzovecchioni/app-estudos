@@ -4,15 +4,17 @@
 Toda rota que le ou age sobre uma comunidade usa `visible_communities` (listas, imagem) ou
 `get_visible_community` (uma por id). A paridade com a regra pura e testada no produto
 cartesiano completo em `tests/test_community_visibility_parity.py`: mudou uma, muda a outra.
-Para canais, o mesmo com `readable_channels`, `get_readable_channel` e
+Para canais, o mesmo com `readable_channels`, `get_readable_channel`, `channel_readers` e
 `tests/test_channel_visibility_parity.py`; para mensagens, `readable_messages`,
 `get_readable_message` e `tests/test_message_parity.py`.
 """
 
+from collections.abc import Collection
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, Uuid, and_, any_, literal, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.communities import policy
@@ -25,7 +27,7 @@ from estudos.modules.communities.models import (
 )
 from estudos.modules.profiles.models import Block
 from estudos.modules.profiles.policy import can_participate
-from estudos.modules.profiles.service import adult_filter
+from estudos.modules.profiles.service import adult_filter, participant_filter
 from estudos.modules.users.models import User
 from estudos.modules.users.policy import is_restricted_minor
 
@@ -182,6 +184,56 @@ async def get_readable_channel(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, CHANNEL_NOT_FOUND)
     return row[0], row[1], row[2]
+
+
+async def channel_readers(
+    session: AsyncSession, channel_id: UUID, user_ids: Collection[UUID]
+) -> set[UUID]:
+    """Quais destes usuarios leem o canal agora: `can_read_channel` para varios de uma vez.
+
+    Usada a cada entrega do tempo real, por isso uma consulta so, seja qual for a quantidade. A
+    mesma tabela verdade de `readable_channels`, conferida no mesmo teste de paridade.
+    """
+    active = CommunityMember.status == "active"
+    sees = or_(
+        and_(Community.visibility == "private", active),
+        and_(
+            Community.visibility == "public",
+            adult_filter(),
+            CommunityMember.status.is_distinct_from("banned"),
+            or_(active, participant_filter()),
+        ),
+    )
+    reads = or_(
+        Channel.visibility == "public",
+        and_(
+            Channel.visibility == "private",
+            active,
+            or_(CommunityMember.role == "admin", ChannelMember.user_id.is_not(None)),
+        ),
+    )
+    found = await session.scalars(
+        select(User.id)
+        .join(Channel, Channel.id == channel_id)
+        .join(Community, Community.id == Channel.community_id)
+        .outerjoin(
+            CommunityMember,
+            and_(CommunityMember.community_id == Community.id, CommunityMember.user_id == User.id),
+        )
+        .outerjoin(
+            ChannelMember,
+            and_(ChannelMember.channel_id == Channel.id, ChannelMember.user_id == User.id),
+        )
+        .where(
+            # Um parametro so (vetor): `IN` com milhares de ids estouraria o limite do protocolo.
+            User.id == any_(literal(list(user_ids), ARRAY(Uuid))),
+            Channel.deleted_at.is_(None),
+            Community.deleted_at.is_(None),
+            sees,
+            reads,
+        )
+    )
+    return set(found)
 
 
 def can_write_here(viewer: User, community: Community, membership: CommunityMember | None) -> bool:

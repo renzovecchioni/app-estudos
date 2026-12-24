@@ -188,7 +188,7 @@ async def _make_private(
     """Fecha o canal e avisa cada membro que o lia e ficou de fora (admin continua lendo).
 
     Em comunidade publica, quem lia pela PREVIA sem ser membro tambem perde o acesso, mas nao ha
-    lista de quem sao: quem entrega avisos do canal precisa conferir a leitura de novo.
+    lista de quem sao: o `changed` faz a entrega conferir a leitura de cada assinante.
     """
     await _require_eligible(session, community, inside)
     channel.visibility = "private"
@@ -200,6 +200,7 @@ async def _make_private(
     )
     for user_id in left_out.all():
         await events.revoke(session, user_id, channel.id)
+    await events.changed(session, channel.id)
 
 
 async def update_channel(
@@ -244,6 +245,7 @@ async def delete_channel(session: AsyncSession, actor: User, channel_id: UUID) -
         raise _conflict("A comunidade precisa de pelo menos um canal")
     channel.deleted_at = clock.utcnow()
     await session.flush()
+    await events.changed(session, channel.id)  # a reconferencia encerra as assinaturas
 
 
 # --- membros de canal privado -------------------------------------------------------------

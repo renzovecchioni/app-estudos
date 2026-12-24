@@ -1,6 +1,8 @@
 """Paridade entre a regra pura (`can_read_channel`) e o SQL (`readable_channels`), e entre
 `can_write_channel` e `can_write_here` (que parte de um canal ja lido).
 
+`channel_readers` (varios usuarios de uma vez, usada pelo tempo real) entra na mesma conta.
+
 Produto cartesiano COMPLETO (visitante x comunidade x vinculo x papel x canal x estar no canal x
 apagados), gravado direto no banco: inclui estados que as rotas nao criam (menor em publica,
 banido com papel de admin, linha em canal publico), para provar que a leitura protege sozinha.
@@ -19,6 +21,7 @@ from estudos.modules.communities.policy import can_read_channel, can_write_chann
 from estudos.modules.communities.visibility import (
     CHANNEL_NOT_FOUND,
     can_write_here,
+    channel_readers,
     get_readable_channel,
     readable_channels,
 )
@@ -97,6 +100,10 @@ async def test_pure_and_sql_agree_on_every_combination():
 
     checked, readable, writable, mismatches = 0, {}, dict.fromkeys(viewers, 0), []
     async with SessionLocal() as s:
+        everyone = {row["id"] for row in viewers.values()} | {uuid4()}  # um id que nao existe
+        readers = {chid: await channel_readers(s, chid, everyone) for chid in cases}
+        assert await channel_readers(s, uuid4(), everyone) == set()
+        assert await channel_readers(s, next(iter(cases)), set()) == set()
         for kind, row in viewers.items():
             viewer = await s.get(User, row["id"])
             condition = readable_channels(viewer)
@@ -138,7 +145,8 @@ async def test_pure_and_sql_agree_on_every_combination():
                     one = writes = False
                 checked += 1
                 writable[kind] += writes
-                if (chid in alone, one, writes) != (expected, expected, may_write):
+                many = viewer.id in readers[chid]
+                if (chid in alone, one, many, writes) != (expected, expected, expected, may_write):
                     mismatches.append((kind, *case[1:]))
     assert not mismatches, mismatches[:10]
     assert checked == 4 * (2 * 2 * 10) * (2 * 2 * 2)

@@ -34,6 +34,12 @@ def create_access_token(user_id: UUID) -> str:
 
 
 def decode_access_token(token: str) -> UUID | None:
+    claims = decode_access_claims(token)
+    return claims[0] if claims else None
+
+
+def decode_access_claims(token: str) -> tuple[UUID, float] | None:
+    """(usuario, vencimento em segundos desde a epoca) de um token de acesso valido."""
     s = get_settings()
     try:
         payload = jwt.decode(
@@ -41,7 +47,7 @@ def decode_access_token(token: str) -> UUID | None:
         )
         if payload.get("typ") != "access":
             return None
-        return UUID(payload["sub"])
+        return UUID(payload["sub"]), float(payload["exp"])
     except (jwt.PyJWTError, ValueError):
         return None
 
