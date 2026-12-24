@@ -1,18 +1,45 @@
-import type { ReactNode } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { useState, type ReactNode } from "react";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-import { useThemedStyles, type Colors } from "./theme";
+import { useTheme, useThemedStyles, type Colors } from "./theme";
 import { tokens } from "./tokens";
 
-type Props = { children: ReactNode; scroll?: boolean };
+type Props = {
+  children: ReactNode;
+  scroll?: boolean;
+  /** Com `scroll`: ativa o puxar para atualizar. A promessa decide quando o indicador some. */
+  onRefresh?: () => Promise<unknown>;
+  testID?: string;
+};
 
-export function Screen({ children, scroll }: Props) {
+export function Screen({ children, scroll, onRefresh, testID }: Props) {
   const styles = useThemedStyles(makeStyles);
+  const { colors } = useTheme();
+  const [refreshing, setRefreshing] = useState(false);
+
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await onRefresh?.();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
       {scroll ? (
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        <ScrollView
+          testID={testID}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={
+            onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.ink} /> : undefined
+          }
+        >
+          {children}
+        </ScrollView>
       ) : (
         <View style={styles.content}>{children}</View>
       )}

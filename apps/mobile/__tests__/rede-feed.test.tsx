@@ -6,9 +6,12 @@ import { ApiError, api } from "@/api/client";
 import type { FeedPage, Me, PersonOut, PostOut } from "@/api/types";
 import { postHref, profileHref, requestsHref, searchHref } from "@/features/rede/routes";
 
-import { renderScreen, router } from "./helpers/render";
+import { focusScreen, renderScreen, router } from "./helpers/render";
 
-jest.mock("expo-router", () => ({ useRouter: () => require("./helpers/render").router }));
+jest.mock("expo-router", () => ({
+  useRouter: () => require("./helpers/render").router,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
+}));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => {},
@@ -237,6 +240,23 @@ describe("Rede: feed", () => {
     expect(router.push).toHaveBeenLastCalledWith("/rede/salvos");
     await fireEvent.press(await screen.findByRole("button", { name: "Pedidos (2)" }));
     expect(router.push).toHaveBeenLastCalledWith(requestsHref());
+  });
+
+  test("com a Rede aberta, um pedido novo aparece no atalho ao voltar ao foco e some ao zerar", async () => {
+    const server: Server = { requests: [], routes: { "/feed?tab=for_you&page=0": page(["p1"]) } };
+    serve(server);
+    await renderScreen(<RedeScreen />);
+    await screen.findByText("Titulo p1");
+    await waitFor(() => expect(apiMock.mock.calls.some(([p]) => p === "/follow-requests")).toBe(true));
+    expect(screen.queryByRole("button", { name: /Pedidos/ })).toBeNull();
+
+    server.requests = [{ id: "u9", username: "caio", display_name: "Caio" }];
+    await focusScreen();
+    expect(await screen.findByRole("button", { name: "Pedidos (1)" })).toBeTruthy();
+
+    server.requests = [];
+    await focusScreen();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Pedidos/ })).toBeNull());
   });
 
   test("sem pedidos de seguir pendentes não há atalho Pedidos", async () => {

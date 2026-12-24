@@ -5,10 +5,11 @@ import EditarPerfilScreen from "@/app/(tabs)/voce/editar-perfil";
 import { Avatar } from "@/ui/Avatar";
 import { ProfileHeader } from "@/features/voce/ProfileHeader";
 
-import { renderScreen, router } from "./helpers/render";
+import { focusScreen, renderScreen, router } from "./helpers/render";
 
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
 }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
@@ -99,6 +100,26 @@ describe("ProfileHeader", () => {
     expect(router.push).toHaveBeenLastCalledWith("/rede/pedidos");
     await fireEvent.press(screen.getByRole("button", { name: "Bloqueados" }));
     expect(router.push).toHaveBeenLastCalledWith("/voce/bloqueados");
+  });
+
+  test("um pedido novo no servidor aparece no contador quando a tela volta ao foco, e some ao zerar", async () => {
+    let requests: unknown[] = [];
+    serve({}, { counts: true });
+    const base = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path: string, init?: object) =>
+      path === "/follow-requests" ? requests : base(path, init),
+    );
+    await renderScreen(<ProfileHeader />);
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith("/follow-requests"));
+    expect(screen.queryByRole("button", { name: /Pedidos/ })).toBeNull();
+
+    requests = [{ id: "u9", username: "caio", display_name: "Caio" }];
+    await focusScreen();
+    expect(await screen.findByRole("button", { name: "Pedidos (1)" })).toBeTruthy();
+
+    requests = [];
+    await focusScreen();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Pedidos/ })).toBeNull());
   });
 
   test("sem pedidos o atalho de Pedidos não aparece", async () => {

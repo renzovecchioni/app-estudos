@@ -595,6 +595,9 @@ describe("Post: menu", () => {
     await fireEvent.changeText(details, "  Propaganda repetida  ");
     await fireEvent.press(screen.getByRole("button", { name: "Enviar denúncia" }));
     expect(await screen.findByText("Denúncia enviada")).toBeTruthy();
+    // Sem equipe nem painel de moderação (ADR 0008): o aviso não promete análise, prazo nem resposta.
+    expect(screen.getByText("Recebemos o seu aviso.")).toBeTruthy();
+    expect(screen.queryByText(/equipe|analis|prazo|retorn/i)).toBeNull();
     expect(calls("POST", "/reports")[0][1].body).toEqual({
       target_type: "post",
       target_id: "p1",

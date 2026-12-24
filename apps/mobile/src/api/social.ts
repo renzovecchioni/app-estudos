@@ -6,6 +6,8 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router";
+import { useCallback } from "react";
 
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 
@@ -162,12 +164,25 @@ export const useSavedPosts = () =>
     retry: retryTransient,
   });
 
-export const useFollowRequests = () =>
-  useQuery({
+/**
+ * Pedidos de seguir pendentes. Relida toda vez que a tela volta ao foco (trocar de aba, voltar de
+ * outra tela), sem polling: o app não tem como saber de um pedido novo enquanto fica parado.
+ * Na montagem o foco e a consulta se juntam (`cancelRefetch: false`): uma só chamada.
+ */
+export function useFollowRequests() {
+  const query = useQuery({
     queryKey: socialKeys.followRequests,
     queryFn: () => api<PersonOut[]>("/follow-requests"),
     retry: retryTransient,
   });
+  const { refetch } = query;
+  useFocusEffect(
+    useCallback(() => {
+      void refetch({ cancelRefetch: false });
+    }, [refetch]),
+  );
+  return query;
+}
 
 export const useBlocks = () =>
   useQuery({

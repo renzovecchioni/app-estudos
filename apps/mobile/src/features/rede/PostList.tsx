@@ -82,7 +82,9 @@ export function PostList({ query, header, empty, testID, bottomInset = tokens.sp
       data={posts}
       keyExtractor={(post) => post.id}
       ListHeaderComponent={<View style={styles.header}>{header}</View>}
-      ListEmptyComponent={<>{placeholder}</>}
+      // Um `View`, não um Fragment: o react-native-web clona este elemento com `onLayout` e `style`,
+      // e um Fragment só aceita `key`, `ref` e `children` (aviso do React a cada renderização).
+      ListEmptyComponent={<View>{placeholder}</View>}
       renderItem={({ item }) => (
         <PostCard
           post={item}

@@ -44,7 +44,7 @@ export function ReportForm({ targetType, targetId, onClose }: Props) {
         <Text variant="heading" accessibilityLiveRegion="polite">
           Denúncia enviada
         </Text>
-        <Text tone="muted">Obrigado. Nossa equipe vai analisar o conteúdo.</Text>
+        <Text tone="muted">Recebemos o seu aviso.</Text>
         <Button label="Fechar" onPress={onClose} />
       </View>
     );

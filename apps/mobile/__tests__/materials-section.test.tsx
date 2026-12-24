@@ -1,10 +1,11 @@
 import { act, fireEvent, screen } from "@testing-library/react-native";
-import { Linking } from "react-native";
+import { Linking, StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import SubjectScreen from "@/app/(tabs)/aprender/[subjectId]/index";
 import { MaterialsSection } from "@/features/aprender/MaterialsSection";
 import * as upload from "@/lib/upload";
+import { darkColors, lightColors } from "@/ui/theme";
 import * as WebBrowser from "expo-web-browser";
 
 import { renderScreen } from "./helpers/render";
@@ -367,4 +368,73 @@ describe("arquivos", () => {
     expect(await screen.findByText("Não foi possível abrir o arquivo. Tente de novo.")).toBeTruthy();
     expect(openBrowser).not.toHaveBeenCalled();
   });
+});
+
+describe("origem do material salvo de uma publicação", () => {
+  const CONTEXT = `Resumo da aula de ótica. ${"Lei de Snell e refração. ".repeat(10)}`.trim();
+
+  test("só o material vindo de um post mostra Salvo de @autor; o próprio continua sem rótulo", async () => {
+    materials = [
+      material({ id: "m1", title: "Minha nota", origin: "own", source_label: null }),
+      material({ id: "m2", title: "Resumo da Bia", origin: "post", source_label: "@bia" }),
+      material({ id: "m3", kind: "link", title: "Link próprio", body: null, url: "https://x.com/a", origin: "own" }),
+    ];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Resumo da Bia")).toBeTruthy();
+    expect(screen.getAllByText(/^Salvo de /)).toHaveLength(1);
+    expect(screen.getByText("Salvo de @bia")).toBeTruthy();
+  });
+
+  test("material sem o campo de origem (resposta antiga) não mostra rótulo", async () => {
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Lei de Snell")).toBeTruthy();
+    expect(screen.queryByText(/Salvo de/)).toBeNull();
+  });
+
+  test("source_label é texto puro: o HTML aparece como está", async () => {
+    materials = [
+      material({ id: "m1", title: "Resumo", origin: "post", source_label: "@<b>bia</b><script>x()</script>" }),
+    ];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Salvo de @<b>bia</b><script>x()</script>")).toBeTruthy();
+  });
+
+  test("post sem @usuario na origem ainda diz que veio de uma publicação", async () => {
+    materials = [material({ id: "m1", title: "Resumo", origin: "post", source_label: null })];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Salvo de uma publicação")).toBeTruthy();
+  });
+
+  test("PDF salvo de um post: o texto da publicação aparece inteiro, não cortado em 120 caracteres", async () => {
+    materials = [
+      material({ id: "m1", kind: "pdf", title: "Apostila da Bia", body: CONTEXT, file_id: "file-1", origin: "post", source_label: "@bia" }),
+    ];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Apostila da Bia")).toBeTruthy();
+    expect(screen.getByText("Texto da publicação")).toBeTruthy();
+    const body = screen.getByText(CONTEXT);
+    expect(body.props.numberOfLines).toBe(3);
+    expect(CONTEXT.length).toBeGreaterThan(120);
+  });
+
+  test("nota própria continua com o texto cortado em 120 caracteres", async () => {
+    materials = [material({ id: "m1", title: "Nota longa", body: CONTEXT, origin: "own" })];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText(`${CONTEXT.slice(0, 120)}…`)).toBeTruthy();
+    expect(screen.queryByText("Texto da publicação")).toBeNull();
+  });
+});
+
+test.each([
+  ["claro", "light", lightColors],
+  ["escuro", "dark", darkColors],
+] as const)("a origem do material usa texto escuro sobre pastel (contraste testado em theme.test) no tema %s", async (_n, scheme, colors) => {
+  materials = [material({ id: "m1", title: "Resumo", origin: "post", source_label: "@bia" })];
+  await renderScreen(<MaterialsSection subjectId="s-fis" />, { scheme });
+  const label = await screen.findByText("Salvo de @bia");
+  expect(label).toHaveStyle({ color: colors.onPastel });
+  // A etiqueta (View pastel) é o ancestral mais próximo do texto que tem cor de fundo.
+  let box = label.parent;
+  while (box && !StyleSheet.flatten(box.props.style)?.backgroundColor) box = box.parent;
+  expect(StyleSheet.flatten(box!.props.style).backgroundColor).toBe(colors.pastel.blue);
 });

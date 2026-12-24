@@ -1,6 +1,8 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 
 import { useLogout } from "@/api/hooks";
+import { socialKeys } from "@/api/social";
 import { HojeSection } from "@/features/hoje/HojeSection";
 import { GoalCard } from "@/features/voce/GoalCard";
 import { ProfileHeader } from "@/features/voce/ProfileHeader";
@@ -12,8 +14,15 @@ import { Text } from "@/ui/Text";
 export default function VoceScreen() {
   const router = useRouter();
   const logout = useLogout();
+  const queryClient = useQueryClient();
+  // Puxar para atualizar relê o que muda sem o aluno agir: pedidos de seguir e contagens do perfil.
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: socialKeys.followRequests }),
+      queryClient.invalidateQueries({ queryKey: [...socialKeys.all, "profile"] }),
+    ]);
   return (
-    <Screen scroll>
+    <Screen scroll testID="voce-scroll" onRefresh={refresh}>
       <Text variant="title">Você</Text>
       <ProfileHeader />
       <GoalCard />

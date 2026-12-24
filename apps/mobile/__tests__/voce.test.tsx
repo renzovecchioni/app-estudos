@@ -7,6 +7,7 @@ import { renderScreen, router } from "./helpers/render";
 
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
 }));
 const mockDelete = jest.fn(async () => {});
 jest.mock("expo-secure-store", () => ({
@@ -120,6 +121,23 @@ describe("tela Você", () => {
     expect(screen.getByText("@ana_s")).toBeTruthy();
     expect(await screen.findByText("12 seguidores")).toBeTruthy();
     expect(screen.getByText("3 seguindo")).toBeTruthy();
+  });
+
+  test("puxar para atualizar na tela Você relê os pedidos de seguir", async () => {
+    route(0.75);
+    const base = apiMock.getMockImplementation()!;
+    let requests: unknown[] = [];
+    apiMock.mockImplementation(async (path: string, opts?: object) =>
+      path === "/follow-requests" ? requests : base(path, opts),
+    );
+    await renderScreen(<VoceScreen />);
+    await screen.findByText("Ana Souza");
+    await waitFor(() => expect(apiMock).toHaveBeenCalledWith("/follow-requests"));
+    expect(screen.queryByRole("button", { name: /Pedidos/ })).toBeNull();
+
+    requests = [{ id: "u9", username: "caio", display_name: "Caio" }];
+    await fireEvent(screen.getByTestId("voce-scroll"), "refresh");
+    expect(await screen.findByRole("button", { name: "Pedidos (1)" })).toBeTruthy();
   });
 
   test("tem os atalhos Salvos, Pedidos (com o número real) e Bloqueados", async () => {

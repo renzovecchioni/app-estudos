@@ -9,11 +9,15 @@ import PerfilScreen from "@/app/(tabs)/rede/perfil/[username]";
 import { PrivateProfileNotice } from "@/features/rede/PrivateProfileNotice";
 import * as upload from "@/lib/upload";
 
-import { renderScreen } from "./helpers/render";
+import { focusScreen, renderScreen } from "./helpers/render";
 
 const mockRouter = { replace: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
 let mockParams: { username?: string } = { username: "bia" };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => mockParams }));
+jest.mock("expo-router", () => ({
+  useRouter: () => mockRouter,
+  useLocalSearchParams: () => mockParams,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
+}));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => {},
@@ -332,6 +336,8 @@ describe("perfil público: menu", () => {
     await waitFor(() => expect(callsTo("POST", "/reports")).toHaveLength(1));
     expect(callsTo("POST", "/reports")[0][1].body).toEqual({ target_type: "user", target_id: "u2", reason: "spam" });
     expect(await screen.findByText("Denúncia enviada")).toBeTruthy();
+    expect(screen.getByText("Recebemos o seu aviso.")).toBeTruthy();
+    expect(screen.queryByText(/equipe|analis|prazo|retorn/i)).toBeNull();
   });
 
   test("Bloquear pede confirmação, chama PUT /blocks/{id} e sai da tela", async () => {
@@ -357,6 +363,18 @@ describe("pedidos de seguimento", () => {
     expect(await screen.findByText("Caio Reis")).toBeTruthy();
     expect(screen.getByText("@caio")).toBeTruthy();
     expect(screen.getByText("@dani")).toBeTruthy();
+  });
+
+  test("com a tela aberta, um pedido novo aparece e um que sumiu do servidor deixa a lista ao voltar ao foco", async () => {
+    await renderScreen(<PedidosScreen />);
+    expect(await screen.findByText("Caio Reis")).toBeTruthy();
+    state.requests = [...state.requests, person("u5", "edu", "Edu Lima")];
+    await focusScreen();
+    expect(await screen.findByText("Edu Lima")).toBeTruthy();
+    state.requests = [];
+    await focusScreen();
+    expect(await screen.findByText("Nenhum pedido")).toBeTruthy();
+    expect(screen.queryByText("Caio Reis")).toBeNull();
   });
 
   test("Aceitar chama POST accept e tira o pedido da lista", async () => {
