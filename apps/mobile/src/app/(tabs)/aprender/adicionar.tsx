@@ -18,7 +18,8 @@ const DEFAULT_MINUTES = 20;
 export default function AdicionarScreen() {
   const router = useRouter();
   // Vindo da busca da Rede, a matéria escolhida já chega digitada e aparece no topo da lista.
-  const { q } = useLocalSearchParams<{ q?: string }>();
+  // `subjectId` marca qual delas foi a escolhida lá.
+  const { q, subjectId: picked } = useLocalSearchParams<{ q?: string; subjectId?: string }>();
   const [query, setQuery] = useState(q ?? "");
   const debounced = useDebouncedValue(query.trim(), 300);
   const results = useSubjectSearch(debounced);
@@ -67,7 +68,10 @@ export default function AdicionarScreen() {
     );
   }
 
-  const list = results.data ?? [];
+  // A matéria escolhida na busca sobe para o topo; se não está na lista (própria de outra
+  // pessoa, por exemplo), a lista fica como veio.
+  const found = results.data ?? [];
+  const list = picked ? [...found.filter((s) => s.id === picked), ...found.filter((s) => s.id !== picked)] : found;
   return (
     <Screen scroll>
       <Button label="Voltar" variant="ghost" onPress={() => router.back()} />
@@ -85,17 +89,25 @@ export default function AdicionarScreen() {
       <View style={styles.list}>
         {list.map((s) => {
           const added = enrolled.has(s.id);
+          const fromSearch = !!picked && s.id === picked;
           return (
             <Pressable
               key={s.id}
               accessibilityRole="button"
-              accessibilityLabel={added ? `${s.name}, já adicionada` : `Adicionar ${s.name}`}
+              accessibilityLabel={
+                added ? `${s.name}, já adicionada` : `Adicionar ${s.name}${fromSearch ? ", encontrada na busca" : ""}`
+              }
               accessibilityState={{ disabled: added }}
               disabled={added || save.isPending}
               onPress={() => add(s)}
               style={[styles.row, { backgroundColor: subjectColor(s.name).bg }, added && styles.added]}
             >
               <View style={styles.rowText}>
+                {fromSearch ? (
+                  <Text variant="label" tone="onPastel">
+                    Encontrada na busca
+                  </Text>
+                ) : null}
                 <Text variant="heading" tone="onPastel">
                   {s.name}
                 </Text>

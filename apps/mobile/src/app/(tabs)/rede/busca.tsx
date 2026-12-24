@@ -137,7 +137,10 @@ export default function BuscaScreen() {
   }, [main.data, topics.data, filter]);
   const rows = useMemo(() => (merged ? buildRows(merged, filter) : []), [merged, filter]);
 
-  const failed = active.find((q) => q.isError && !q.isFetching);
+  // Durante o debounce a consulta ativa ainda é a do termo anterior: o vazio e o erro dela não
+  // valem para o que está digitado agora.
+  const waiting = active.some((q) => q.term !== typed);
+  const failed = waiting ? undefined : active.find((q) => q.isError && !q.isFetching);
   // Resultado do termo anterior mantido enquanto o novo chega: não vale como "nada encontrado".
   const stale = active.some((q) => q.isPlaceholderData);
 
@@ -145,7 +148,7 @@ export default function BuscaScreen() {
     if (enrolled.has(subjectId)) {
       router.push({ pathname: "/aprender/[subjectId]", params: { subjectId } });
     } else {
-      router.push({ pathname: "/aprender/adicionar", params: { q: name } });
+      router.push({ pathname: "/aprender/adicionar", params: { q: name, subjectId } });
     }
   }
 
@@ -246,7 +249,7 @@ export default function BuscaScreen() {
         onRetry={() => active.filter((q) => q.isError).forEach((q) => q.refetch())}
       />
     );
-  } else if (!merged || (rows.length === 0 && stale)) {
+  } else if (!merged || (rows.length === 0 && (stale || waiting))) {
     body = loading;
   } else if (rows.length === 0) {
     body = <Text tone="muted">{`Nada encontrado para “${typed}”`}</Text>;

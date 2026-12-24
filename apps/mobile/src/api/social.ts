@@ -183,7 +183,8 @@ const SEARCH_MAX = 80;
 /**
  * Só consulta com 2 a 80 caracteres (depois do strip), 400 ms depois da última tecla: a API
  * limita a busca a 30 por minuto e `type=all` faz várias consultas. Mantém o resultado anterior
- * enquanto o novo chega e cancela a requisição velha (o `signal` do TanStack Query).
+ * enquanto o novo chega e cancela a requisição velha (o `signal` do TanStack Query). Devolve também
+ * `term`, o termo já debounced, para a tela saber quando o resultado ainda é de uma busca anterior.
  */
 export function useSearch(q: string, type: SearchType = "all") {
   const typed = q.trim();
@@ -191,13 +192,16 @@ export function useSearch(q: string, type: SearchType = "all") {
   // Apagar o texto desliga a busca na hora, sem esperar o debounce.
   const enabled = typed.length >= SEARCH_MIN && term.length >= SEARCH_MIN && term.length <= SEARCH_MAX;
   const searched = typed.length >= SEARCH_MIN ? term : "";
-  return useQuery({
+  const query = useQuery({
     queryKey: socialKeys.search(type, searched),
     queryFn: ({ signal }) => api<SearchOut>(`/search?q=${enc(term)}&type=${type}`, { signal }),
     enabled,
     placeholderData: enabled ? keepPreviousData : undefined,
     retry: retryTransient,
   });
+  // `term` é o termo já debounced que a consulta usa; a tela compara com o que está digitado
+  // (mesmo `trim`) para saber que ainda não é a resposta da busca atual.
+  return { ...query, term };
 }
 
 const FILE_URL_STALE_MS = 4 * 60 * 1000; // o link assinado vence em 5 min

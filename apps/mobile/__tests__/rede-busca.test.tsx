@@ -84,12 +84,22 @@ function serve(routes: Routes, enrolled: string[] = []) {
   });
 }
 
-/** Digita e deixa o debounce de 400 ms passar. */
-async function type(text: string) {
+/** Digita sem deixar o debounce passar (a consulta ainda é a do termo anterior). */
+async function typeOnly(text: string) {
   await fireEvent.changeText(screen.getByLabelText("Buscar na Rede"), text);
+}
+
+/** Deixa o debounce de 400 ms passar. */
+async function settle() {
   await act(async () => {
     jest.advanceTimersByTime(400);
   });
+}
+
+/** Digita e deixa o debounce passar. */
+async function type(text: string) {
+  await typeOnly(text);
+  await settle();
 }
 
 beforeEach(() => {
@@ -268,7 +278,7 @@ describe("resultados", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Físico-química" }));
     expect(router.push).toHaveBeenLastCalledWith({
       pathname: "/aprender/adicionar",
-      params: { q: "Físico-química" },
+      params: { q: "Físico-química", subjectId: "s-qui" },
     });
   });
 
@@ -298,7 +308,7 @@ describe("resultados", () => {
     await fireEvent.press(screen.getByRole("button", { name: /Condicionais/ }));
     expect(router.push).toHaveBeenLastCalledWith({
       pathname: "/aprender/adicionar",
-      params: { q: "Lógica" },
+      params: { q: "Lógica", subjectId: "s-lin" },
     });
   });
 
@@ -357,6 +367,34 @@ describe("estados", () => {
     expect(screen.getByLabelText("Buscando")).toBeTruthy();
     await act(async () => release(result()));
     expect(await screen.findByText("Nada encontrado para “zzz”")).toBeTruthy();
+  });
+
+  test("durante o debounce o vazio da busca anterior não aparece com o termo novo", async () => {
+    serve({ [url("zz", "all")]: result(), [url("zzz", "all")]: result() });
+    await renderScreen(<BuscaScreen />);
+    await type("zz");
+    expect(await screen.findByText("Nada encontrado para “zz”")).toBeTruthy();
+    await typeOnly("zzz"); // o timer de 400 ms não avançou
+    expect(screen.queryByText(/Nada encontrado/)).toBeNull();
+    expect(screen.getByLabelText("Buscando")).toBeTruthy();
+    await settle();
+    expect(await screen.findByText("Nada encontrado para “zzz”")).toBeTruthy();
+  });
+
+  test("durante o debounce o erro da busca anterior não fica visível", async () => {
+    serve({
+      [url("bia", "all")]: new ApiError(400, "consulta invalida"),
+      [url("bian", "all")]: result({ users: [user("bian", "Bianca")] }),
+    });
+    await renderScreen(<BuscaScreen />);
+    await type("bia");
+    expect(await screen.findByText("Não foi possível buscar. Tente de novo.")).toBeTruthy();
+    await typeOnly("bian");
+    expect(screen.queryByText("Não foi possível buscar. Tente de novo.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+    expect(screen.getByLabelText("Buscando")).toBeTruthy();
+    await settle();
+    expect(await screen.findByText("Bianca")).toBeTruthy();
   });
 
   test("erro mostra a mensagem e Tentar de novo refaz a mesma busca", async () => {

@@ -5,7 +5,7 @@ import AdicionarScreen from "@/app/(tabs)/aprender/adicionar";
 
 import { renderScreen, router } from "./helpers/render";
 
-let mockParams: { q?: string } = {};
+let mockParams: { q?: string; subjectId?: string } = {};
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
   useLocalSearchParams: () => mockParams,
@@ -42,6 +42,7 @@ beforeEach(() => {
     if (path === "/subjects") return [fis, qui];
     if (path === "/subjects?q=cond")
       return [{ ...fis, id: "s-prob", name: "Probabilidade", matched_topics: ["Probabilidade condicional"] }];
+    if (path === "/subjects?q=fis") return [fis, { ...qui, id: "s-fq", name: "Físico-química" }, { ...fis, id: "s-own", name: "Física", is_catalog: false }];
     if (path === "/subjects?q=zzz") return [];
     throw new Error(`rota inesperada ${path}`);
   });
@@ -163,4 +164,39 @@ test("vindo da busca da Rede, a matéria já chega digitada e é buscada", async
   expect(screen.getByLabelText("Buscar matéria ou assunto").props.value).toBe("cond");
   expect(await screen.findByText("Probabilidade")).toBeTruthy();
   await waitFor(() => expect(calls("GET", "/subjects?q=cond")).toHaveLength(1));
+});
+
+test("com subjectId, a matéria escolhida na busca vem primeiro e com a marca em texto", async () => {
+  mockParams = { q: "fis", subjectId: "s-own" };
+  await renderScreen(<AdicionarScreen />);
+  const buttons = await screen.findAllByRole("button", { name: /Adicionar|já adicionada/ });
+  expect(buttons.map((b) => b.props.accessibilityLabel)).toEqual([
+    "Adicionar Física, encontrada na busca",
+    "Física, já adicionada",
+    "Adicionar Físico-química",
+  ]);
+  expect(screen.getAllByText("Encontrada na busca")).toHaveLength(1);
+  // o fluxo normal continua: tocar adiciona essa matéria
+  await fireEvent.press(buttons[0]);
+  await waitFor(() => expect(calls("PUT", "/enrollments/s-own")).toHaveLength(1));
+});
+
+test("sem subjectId a ordem é a da API e não há marca", async () => {
+  mockParams = { q: "fis" };
+  await renderScreen(<AdicionarScreen />);
+  const buttons = await screen.findAllByRole("button", { name: /Adicionar|já adicionada/ });
+  expect(buttons.map((b) => b.props.accessibilityLabel)).toEqual([
+    "Física, já adicionada",
+    "Adicionar Físico-química",
+    "Adicionar Física",
+  ]);
+  expect(screen.queryByText("Encontrada na busca")).toBeNull();
+});
+
+test("subjectId que não está na lista é ignorado, sem erro", async () => {
+  mockParams = { q: "fis", subjectId: "nao-existe" };
+  await renderScreen(<AdicionarScreen />);
+  const buttons = await screen.findAllByRole("button", { name: /Adicionar|já adicionada/ });
+  expect(buttons).toHaveLength(3);
+  expect(screen.queryByText("Encontrada na busca")).toBeNull();
 });
