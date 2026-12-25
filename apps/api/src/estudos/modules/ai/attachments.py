@@ -9,7 +9,12 @@ import asyncio
 import io
 import logging
 import re
-from collections.abc import Sequence
+import threading
+import time
+import warnings
+import weakref
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -26,12 +31,26 @@ from estudos.modules.users.models import User
 
 log = logging.getLogger(__name__)
 
+# O pypdf escreve trechos do arquivo em mensagens de aviso (nome de encoding, linha quebrada...).
+# Nada disso pode chegar a log nem a stderr: o logger fica mudo e isolado da raiz, entao nem um
+# `logging.basicConfig` posterior (o worker o chama) o reativa.
+_pypdf_log = logging.getLogger("pypdf")
+_pypdf_log.addHandler(logging.NullHandler())
+_pypdf_log.propagate = False
+_pypdf_log.setLevel(logging.CRITICAL + 1)
+
 MAX_IMAGES = 3
 MAX_PDFS = 1
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024  # o teto do upload (`files.service.MAX_UPLOAD_BYTES`)
 MAX_PDF_PAGES = 30
 MAX_PDF_CHARS = 20_000
+# Tempo total (relogio de parede) para ler um PDF: o pypdf e Python puro e um arquivo pequeno
+# pode custar minutos (paginas dividindo um conteudo enorme so de espacos). Estourou: `unreadable`.
+PDF_TIME_BUDGET_SECONDS = 10.0
+# Extracoes simultaneas por processo: PDFs hostis nao ocupam as threads do executor padrao.
+PDF_MAX_CONCURRENT = 2
+_clock = time.monotonic  # trocavel nos testes
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 PDF_MIME = "application/pdf"
 
@@ -66,7 +85,8 @@ class LoadedAttachments:
 
 
 # --- PDF ------------------------------------------------------------------------------------
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # tudo menos \t e \n
+# Controles (menos \t e \n) e surrogates soltos, que quebram a codificacao em UTF-8 depois.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 def _normalize(raw: str) -> str:
@@ -78,30 +98,64 @@ def _normalize(raw: str) -> str:
     return text.strip()
 
 
+_warn_lock = threading.Lock()
+_warn_users = 0
+_warn_ctx: "warnings.catch_warnings | None" = None
+
+
+@contextmanager
+def _quiet_warnings() -> Iterator[None]:
+    """Silencia `warnings` do pypdf durante a leitura. `catch_warnings` mexe em estado global e
+    nao e seguro com threads sobrepostas (a que sai primeiro restauraria os filtros da que ainda
+    esta dentro), entao so a primeira entrada o abre e so a ultima saida o fecha."""
+    global _warn_users, _warn_ctx
+    with _warn_lock:
+        if _warn_users == 0:
+            _warn_ctx = warnings.catch_warnings()
+            _warn_ctx.__enter__()
+            warnings.simplefilter("ignore")
+        _warn_users += 1
+    try:
+        yield
+    finally:
+        with _warn_lock:
+            _warn_users -= 1
+            if _warn_users == 0 and _warn_ctx is not None:
+                _warn_ctx.__exit__(None, None, None)
+                _warn_ctx = None
+
+
 def extract_pdf_text(data: bytes) -> tuple[str, bool]:
     """`(texto, cortado)`; levanta `AttachmentError`. Pura e sincrona (CPU): quem chama dentro
     de uma rota usa `asyncio.to_thread`. A leitura para assim que o texto passa do limite, mas as
-    paginas sao sempre contadas antes (o limite de 30 vale mesmo com muito texto)."""
+    paginas sao sempre contadas antes (o limite de 30 vale mesmo com muito texto). O tempo total
+    e limitado por `PDF_TIME_BUDGET_SECONDS` (conferido antes e depois de cada pagina)."""
+    deadline = _clock() + PDF_TIME_BUDGET_SECONDS
     try:
-        reader = PdfReader(io.BytesIO(data), strict=False)
-        if reader.is_encrypted:  # sem tentar a senha vazia: cifrado e recusado
-            raise AttachmentError("encrypted")
-        pages = reader.pages
-        count = len(pages)
-        if count == 0:
-            raise AttachmentError("empty")
-        if count > MAX_PDF_PAGES:
-            raise AttachmentError("too_many_pages")
-        parts: list[str] = []
-        total = 0
-        for page in pages:
-            part = _normalize(page.extract_text() or "")
-            if not part:
-                continue
-            parts.append(part)
-            total += len(part) + (1 if len(parts) > 1 else 0)
-            if total > MAX_PDF_CHARS:
-                break
+        with _quiet_warnings():
+            reader = PdfReader(io.BytesIO(data), strict=False)
+            if reader.is_encrypted:  # sem tentar a senha vazia: cifrado e recusado
+                raise AttachmentError("encrypted")
+            pages = reader.pages
+            count = len(pages)
+            if count == 0:
+                raise AttachmentError("empty")
+            if count > MAX_PDF_PAGES:
+                raise AttachmentError("too_many_pages")
+            parts: list[str] = []
+            total = 0
+            for page in pages:
+                if _clock() > deadline:
+                    raise AttachmentError("unreadable")
+                part = _normalize(page.extract_text() or "")
+                if _clock() > deadline:
+                    raise AttachmentError("unreadable")
+                if not part:
+                    continue
+                parts.append(part)
+                total += len(part) + (1 if len(parts) > 1 else 0)
+                if total > MAX_PDF_CHARS:
+                    break
     except AttachmentError:
         raise
     except Exception:  # arquivo malformado, recursao, etc.: nunca vira 500
@@ -114,8 +168,24 @@ def extract_pdf_text(data: bytes) -> tuple[str, bool]:
     return text, False
 
 
+# Um semaforo por laco de eventos (os testes criam varios; o da aplicacao e um so).
+_semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    semaphore = _semaphores.get(loop)
+    if semaphore is None:
+        semaphore = _semaphores[loop] = asyncio.Semaphore(PDF_MAX_CONCURRENT)
+    return semaphore
+
+
 async def _extract(data: bytes) -> tuple[str, bool]:
-    return await asyncio.to_thread(extract_pdf_text, data)
+    # Esperar a vez nao e erro: so limita quantas leituras de PDF ocupam threads ao mesmo tempo.
+    async with _semaphore():
+        return await asyncio.to_thread(extract_pdf_text, data)
 
 
 async def material_pdf_text(session: AsyncSession, storage: Storage, file: File) -> str | None:

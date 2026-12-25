@@ -2,6 +2,10 @@
 
 import asyncio
 import io
+import logging
+import threading
+import time
+import warnings
 from functools import partial
 from uuid import UUID, uuid4
 
@@ -34,12 +38,24 @@ JPG = im.make_jpeg()
 WEBP = im.make_webp()
 
 
-def make_pdf(pages: list[str]) -> bytes:
-    """PDF minimo e valido, uma linha de texto (Helvetica) por pagina."""
+def make_pdf(
+    pages: list[str],
+    *,
+    font_extra: str = "",
+    tounicode: bytes | None = None,
+    shared_stream: bytes | None = None,
+) -> bytes:
+    """PDF minimo e valido, uma linha de texto (Helvetica) por pagina.
+
+    `font_extra` entra no dicionario da fonte, `tounicode` e o CMap `/ToUnicode` e
+    `shared_stream` e um unico conteudo de pagina reaproveitado por todas as paginas."""
     objs: list[bytes] = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b""]
     kids = []
+    shared_no = len(objs) + 1 + 2 * len(pages)  # objeto do conteudo compartilhado
     for text in pages:
         page_no, content_no = len(objs) + 1, len(objs) + 2
+        if shared_stream is not None:
+            content_no = shared_no
         kids.append(f"{page_no} 0 R")
         escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         stream = f"BT /F1 12 Tf 20 700 Td ({escaped}) Tj ET".encode("latin-1")
@@ -48,8 +64,16 @@ def make_pdf(pages: list[str]) -> bytes:
             f"/Resources << /Font << /F1 3 0 R >> >> >>".encode()
         )
         objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+    if shared_stream is not None:
+        objs.append(
+            b"<< /Length %d >>\nstream\n" % len(shared_stream) + shared_stream + b"\nendstream"
+        )
     objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>".encode()
-    objs[2] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+    font = f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica {font_extra}"
+    if tounicode is not None:
+        objs.append(b"<< /Length %d >>\nstream\n" % len(tounicode) + tounicode + b"\nendstream")
+        font += f" /ToUnicode {len(objs)} 0 R"
+    objs[2] = (font + " >>").encode()
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, body in enumerate(objs, start=1):
@@ -440,3 +464,144 @@ async def test_extraction_runs_off_the_event_loop(monkeypatch):
     assert (await load(ana, [file_id])).pdf_text == "fora do laco"
     assert await _material_text(ana, file_id) == "fora do laco"
     assert seen == [False, False]
+
+
+# --- rodada de correcoes 1: surrogates, logs, prazo e concorrencia -----------------------------
+SURROGATE_CMAP = (
+    b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def "
+    b"/CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange "
+    b"1 beginbfchar <41> <D800> endbfchar endcmap CMapName currentdict /CMap defineresource "
+    b"pop end end"
+)
+MARKER = "SEGREDO_DO_ALUNO"
+
+
+def test_lone_surrogates_are_removed_and_text_encodes_to_utf8():
+    text, _ = extract_pdf_text(make_pdf(["AxA"], tounicode=SURROGATE_CMAP))
+    assert not any("\ud800" <= ch <= "\udfff" for ch in text)
+    assert text.encode("utf-8") == b"x"
+    assert attachments._normalize("a\ud800b\udfffc") == "abc"
+
+
+def _marker_pdf() -> bytes:
+    return make_pdf(["ola"], font_extra=f"/Encoding /{MARKER}")
+
+
+def test_pypdf_never_logs_or_prints_file_content(caplog, capsys):
+    caplog.set_level(logging.DEBUG)
+    assert extract_pdf_text(_marker_pdf())[0] == "ola"
+    out = capsys.readouterr()
+    assert MARKER not in caplog.text and MARKER not in out.err and MARKER not in out.out
+
+
+async def test_material_pdf_text_never_logs_or_prints_file_content(caplog, capsys):
+    caplog.set_level(logging.DEBUG)
+    ana = await make_user()
+    file_id = await make_file(ana, _marker_pdf(), "application/pdf")
+    assert await _material_text(ana, file_id) == "ola"
+    out = capsys.readouterr()
+    assert MARKER not in caplog.text and MARKER not in out.err and MARKER not in out.out
+
+
+def test_pypdf_logger_is_silenced_and_isolated_from_root_config():
+    pypdf_log = logging.getLogger("pypdf")
+    assert pypdf_log.propagate is False
+    assert pypdf_log.level > logging.CRITICAL
+    assert any(isinstance(h, logging.NullHandler) for h in pypdf_log.handlers)
+
+
+def test_python_warnings_from_pypdf_are_suppressed_and_filters_restored(monkeypatch):
+    original = PageObject.extract_text
+
+    def noisy(self, *a, **kw):
+        warnings.warn(MARKER, UserWarning, stacklevel=1)
+        return original(self, *a, **kw)
+
+    monkeypatch.setattr(PageObject, "extract_text", noisy)
+    before = list(warnings.filters)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert extract_pdf_text(make_pdf(["ola"]))[0] == "ola"
+    assert caught == []
+    assert warnings.filters == before
+
+
+def test_warning_filters_are_restored_after_overlapping_extractions():
+    """Duas extracoes em threads sobrepostas devolvem os filtros ao estado original."""
+    before = list(warnings.filters)
+    release = threading.Event()
+    inside = threading.Barrier(3, timeout=5)  # 2 threads + o teste
+
+    def hold():
+        with attachments._quiet_warnings():
+            inside.wait()
+            release.wait(5)
+
+    threads = [threading.Thread(target=hold) for _ in range(2)]
+    for t in threads:
+        t.start()
+    inside.wait()
+    release.set()
+    for t in threads:
+        t.join()
+    assert warnings.filters == before
+
+
+def test_time_budget_exceeded_between_pages_is_unreadable(monkeypatch):
+    ticks = iter(range(0, 1000, 4))  # cada consulta ao relogio avanca 4 s
+    monkeypatch.setattr(attachments, "_clock", lambda: float(next(ticks)))
+    with pytest.raises(AttachmentError) as info:
+        extract_pdf_text(make_pdf(["a", "b", "c"]))
+    assert info.value.code == "unreadable"
+
+
+def test_time_budget_also_checked_after_a_slow_page(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(attachments, "_clock", lambda: now[0])
+    original = PageObject.extract_text
+
+    def slow(self, *a, **kw):
+        now[0] += attachments.PDF_TIME_BUDGET_SECONDS + 1  # a unica pagina estoura o prazo
+        return original(self, *a, **kw)
+
+    monkeypatch.setattr(PageObject, "extract_text", slow)
+    with pytest.raises(AttachmentError) as info:
+        extract_pdf_text(make_pdf(["so uma pagina"]))
+    assert info.value.code == "unreadable"
+
+
+def test_fast_extraction_within_budget_is_unaffected(monkeypatch):
+    monkeypatch.setattr(attachments, "_clock", lambda: 0.0)
+    assert extract_pdf_text(make_pdf(["a", "b"])) == ("a\nb", False)
+
+
+def test_real_whitespace_only_pdf_hits_a_small_budget(monkeypatch):
+    """Varias paginas dividindo um conteudo grande e so de espacos: sem prazo, o custo
+    se multiplica pelas paginas e o texto final e vazio."""
+    monkeypatch.setattr(attachments, "PDF_TIME_BUDGET_SECONDS", 0.2)
+    junk = b"BT /F1 12 Tf ( ) Tj ET\n" * 40_000
+    data = make_pdf([""] * 30, shared_stream=junk)
+    started = time.monotonic()
+    with pytest.raises(AttachmentError) as info:
+        extract_pdf_text(data)
+    assert info.value.code == "unreadable"
+    assert time.monotonic() - started < 3
+
+
+async def test_at_most_pdf_max_concurrent_extractions_run_at_once(monkeypatch):
+    lock = threading.Lock()
+    state = {"now": 0, "max": 0}
+
+    def blocking(data):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        time.sleep(0.15)
+        with lock:
+            state["now"] -= 1
+        return "ok", False
+
+    monkeypatch.setattr(attachments, "extract_pdf_text", blocking)
+    results = await asyncio.gather(*(attachments._extract(b"x") for _ in range(6)))
+    assert results == [("ok", False)] * 6  # esperar a vez nao e erro
+    assert state["max"] == attachments.PDF_MAX_CONCURRENT == 2
