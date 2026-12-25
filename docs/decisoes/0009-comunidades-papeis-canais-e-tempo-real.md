@@ -49,7 +49,8 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 - Texto é sempre texto puro, sem HTML, markdown ou link clicável.
 
 ### Convites e entrada
-- Moderador ou admin convida por `username` exato. Alvo inexistente, bloqueado, já membro, banido ou menor restrito em pública → o mesmo 404. Há um convite pendente por (comunidade, pessoa) e até 100 por comunidade.
+- Moderador ou admin convida por `username` exato. Alvo inexistente, bloqueado, já membro, banido ou menor restrito em pública → o mesmo 404. Há um convite pendente por (comunidade, pessoa) e até 100 por comunidade, contando só os de quem ainda é moderador ou admin ativo.
+- Quem pode convidar vê os convites pendentes da comunidade (`GET /communities/{id}/invitations`, 20 por página, do mais novo ao mais antigo), inclusive os que hoje ninguém poderia aceitar. Cancela o convite quem o fez ou um admin (`DELETE /invitations/{id}`); `can_revoke` diz à tela em quais mostrar "Revogar".
 - O aceite é sempre explícito. O convite só vale enquanto quem convidou é moderador ou admin ativo e não há bloqueio entre os dois; entrar por qualquer caminho encerra o convite pendente.
 - Pedidos de entrada: até 200 sem resposta por comunidade e 50 por pessoa.
 
@@ -64,9 +65,9 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 - Quem lê a mensagem pode copiá-la: cada anexo vira um material com **bytes próprios**; sem anexo, vira nota com o texto e o enunciado da questão, sem gabarito. Grava `origin="message"`, `source_message_id` e `source_label="@autor · #canal"`. Uma vez por (pessoa, mensagem, matéria) → 409. Perder o acesso depois não apaga a cópia.
 
 ### Rede
-- `community_id` no post é **rótulo e atalho, não audiência**: só comunidade pública de que o autor é membro ativo. O selo some se a comunidade for apagada.
-- "Seguindo" inclui posts das comunidades públicas de que a pessoa é membro ativo, e "Para você" soma +3 a eles, sempre passando por `visible_posts`.
-- `GET /search?type=communities` procura só públicas, pelo nome, 10 itens. `GET /communities?scope=discover` lista as públicas de que a pessoa não é membro nem foi banida.
+- `community_id` no post é **rótulo e atalho, não audiência**: só comunidade pública de que o autor é membro ativo. O selo some se a comunidade for apagada ou se o autor for **banido** dela, e volta se ele for desbanido.
+- "Seguindo" inclui posts das comunidades públicas de que a pessoa é membro ativo, e "Para você" soma +3 a eles, menos os de autor banido da comunidade, sempre passando por `visible_posts`. O banimento não muda a audiência: quem já podia ler o post continua podendo.
+- `GET /search?type=communities` procura só públicas de que a pessoa não foi banida, pelo nome, 10 itens. `GET /communities?scope=discover` lista as públicas de que a pessoa não é membro nem foi banida.
 
 ### Limites de abuso
 - Por IP e em memória (ADR 0001), por 60 s: `community` 5, `join` 20 (entrar e responder pedidos), `invite` 20, `message` 30, `reaction` 60. Salvar mensagem divide o balde `save_post` (30) com os posts.
@@ -99,8 +100,8 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 | Reagir exige poder escrever; **desfazer** exige só ler | ex-membro pode limpar a própria reação | um 200 inofensivo a mais |
 | Reação avisa com `events.changed` | o efeito no app é o mesmo da mensagem nova | uma linha por rota |
 | Com anexos, texto e enunciado vão em **cada** material salvo; mensagem que só tinha questão retirada do catálogo → 404 | igual ao salvar post | texto repetido entre os materiais |
-| **Não há rota que liste convites enviados**; a tela só convida. A API revoga por id (`DELETE /invitations/{id}`), sem tela | não era necessário nesta fase | a moderação não vê nem cancela convites pendentes |
-| Convite que ninguém mais pode aceitar continua contando nos 100 | simplicidade | a comunidade pode travar para novos convites (ver limites) |
+| O moderador vê todos os convites pendentes, mas só cancela os próprios; o admin cancela qualquer um | a regra de quem revoga já existia e não mudou | um moderador depende de um admin para cancelar o convite de outro |
+| Convite de quem perdeu o papel **não conta** nos 100, mas continua pendente | um moderador hostil não pode travar a única entrada de uma privada | se ele recuperar o papel, os convites voltam a valer e a comunidade pode passar de 100 |
 | O convite deixa perceber um menor: 404 em pública e 200 em privada para o mesmo `username` | decorre da regra "privada por convite" e do 404 uniforme | quem modera uma pública e uma privada pode inferir a restrição; só 20 convites por minuto por IP freiam |
 | Descobrir e buscar comunidades é **vazio** para quem não participa da Rede | menor nunca descobre pública | adulto sem `username` não acha comunidades até escolher um |
 | O leitor em lote do tempo real (`channel_readers`) é uma **segunda cópia** SQL da regra do canal | uma consulta por evento, seja qual for a audiência | uma condição nova só em `readable_channels` divergiria; mudou `can_read_channel`, estenda o teste de paridade |
@@ -122,7 +123,7 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 - Requisitos de proxy, de S3 e de instância única: ADRs 0001, 0002 e 0003.
 
 ### Acesso e privacidade
-- A busca `type=communities` ainda mostra nome, categoria e número de membros de uma pública a quem foi **banido** dela. Abrir dá 404, e "Descobrir" já a esconde.
+- Quem foi banido de uma pública não a acha na busca nem em "Descobrir", mas o selo de um post público de outra pessoa ainda lhe mostra o nome dela.
 - O selo de um post público mostra o nome da comunidade a um menor restrito. No app é só texto, sem toque.
 - O nome de canal duplicado (409) e o limite de 20 canais deixam um moderador inferir que existe um canal privado que ele não lê.
 - A regra de imagem do menor é conferida antes das travas: quem vira menor no mesmo instante pode enviar uma última imagem em comunidade privada.
@@ -130,26 +131,29 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 - O tempo de resposta do 404 do convite difere entre nome inexistente e pessoa bloqueada ou banida.
 
 ### Convites e membros
-- Convites de quem perdeu o papel contam nos 100 pendentes e não há lista para revogá-los: um moderador banido pode deixar a comunidade sem vagas de convite. Um convite antigo volta a valer se a pessoa for banida e depois desbanida, ou se quem convidou recuperar o papel.
+- Convites ignorados de quem ainda modera ocupam as 100 vagas até alguém os revogar, um a um. Um convite antigo volta a valer se a pessoa for banida e depois desbanida, ou se quem convidou recuperar o papel.
 - Pedidos e banidos mostram no máximo 100, sem paginação; a lista de um canal privado não é paginada e omite os admins que o leem sem estar nele.
 - Quem perde o `username` não consegue cancelar um pedido pendente (404).
 - A imagem de comunidade apagada fica "em uso" para sempre.
 
 ### Mensagens e tempo real
 - **Não há** contagem de não lidas, edição, notificação push nem mensagem direta.
-- O teto de 500 mensagens em 24 h conta sem trava: envios simultâneos podem passar um pouco, até o limite por IP. Falta índice em `messages.author_id`.
+- O teto de 500 mensagens em 24 h conta sem trava: envios simultâneos podem passar um pouco, até o limite por IP.
 - Cada evento faz os assinantes relerem a primeira página (30 mensagens). Serve para centenas por canal, não além disso.
 - Reação, exclusão ou ocultação em mensagem **antiga**, fora da primeira página, só aparece numa releitura completa.
 - Quem lia pela prévia e vira menor ou perde o `username` só recebe `revoked` no próximo evento do canal; nenhum evento chega antes disso.
-- O app não observa a ida a segundo plano: uma conexão meio aberta pode parecer "ao vivo" ao voltar.
+- Uma conexão que morre calada ainda pode parecer "Ao vivo" por até cerca de 55 s: o app relê a primeira página a cada 45 s, com prazo de 10 s, e sem resposta solta a conexão e tenta de novo. Ao voltar ao primeiro plano, e na web quando o navegador avisa que a rede voltou, ele relê e reconecta na hora. No celular não há aviso de rede. Cada canal aberto custa uma leitura a cada 45 s, mesmo parado.
+- Convites, comunidades e o detalhe são relidos quando a tela volta ao foco ou ao puxar; com a tela parada, nada novo aparece.
+- Abrir pela Rede uma matéria ou a edição do perfil, ou por Você os salvos e pedidos da Rede, ainda pode deixar a aba de destino sem a tela inicial embaixo. O selo e a busca de comunidades usam `withAnchor` e não têm esse problema.
 - Mensagem que falhou ao enviar fica só na tela e se perde ao sair do canal; em alguns caminhos, os arquivos dela ficam órfãos. O texto "Não enviada" aparece mesmo quando o resultado é incerto.
 - Corridas estreitas: uma releitura iniciada antes de bloquear alguém pode trazer as mensagens de volta até a próxima; um toque em reação durante a carga de página antiga pode terminar no estado oposto, e outro toque corrige.
 - A busca de questão no canal também lista questões próprias, que a API recusa ao enviar.
 
 ### Dívida técnica
-As revisões das Tasks 1 a 19 deixaram ajustes menores sem efeito conhecido na segurança: testes que conferem só o status ou têm margem de tempo curta, arquivos de teste grandes, docstrings imprecisas em `policy.py`, módulos do app acoplados à Rede (`listErrorMessage`, `useAttachments`), invalidações de cache incompletas, "Voltar" caindo em "não encontrada" depois de sair ou apagar, `pydantic>=2.12` não declarado no `pyproject.toml` e duas regras de normalização do nome (busca e descobrir). A lista completa está nas linhas `minor (deferred)` do registro da fase, em `.superpowers/sdd/2026-12-21-fase-5-comunidades/progress.md` (registro local, fora do git).
+As revisões das Tasks 1 a 19 deixaram ajustes menores sem efeito conhecido na segurança: testes que conferem só o status ou têm margem de tempo curta, arquivos de teste grandes, docstrings imprecisas em `policy.py`, módulos do app acoplados à Rede (`listErrorMessage`, `useAttachments`), invalidações de cache incompletas e duas regras de normalização do nome (busca e descobrir). A lista completa está nas linhas `minor (deferred)` do registro da fase, em `.superpowers/sdd/2026-12-21-fase-5-comunidades/progress.md` (registro local, fora do git).
 
 ## O que foi e o que não foi verificado
 - **Verificado:** as suítes automatizadas da API e do app, incluindo um `LISTEN/NOTIFY` real no Postgres e um teste curto num uvicorn real (assinar, enviar por REST, receber o evento). A migration `c41d8e7a5b92` subiu, desceu um passo e subiu de novo sobre uma cópia do backup anterior à fase, em banco descartável: contagens e conteúdo das tabelas antigas ficaram iguais e `alembic check` não apontou diferença. O `downgrade` **com dados da Fase 5** (material de mensagem, denúncia de mensagem) não foi exercitado. Descer também remove `posts.community_id`: os posts ficam, sem o rótulo.
-- **Teste manual no navegador:** corre em separado, e o resultado não está incorporado aqui. Até ele ser registrado, trate o fluxo completo entre contas como não verificado.
+- **Teste manual no navegador (24/12/2026):** dez cenários com cinco contas no Chromium, em banco descartável: criar e entrar, conversa ao vivo, canal privado, anexo e salvar na matéria, questão sem gabarito, menor restrito, remoção e banimento, denúncia por três pessoas, post com selo e queda de rede. **Nove passaram e um falhou em parte:** com a rede cortada, o canal seguia "Ao vivo" por mais de 100 s; a recuperação funcionou. O teste também achou a aba Comunidades presa numa comunidade aberta pelo selo da Rede e a tela da comunidade desatualizada ao voltar de um canal. Os três foram corrigidos depois, com testes automatizados; **o teste no navegador não foi repetido** com as correções.
+- **Não exercitados nesse teste:** entrada por aprovação, papel de moderador, desbanir, apagar canal ou comunidade, imagem da comunidade, adulto enviando imagem e a mesma pessoa denunciando duas vezes. Os testes automatizados da API cobrem as regras, mas não o fluxo completo na tela.
 - **Não verificado:** aparelho real iOS e Android; seletor nativo de arquivo e de imagem; teclado e rolagem invertida em aparelho; app em segundo plano; WebSocket atrás de proxy reverso; desempenho com muitas mensagens e muitos assinantes; concorrência entre instâncias do servidor; limitador em mais de uma instância.
