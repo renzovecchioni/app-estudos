@@ -6,6 +6,7 @@ import { useInvitations, useRespondInvitation } from "@/api/communities";
 import { socialErrorMessage } from "@/api/social";
 import { InvitationRow } from "@/features/comunidades/InvitationRow";
 import { communitiesHref } from "@/features/comunidades/routes";
+import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState } from "@/ui/ErrorState";
@@ -18,6 +19,7 @@ export default function ConvitesScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const invitations = useInvitations();
+  useRefetchOnFocus(invitations.refetch);
   const respond = useRespondInvitation();
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(communitiesHref()));
   // Uma resposta por vez (todos os botões travam): o erro é sempre o do último convite tocado.

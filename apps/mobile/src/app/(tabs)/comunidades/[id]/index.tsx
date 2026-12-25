@@ -16,6 +16,7 @@ import { canConfigure } from "@/features/comunidades/permissions";
 import { adminHref, channelHref, membersHref } from "@/features/comunidades/routes";
 import { listErrorMessage } from "@/features/rede/PostList";
 import { plural } from "@/lib/format";
+import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
 import { Avatar } from "@/ui/Avatar";
 import { Badge } from "@/ui/Badge";
 import { Button } from "@/ui/Button";
@@ -37,6 +38,7 @@ function Channels({ community }: { community: CommunityDetail }) {
   const router = useRouter();
   const { colors } = useTheme();
   const channels = useChannels(community.id);
+  useRefetchOnFocus(channels.refetch);
   const isMember = community.my_status === "active";
 
   let body;
@@ -78,6 +80,7 @@ export default function ComunidadeScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const communityId = id ?? "";
   const community = useCommunity(communityId);
+  useRefetchOnFocus(community.refetch);
   const me = useMe();
   // Aberta sem tela anterior (link direto) não há para onde voltar: vai para a lista.
   const goBack = () => (router.canGoBack() ? router.back() : router.replace("/comunidades"));
@@ -135,7 +138,16 @@ export default function ComunidadeScreen() {
   }
 
   return (
-    <Screen scroll>
+    <Screen
+      scroll
+      testID="comunidade"
+      onRefresh={() =>
+        Promise.all([
+          community.refetch(),
+          client.refetchQueries({ queryKey: communityKeys.channels(communityId) }),
+        ])
+      }
+    >
       <Button label="Voltar" variant="ghost" onPress={goBack} />
       {body}
     </Screen>

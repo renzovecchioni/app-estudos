@@ -9,10 +9,13 @@ import { communityHref, discoverHref, invitationsHref, newCommunityHref } from "
 import * as upload from "@/lib/upload";
 import { darkColors } from "@/ui/theme";
 
-import { renderScreen } from "./helpers/render";
+import { focusScreen, renderScreen } from "./helpers/render";
 
 const mockRouter = { replace: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({
+  useRouter: () => mockRouter,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
+}));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => {},
@@ -214,6 +217,44 @@ describe("Comunidades: lista", () => {
     expect(await screen.findByText("Você tem 1 convite")).toBeTruthy();
   });
 
+  test("ao voltar o foco relê comunidades e convites, uma vez cada; na carga inicial também é uma só", async () => {
+    serve({ mine: [community({ my_status: "pending", my_role: null })], invitations: [] });
+    await show(<ComunidadesScreen />);
+    expect(posts("/communities?scope=mine", "GET")).toHaveLength(1);
+    expect(posts("/invitations", "GET")).toHaveLength(1);
+    expect(screen.getByText("Pedido enviado")).toBeTruthy();
+
+    serve({ mine: [community()], invitations: [invitation()] });
+    await focusScreen();
+    expect(await screen.findByText("Você tem 1 convite")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Pedido enviado")).toBeNull());
+    expect(posts("/communities?scope=mine", "GET")).toHaveLength(2);
+    expect(posts("/invitations", "GET")).toHaveLength(2);
+  });
+
+  test("a releitura do foco não mostra o indicador de puxar; o gesto mostra até terminar", async () => {
+    serve({ mine: [community()] });
+    await show(<ComunidadesScreen />);
+    const control = () => screen.getByTestId("comunidades-lista").props.refreshControl.props;
+    const answer = apiMock.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    apiMock.mockImplementation(async (...args: [string]) => {
+      await gate;
+      return answer(...args);
+    });
+    await focusScreen();
+    expect(control().refreshing).toBe(false);
+    let pulled!: Promise<void>;
+    await act(async () => void (pulled = control().onRefresh()));
+    expect(control().refreshing).toBe(true);
+    await act(async () => {
+      release();
+      await pulled;
+    });
+    expect(control().refreshing).toBe(false);
+  });
+
   test("sem convites a faixa não aparece", async () => {
     serve({ mine: [community()], invitations: [] });
     await show(<ComunidadesScreen />);
@@ -275,6 +316,16 @@ describe("Comunidades: lista", () => {
 // --- convites ------------------------------------------------------------------------------------------
 
 describe("Comunidades: convites", () => {
+  test("ao voltar o foco relê os convites", async () => {
+    serve({ invitations: [] });
+    await show(<ConvitesScreen />);
+    expect(posts("/invitations", "GET")).toHaveLength(1);
+    serve({ invitations: [invitation()] });
+    await focusScreen();
+    await waitFor(() => expect(screen.queryByText("Nenhum convite no momento")).toBeNull());
+    expect(posts("/invitations", "GET")).toHaveLength(2);
+  });
+
   test("lista os convites com Aceitar e Recusar", async () => {
     serve({ invitations: [invitation(), invitation({ id: "i2", community_name: "Física", inviter_username: "bia" })] });
     await show(<ConvitesScreen />);

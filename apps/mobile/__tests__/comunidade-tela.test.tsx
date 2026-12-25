@@ -8,13 +8,14 @@ import type { ChannelOut, CommunityOut, Me, MemberOut } from "@/api/types";
 import { adminHref, channelHref, membersHref } from "@/features/comunidades/routes";
 import { darkColors } from "@/ui/theme";
 
-import { renderScreen } from "./helpers/render";
+import { focusScreen, renderScreen } from "./helpers/render";
 
 const mockRouter = { replace: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
 const mockParams = { id: "k1" };
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => mockParams,
+  useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
 }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
@@ -196,6 +197,42 @@ describe("cabeçalho", () => {
     await show(<ComunidadeScreen />, { scheme: "dark" });
     expect(screen.getByText("ENEM 2027")).toBeTruthy();
     expect(darkColors.onPastel).toBeTruthy();
+  });
+});
+
+describe("releitura", () => {
+  const approved = () => {
+    world.detail = asMember("member", { join_policy: "approval", member_count: 13 });
+    world.channels = [channel(), channel({ id: "c2", name: "avisos" })];
+  };
+  const pending = () => serve({ detail: community({ join_policy: "approval", my_status: "pending" }) });
+
+  test("ao voltar o foco mostra a entrada aprovada, os canais novos e a contagem", async () => {
+    pending();
+    await show();
+    expect(screen.getByText("Pedido enviado")).toBeTruthy();
+    expect(calls("GET", "/communities/k1")).toHaveLength(1);
+    expect(calls("GET", "/communities/k1/channels")).toHaveLength(1);
+
+    approved();
+    await focusScreen();
+    await settle();
+    expect(screen.queryByText("Pedido enviado")).toBeNull();
+    expect(screen.getByText("13 membros")).toBeTruthy();
+    expect(screen.getByText(/avisos/)).toBeTruthy();
+    expect(calls("GET", "/communities/k1")).toHaveLength(2);
+    expect(calls("GET", "/communities/k1/channels")).toHaveLength(2);
+  });
+
+  test("puxar para atualizar relê o detalhe e os canais", async () => {
+    pending();
+    await show();
+    approved();
+    await act(async () => void (await screen.getByTestId("comunidade").props.refreshControl.props.onRefresh()));
+    await settle();
+    expect(screen.queryByText("Pedido enviado")).toBeNull();
+    expect(screen.getByText(/avisos/)).toBeTruthy();
+    expect(calls("GET", "/communities/k1/channels")).toHaveLength(2);
   });
 });
 

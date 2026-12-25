@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { MailOpen, Users } from "lucide-react-native";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
 import { useCommunities, useInvitations } from "@/api/communities";
@@ -11,6 +11,7 @@ import { communityHref, discoverHref, invitationsHref, newCommunityHref } from "
 import { listErrorMessage } from "@/features/rede/PostList";
 import { plural } from "@/lib/format";
 import { canDiscover } from "@/lib/participation";
+import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
 import { EmptyState } from "@/ui/EmptyState";
@@ -30,6 +31,10 @@ export default function ComunidadesScreen() {
   const mine = useCommunities("mine");
   const me = useMe();
   const invitations = useInvitations();
+  useRefetchOnFocus(mine.refetch);
+  useRefetchOnFocus(invitations.refetch);
+  // Só o gesto mostra o indicador: a releitura ao voltar o foco é silenciosa.
+  const [pulling, setPulling] = useState(false);
 
   // `mine` não pagina: uma página traz as minhas e os meus pedidos de entrada.
   const communities = useMemo<CommunityOut[]>(
@@ -110,9 +115,11 @@ export default function ComunidadesScreen() {
         ItemSeparatorComponent={Gap}
         refreshControl={
           <RefreshControl
-            refreshing={mine.isRefetching}
+            refreshing={pulling}
             onRefresh={async () => {
+              setPulling(true);
               await Promise.all([mine.refetch(), invitations.refetch()]);
+              setPulling(false);
             }}
             tintColor={colors.ink}
           />
