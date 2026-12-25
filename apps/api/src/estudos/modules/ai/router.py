@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import consent, policy, preferences, quota, sharing, tutor
+from estudos.modules.ai import consent, generation, policy, preferences, quota, sharing, tutor
 from estudos.modules.ai.consent import ConsentedUser
 from estudos.modules.ai.deps import LLMDep, StorageDep
 from estudos.modules.ai.schemas import (
@@ -14,6 +14,12 @@ from estudos.modules.ai.schemas import (
     ConversationIn,
     ConversationOut,
     ConversationPage,
+    GenerationCreatedOut,
+    GenerationDetail,
+    GenerationIn,
+    GenerationPage,
+    GenerationPatch,
+    GenerationSavedOut,
     MessageIn,
     PreferencesIn,
     PreferencesOut,
@@ -32,6 +38,8 @@ _preferences_write = Depends(rate_limit("ai_preferences", 30, 60))
 _conversation_write = Depends(rate_limit("ai_conversations", 30, 60))
 _chat_limit = Depends(rate_limit("ai_chat", 30, 60))
 _save_limit = Depends(rate_limit("ai_save", 30, 60))
+_generate_limit = Depends(rate_limit("ai_generate", 10, 60))
+_generation_write = Depends(rate_limit("ai_generation_write", 30, 60))
 
 
 @router.get(
@@ -164,3 +172,65 @@ async def save_message_to_subject(
     """Salva a resposta do assistente como nota da matéria, com o selo de IA. Uma vez por matéria
     (409). Não chama o modelo e não conta como estudo."""
     return await sharing.save_to_subject(session, user, ai_message_id, body.subject_id, body.title)
+
+
+# --- geração de material -------------------------------------------------------------------
+
+
+@router.post(
+    "/generations",
+    response_model=GenerationCreatedOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[_generate_limit],
+)
+async def create_generation(
+    body: GenerationIn, user: ConsentedUser, session: SessionDep, _llm: LLMDep
+):
+    """Reserva a cota e põe o pedido na fila. Acompanhe por `GET /ai/generations/{id}`."""
+    # `_llm` só confere se há provedor (503, depois do 401 e do 403): quem o chama é o worker.
+    return await generation.create(session, user, body)
+
+
+@router.get("/generations", response_model=GenerationPage)
+async def list_generations(user: ConsentedUser, session: SessionDep, cursor: str | None = None):
+    return await generation.list_generations(session, user, cursor)
+
+
+@router.get("/generations/{generation_id}", response_model=GenerationDetail)
+async def get_generation(generation_id: UUID, user: ConsentedUser, session: SessionDep):
+    return await generation.get_detail(session, user, generation_id)
+
+
+@router.patch(
+    "/generations/{generation_id}",
+    response_model=GenerationDetail,
+    dependencies=[_generation_write],
+)
+async def edit_generation(
+    generation_id: UUID, body: GenerationPatch, user: ConsentedUser, session: SessionDep
+):
+    """Edita o rascunho pronto. O resultado precisa seguir o formato do tipo (422)."""
+    return await generation.edit(session, user, generation_id, body.result)
+
+
+@router.post(
+    "/generations/{generation_id}/save",
+    response_model=GenerationSavedOut,
+    dependencies=[_save_limit],
+)
+async def save_generation(
+    generation_id: UUID, body: SaveToSubjectIn, user: ConsentedUser, session: SessionDep
+):
+    """Salva o rascunho na matéria com o selo de IA, uma vez só (409). Não conta como estudo."""
+    return await generation.save(session, user, generation_id, body)
+
+
+@router.delete(
+    "/generations/{generation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_generation_write],
+)
+async def delete_generation(generation_id: UUID, user: ConsentedUser, session: SessionDep):
+    """Apaga o rascunho; em andamento, cancela. O que já foi salvo na matéria fica."""
+    await generation.remove(session, user, generation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

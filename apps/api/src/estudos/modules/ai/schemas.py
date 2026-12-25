@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -12,7 +12,9 @@ from pydantic import (
 )
 
 from estudos.core.text import PlainText, no_control_chars, no_nul
+from estudos.modules.ai.generation_schemas import MAX_COUNT, Kind
 from estudos.modules.ai.prompts import neutralize
+from estudos.modules.materials.schemas import MaterialOut
 
 
 class MeterOut(BaseModel):
@@ -211,3 +213,82 @@ class SaveToSubjectIn(BaseModel):
         ]
         | None
     ) = None
+
+
+# --- geração de material ---------------------------------------------------------------------
+
+FREE_TEXT_MAX = 6000
+GenerationStatus = Literal["queued", "running", "ready", "failed", "saved", "cancelled"]
+
+
+class GenerationIn(BaseModel):
+    """Precisa de ao menos uma fonte (materiais, texto ou gravação) ou de um assunto. `count` só
+    vale em flashcards, exercises e simulado; sem ele, são 10."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Kind
+    subject_id: UUID
+    topic_id: UUID | None = None
+    material_ids: _IdList = []
+    free_text: Annotated[PlainText, Field(max_length=FREE_TEXT_MAX)] | None = None
+    recording_id: UUID | None = None
+    count: Annotated[int, Field(ge=1)] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        # `neutralize` tira os caracteres invisíveis: texto só com eles também é vazio.
+        if self.free_text is not None and not neutralize(self.free_text).strip():
+            self.free_text = None
+        if not (self.material_ids or self.free_text or self.recording_id or self.topic_id):
+            raise ValueError("escolha um material, um texto, uma gravação ou um assunto")
+        if self.count is not None and self.count > MAX_COUNT.get(self.kind, 0):
+            raise ValueError("quantidade fora do limite para este tipo")
+        return self
+
+
+class GenerationCreatedOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    status: GenerationStatus
+
+
+class GenerationOut(BaseModel):
+    id: UUID
+    kind: Kind
+    status: GenerationStatus
+    subject_id: UUID
+    topic_id: UUID | None
+    count: int | None
+    # Só em `failed`: refused, provider_error, timeout, unavailable, invalid_output, busy,
+    # source_missing, source_unreadable, consent_required ou internal_error.
+    error_code: str | None
+    sources_used: list[str]
+    saved_material_ids: list[UUID]
+    ai_generated: Literal[True] = True
+    created_at: datetime
+    finished_at: datetime | None
+    expires_at: datetime
+
+
+class GenerationDetail(GenerationOut):
+    result: dict[str, Any] | None  # formato do tipo em `generation_schemas`; textos puros
+
+
+class GenerationPage(BaseModel):
+    items: list[GenerationOut]
+    next_cursor: str | None
+
+
+class GenerationPatch(BaseModel):
+    """Substitui o resultado inteiro."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    result: dict[str, Any]
+
+
+class GenerationSavedOut(BaseModel):
+    materials: list[MaterialOut]
+    flashcards: int  # quantos cartões foram criados

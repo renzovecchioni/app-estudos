@@ -11,7 +11,12 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from estudos.core.storage import Storage
+from estudos.core.config import get_settings
+from estudos.core.jobs import Job, register
+from estudos.core.storage import Storage, get_storage
+from estudos.modules.ai import generation
+from estudos.modules.ai.providers.base import LLMProvider
+from estudos.modules.ai.providers.registry import get_llm_provider
 
 logger = logging.getLogger(__name__)
 
@@ -38,3 +43,23 @@ async def run_maintenance(session: AsyncSession, storage: Storage, now: datetime
         except Exception as exc:
             await session.rollback()
             logger.error("manutencao %s falhou: %s", fn.__name__, type(exc).__name__)
+
+
+# --- geracao de material -------------------------------------------------------------------
+
+
+def generation_llm() -> LLMProvider:
+    """Provedor com o prazo maior da geracao (instancia propria, com o seu limite de vagas)."""
+    settings = get_settings()
+    timeout = max(settings.ai_call_timeout_seconds, generation.CALL_TIMEOUT_SECONDS)
+    return get_llm_provider(settings.model_copy(update={"ai_call_timeout_seconds": timeout}))
+
+
+@register(generation.JOB_KIND)
+async def handle_generation(session: AsyncSession, job: Job) -> None:
+    await generation.run_job(session, job, generation_llm, get_storage())
+
+
+# A ordem importa: a geracao perdida primeiro vira `failed`, e so entao pode vencer.
+register_maintenance(generation.close_lost)
+register_maintenance(generation.purge_expired)

@@ -50,6 +50,34 @@ AI_ROUTES: list[AiRoute] = [
         needs_consent=True,
         body={"subject_id": "00000000-0000-4000-8000-000000000001"},
     ),
+    AiRoute(
+        "POST",
+        "/ai/generations",
+        actor="user",
+        needs_consent=True,
+        body={
+            "subject_id": "00000000-0000-4000-8000-000000000001",
+            "kind": "summary",
+            "free_text": "Texto",
+        },
+    ),
+    AiRoute("GET", "/ai/generations", actor="user", needs_consent=True),
+    AiRoute("GET", "/ai/generations/{generation_id}", actor="owner", needs_consent=True),
+    AiRoute(
+        "PATCH",
+        "/ai/generations/{generation_id}",
+        actor="owner",
+        needs_consent=True,
+        body={"result": {"title": "T", "sections": [{"heading": "S", "text": "Texto"}]}},
+    ),
+    AiRoute("DELETE", "/ai/generations/{generation_id}", actor="owner", needs_consent=True),
+    AiRoute(
+        "POST",
+        "/ai/generations/{generation_id}/save",
+        actor="owner",
+        needs_consent=True,
+        body={"subject_id": "00000000-0000-4000-8000-000000000001"},
+    ),
 ]
 
 
