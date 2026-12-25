@@ -24,9 +24,11 @@ from estudos.modules.ai.providers.base import (
     LLMRequest,
     LLMResult,
     ProviderError,
+    ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
     TranscriptResult,
+    output_budget,
 )
 from estudos.modules.ai.providers.echo import TEST_PREFIX, EchoProvider, EchoTranscriber
 from estudos.modules.ai.tiers import TASK_TIERS, tier_for
@@ -176,7 +178,8 @@ async def test_request_builds_system_text_and_base64_image_blocks():
     }
     assert body == {
         "model": "modelo-capaz",
-        "max_tokens": 100,
+        "max_tokens": 100 + 4096,
+        "output_config": {"effort": "medium"},
         "system": "Voce e um tutor.",
         "messages": [
             {
@@ -202,6 +205,31 @@ async def test_temperature_is_never_sent_because_the_api_rejects_it():
 
     await make_provider(handler).complete(make_request(temperature=0.2))
     assert "temperature" not in seen[0]
+
+
+@pytest.mark.parametrize(
+    ("tier", "effort", "sent_effort", "headroom"),
+    [
+        ("cheap", None, "low", 1024),
+        ("capable", None, "medium", 4096),
+        ("cheap", "high", "high", 8192),
+        ("capable", "low", "low", 1024),
+        ("cheap", "medium", "medium", 4096),
+    ],
+)
+async def test_effort_and_output_budget_are_sent(tier, effort, sent_effort, headroom):
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        return ok(request)
+
+    request = make_request(tier=tier, effort=effort, max_tokens=400)
+    assert output_budget(request) == 400 + headroom
+    await make_provider(handler).complete(request)
+    assert seen[0]["output_config"] == {"effort": sent_effort}
+    assert seen[0]["max_tokens"] == output_budget(request)
+    assert request.max_tokens == 400  # continua sendo o tamanho visivel
 
 
 async def test_usage_tokens_parsed_into_result():
@@ -316,6 +344,56 @@ async def test_malformed_success_body_is_provider_error(response):
     with pytest.raises(ProviderError) as info:
         await make_provider(lambda _: response).complete(make_request())
     assert VENDOR_TEXT not in everything_about(info.value)
+
+
+THINKING = {"type": "thinking", "thinking": VENDOR_TEXT, "signature": "s"}
+
+
+@pytest.mark.parametrize(
+    ("content", "stop_reason", "error"),
+    [
+        ([THINKING], "max_tokens", ProviderError),
+        ([], "end_turn", ProviderError),
+        ([{"type": "text", "text": " \n "}], "end_turn", ProviderError),
+        ([], "refusal", ProviderRefused),
+        ([{"type": "text", "text": VENDOR_TEXT}], "refusal", ProviderRefused),
+    ],
+    ids=["so-raciocinio", "vazia", "so-espacos", "recusa-vazia", "recusa-com-texto"],
+)
+async def test_blank_or_refused_answer_is_error_without_retry(
+    content, stop_reason, error, waits, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        details = {"type": "refusal", "category": "bio", "explanation": VENDOR_TEXT}
+        return ok(
+            request,
+            content=content,
+            stop_reason=stop_reason,
+            stop_details=details if stop_reason == "refusal" else None,
+        )
+
+    with pytest.raises(ProviderError) as info:
+        await make_provider(handler).complete(make_request())
+    assert type(info.value) is error and str(info.value) == error.message
+    assert len(calls) == 1 and waits == []
+    assert f"motivo={stop_reason}" in caplog.text
+    assert VENDOR_TEXT not in everything_about(info.value) + caplog.text
+
+
+async def test_blank_answer_after_a_transient_failure_is_not_tried_again(waits):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return vendor_error(503) if len(calls) == 1 else ok(request, content=[])
+
+    with pytest.raises(ProviderError):
+        await make_provider(handler).complete(make_request())
+    assert len(calls) == 2 and len(waits) == 1
 
 
 async def test_prompt_and_answer_never_reach_the_log(caplog):
@@ -493,7 +571,12 @@ async def test_echo_json_has_the_shape_of_each_task():
 # --- traducao para HTTP e dependencias -----------------------------------------------------
 @pytest.mark.parametrize(
     ("error", "status"),
-    [(ProviderUnavailable, 503), (ProviderTimeout, 504), (ProviderError, 502)],
+    [
+        (ProviderUnavailable, 503),
+        (ProviderTimeout, 504),
+        (ProviderError, 502),
+        (ProviderRefused, 502),
+    ],
 )
 async def test_provider_errors_become_http_status_with_fixed_message(error, status):
     app = FastAPI()

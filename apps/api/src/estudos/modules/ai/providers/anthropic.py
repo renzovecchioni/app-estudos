@@ -21,8 +21,11 @@ from estudos.modules.ai.providers.base import (
     LLMRequest,
     LLMResult,
     ProviderError,
+    ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
+    effective_effort,
+    output_budget,
 )
 
 if TYPE_CHECKING:
@@ -97,18 +100,24 @@ class AnthropicProvider:
         except (AnthropicError, ValueError):  # corpo que nao e JSON
             pass
         if message is not None and (result := _result(message)) is not None:
-            return result, False
+            # Recusa ou texto em branco nao e resposta: vira erro para a cota ser devolvida.
+            if result.stop_reason != "refusal" and result.text.strip():
+                return result, False
+            reason = result.stop_reason
         logger.warning(
             "chamada de IA falhou: tarefa=%s modelo=%s motivo=%s", task, params["model"], reason
         )
-        return (ProviderTimeout() if reason == "timeout" else ProviderError()), retryable
+        if reason == "timeout":
+            return ProviderTimeout(), retryable
+        return (ProviderRefused() if reason == "refusal" else ProviderError()), retryable
 
     def _params(self, request: LLMRequest) -> dict:
         # `request.temperature` nao vai: a API atual recusa parametros de amostragem (400) em todos
         # os modelos, e o SDK 2 nem os aceita.
         return {
             "model": self._models[request.tier],
-            "max_tokens": request.max_tokens,
+            "max_tokens": output_budget(request),
+            "output_config": {"effort": effective_effort(request)},
             "system": request.system,
             "messages": [
                 {"role": m.role, "content": [_block(b) for b in m.blocks]} for m in request.messages

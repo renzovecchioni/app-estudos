@@ -4,6 +4,11 @@ from dataclasses import dataclass
 from typing import ClassVar, Literal, Protocol
 
 Tier = Literal["cheap", "capable"]
+Effort = Literal["low", "medium", "high"]
+
+_DEFAULT_EFFORT: dict[Tier, Effort] = {"cheap": "low", "capable": "medium"}
+# Tokens reservados para o modelo raciocinar antes de escrever, somados ao tamanho visivel.
+THINKING_HEADROOM: dict[Effort, int] = {"low": 1024, "medium": 4096, "high": 8192}
 
 
 @dataclass
@@ -24,17 +29,29 @@ class LLMMessage:
 
 @dataclass
 class LLMRequest:
+    """`max_tokens` e o tamanho VISIVEL da resposta; o teto cobrado e `output_budget`."""
+
     task: str
     tier: Tier
     system: str
     messages: list[LLMMessage]
     max_tokens: int
     temperature: float | None = None  # sugestao: o adaptador da Anthropic a ignora (API recusa)
+    effort: Effort | None = None  # `None`: o padrao da camada (`effective_effort`)
+
+
+def effective_effort(request: LLMRequest) -> Effort:
+    return request.effort or _DEFAULT_EFFORT[request.tier]
+
+
+def output_budget(request: LLMRequest) -> int:
+    """Teto de tokens de saida: o raciocinio tambem conta nele. A cota estima com este valor."""
+    return request.max_tokens + THINKING_HEADROOM[effective_effort(request)]
 
 
 @dataclass
 class LLMResult:
-    """`text` pode vir vazio ou cortado: confira `stop_reason` (`max_tokens`, `refusal`)."""
+    """`text` nunca vem vazio, mas pode vir cortado: confira `stop_reason` (`max_tokens`)."""
 
     text: str
     input_tokens: int
@@ -98,3 +115,9 @@ class ProviderError(_ProviderFailure):
     """O provedor recusou ou falhou (502)."""
 
     message = "A inteligencia artificial falhou ao responder. Tente novamente mais tarde"
+
+
+class ProviderRefused(ProviderError):
+    """O modelo se recusou a responder (502, como `ProviderError`)."""
+
+    message = "A inteligencia artificial nao pode responder a este pedido. Tente reformular"
