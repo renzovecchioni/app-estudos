@@ -101,10 +101,12 @@ async def connect():
 async def live(connect):
     """O hub com o `LISTEN` real no banco de teste."""
     await hub.start(DSN)
-    async with asyncio.timeout(5):
-        await hub.listening.wait()
-    yield hub
-    await hub.stop()
+    try:
+        async with asyncio.timeout(5):
+            await hub.listening.wait()
+        yield hub
+    finally:
+        await hub.stop()
 
 
 async def settled() -> None:

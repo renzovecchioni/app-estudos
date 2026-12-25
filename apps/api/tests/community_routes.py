@@ -32,6 +32,7 @@ COMMUNITY_ROUTES: list[CommunityRoute] = [
     ("PUT", "/communities/{community_id}/bans/{user_id}", None),
     ("DELETE", "/communities/{community_id}/bans/{user_id}", None),
     ("POST", "/communities/{community_id}/invitations", {"username": "ana"}),
+    ("GET", "/communities/{community_id}/invitations", None),
     ("GET", "/communities/{community_id}/channels", None),
     ("POST", "/communities/{community_id}/channels", {"name": "Avisos", "visibility": "public"}),
     ("GET", "/files/{file_id}/link", None),

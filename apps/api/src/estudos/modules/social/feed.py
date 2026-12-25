@@ -19,7 +19,7 @@ from estudos.modules.social import ranking
 from estudos.modules.social.models import Comment, Post, PostSupport
 from estudos.modules.social.schemas import FeedPage
 from estudos.modules.social.service import PAGE_SIZE, build_post_outs, post_counter
-from estudos.modules.social.visibility import visible_posts
+from estudos.modules.social.visibility import author_banned_from_community, visible_posts
 from estudos.modules.subjects.models import Enrollment
 from estudos.modules.users import clock
 from estudos.modules.users.models import User
@@ -44,12 +44,13 @@ def _followed_by(viewer: User):
 
 
 def _in_my_communities(viewer: User):
-    """Posts com o rotulo de uma comunidade publica de que `viewer` e membro ativo.
+    """Posts com o rotulo de uma comunidade publica de que `viewer` e membro ativo, menos os de
+    autor banido dela.
 
     So escolhe posts; quem pode le-los continua decidido por `visible_posts`. Os dois predicados
     de comunidade juntos negam a apagada e o vinculo antigo de um menor restrito.
     """
-    return (
+    labelled = (
         select(Community.id)
         .where(
             Community.id == Post.community_id,
@@ -60,6 +61,7 @@ def _in_my_communities(viewer: User):
         .correlate(Post)
         .exists()
     )
+    return and_(labelled, ~author_banned_from_community())
 
 
 async def following_feed(session: AsyncSession, viewer: User, cursor: str | None) -> FeedPage:

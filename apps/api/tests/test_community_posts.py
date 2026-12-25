@@ -276,6 +276,52 @@ async def test_community_does_not_open_what_visibility_hides(client):
     assert (await get_post(client, bia, visible)).status_code == 404
 
 
+async def test_ban_takes_the_posts_out_of_the_community_and_unban_restores(client):
+    """Banir tira o selo, o ramo do feed e o bonus. Quem podia ler o post continua podendo."""
+    admin = await make_user(client, "admin")
+    spammer = await make_user(client, "spammer", "public")
+    ana = await make_user(client, "ana", "public")
+    member = await make_user(client, "bia")
+    follower = await make_user(client, "caio")
+    await follow(client, follower, "spammer")
+    community = await created(client, admin)
+    other = await created(client, admin, name="Outra")
+    for who in (spammer, ana, member, follower):
+        await set_member(community["id"], who)
+    await set_member(other["id"], spammer)
+    await set_member(other["id"], member)
+    label = {"community_id": UUID(community["id"])}
+    spam = await one_post(spammer["id"], **hours_ago(3), **label)
+    good = await one_post(ana["id"], **hours_ago(4), **label)
+    plain = await one_post(ana["id"], **hours_ago(2))
+    elsewhere = await one_post(spammer["id"], **hours_ago(5), community_id=UUID(other["id"]))
+
+    async def badge(who, post_id):
+        r = await get_post(client, who, post_id)
+        assert r.status_code == 200, r.text  # a audiencia nunca muda
+        return (r.json().get("community") or {}).get("id")
+
+    async def assert_in_community():
+        assert await ids(client, member, "following") == [spam, good, elsewhere]
+        assert await ids(client, member, "for_you") == [spam, good, elsewhere, plain]
+        assert await badge(member, spam) == community["id"]
+
+    await assert_in_community()
+    path = f"/communities/{community['id']}/bans/{spammer['id']}"
+    assert (await client.put(path, headers=auth(admin))).status_code == 200
+
+    assert await ids(client, member, "following") == [good, elsewhere]  # so naquela comunidade
+    assert await ids(client, member, "for_you") == [good, elsewhere, plain, spam]
+    assert await ids(client, follower, "following") == [spam, good, elsewhere]
+    for who in (member, follower, admin, spammer):
+        assert await badge(who, spam) is None
+        assert await badge(who, elsewhere) == other["id"]
+        assert await badge(who, good) == community["id"]
+
+    assert (await client.delete(path, headers=auth(admin))).status_code == 200
+    await assert_in_community()
+
+
 @pytest.mark.parametrize("blocker", ["viewer", "author"])
 async def test_blocked_author_stays_out_of_the_community_feed(client, blocker):
     ana = await make_user(client, "ana", "public")
@@ -464,6 +510,19 @@ async def test_search_communities_empty_is_an_empty_list(client, ana):
 async def test_other_search_types_do_not_change(client, ana, kind):
     await seed(name="Funcao")
     assert "communities" not in await found(client, ana, "funcao", type=kind)
+
+
+async def test_search_hides_the_community_from_who_was_banned(client):
+    ana = await make_user(client, "ana")
+    stranger = await make_user(client, "bia")
+    banned = await make_user(client, "caio")
+    asked = await make_user(client, "davi")
+    (community_id,) = await seed(name="Turma aberta", member=ana)
+    await set_member(community_id, banned, status="banned", role="admin")
+    await set_member(community_id, asked, status="pending")
+    assert await names(client, banned, "turma") == []
+    for who in (ana, stranger, asked):
+        assert await names(client, who, "turma") == ["Turma aberta"]
 
 
 async def test_search_ignores_private_and_deleted_even_for_members(client):

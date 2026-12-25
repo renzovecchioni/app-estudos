@@ -13,6 +13,7 @@ from sqlalchemy import ColumnElement, and_, false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from estudos.modules.communities.models import CommunityMember
 from estudos.modules.profiles.models import Block, Follow
 from estudos.modules.profiles.policy import can_participate
 from estudos.modules.social.models import Post
@@ -74,6 +75,24 @@ def visible_posts(viewer: User) -> ColumnElement[bool]:
             Post.author_id == viewer.id,
             and_(Post.hidden_at.is_(None), ~blocked, audience_allows),
         ),
+    )
+
+
+def author_banned_from_community() -> ColumnElement[bool]:
+    """O autor do `Post` da consulta externa esta banido da comunidade do rotulo dele.
+
+    Tira o post do conteudo da comunidade (selo, ramo do feed e bonus). NAO muda quem o le: isso e
+    so de `visible_posts`.
+    """
+    return (
+        select(CommunityMember.user_id)
+        .where(
+            CommunityMember.community_id == Post.community_id,
+            CommunityMember.user_id == Post.author_id,
+            CommunityMember.status == "banned",
+        )
+        .correlate(Post)
+        .exists()
     )
 
 

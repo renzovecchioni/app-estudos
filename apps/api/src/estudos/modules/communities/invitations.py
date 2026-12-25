@@ -1,4 +1,4 @@
-"""Convites por `username` exato: convidar, listar os meus, responder e revogar (Fase 5).
+"""Convites por `username` exato: convidar, listar (recebidos e enviados), responder e revogar.
 
 Ordem das travas: a de `members` (a trava por usuario do CONVIDADO, as pessoas, a comunidade).
 Todo caminho que cria ou muda um convite segura a trava do convidado, entao o convite lido depois
@@ -8,13 +8,19 @@ dela nao muda ate o commit e dois convites iguais nunca disputam `uq_invitations
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, func, select, true
+from sqlalchemy import ColumnElement, and_, func, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.modules.communities import policy
-from estudos.modules.communities.members import activate_member, require_moderator
+from estudos.modules.communities.members import PAGE_SIZE, activate_member, require_moderator
 from estudos.modules.communities.models import Community, CommunityMember, Invitation
-from estudos.modules.communities.schemas import InvitationOut
+from estudos.modules.communities.schemas import (
+    InvitationOut,
+    PendingInvitationOut,
+    PendingInvitationPage,
+)
 from estudos.modules.communities.service import (
     lock_people,
     lock_user_communities,
@@ -64,6 +70,21 @@ async def _can_be_invited(
     return not await is_blocked_between(session, actor.id, target.id)
 
 
+def _inviter_moderates() -> ColumnElement[bool]:
+    """Quem fez o `Invitation` da consulta externa ainda e moderador ou admin ativo."""
+    return (
+        select(CommunityMember.user_id)
+        .where(
+            CommunityMember.community_id == Invitation.community_id,
+            CommunityMember.user_id == Invitation.inviter_id,
+            CommunityMember.status == "active",
+            CommunityMember.role.in_(("admin", "moderator")),  # `policy.can_moderate`
+        )
+        .correlate(Invitation)
+        .exists()
+    )
+
+
 async def invite(
     session: AsyncSession, actor: User, community_id: UUID, username: str
 ) -> Invitation:
@@ -101,7 +122,11 @@ async def invite(
         existing.status = "revoked"
         existing.responded_at = clock.utcnow()
         await session.flush()  # antes do INSERT: so um pendente por convidado (indice unico)
-    total = await session.scalar(select(func.count()).select_from(pending.subquery()))
+    # Convite de quem perdeu o papel nao pode ser aceito: nao ocupa vaga, senao um moderador
+    # hostil deixaria a comunidade privada sem entrada.
+    total = await session.scalar(
+        select(func.count()).select_from(pending.where(_inviter_moderates()).subquery())
+    )
     if total >= policy.MAX_PENDING_INVITES:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -123,23 +148,12 @@ async def _answerable(session: AsyncSession, viewer: User) -> ColumnElement[bool
     de quem nao e mais moderador ou admin ativo (volta a valer se a pessoa recuperar o papel).
     """
     hidden = await blocked_ids(session, viewer.id)
-    inviter_moderates = (
-        select(CommunityMember.user_id)
-        .where(
-            CommunityMember.community_id == Invitation.community_id,
-            CommunityMember.user_id == Invitation.inviter_id,
-            CommunityMember.status == "active",
-            CommunityMember.role.in_(("admin", "moderator")),  # `policy.can_moderate`
-        )
-        .correlate(Invitation)
-        .exists()
-    )
     return and_(
         Invitation.invitee_id == viewer.id,
         Invitation.status == "pending",
         Community.deleted_at.is_(None),
         ~membership_is(viewer, "active", "banned"),
-        inviter_moderates,
+        _inviter_moderates(),
         Invitation.inviter_id.not_in(hidden) if hidden else true(),
         true()
         if can_participate(viewer.birth_date, viewer.username)
@@ -177,6 +191,51 @@ async def list_mine(session: AsyncSession, viewer: User) -> list[InvitationOut]:
         )
         for invitation, name, username in found
     ]
+
+
+def _can_revoke(actor: User, membership: CommunityMember | None, invitation: Invitation) -> bool:
+    """Quem convidou cancela o proprio convite; admin cancela qualquer um da comunidade."""
+    return invitation.inviter_id == actor.id or policy.can_administer(role=active_role(membership))
+
+
+async def list_sent(
+    session: AsyncSession, actor: User, community_id: UUID, cursor: str | None
+) -> PendingInvitationPage:
+    """Convites pendentes da comunidade, do mais novo ao mais antigo, para quem pode convidar.
+
+    Mostra todos, tambem os que hoje ninguem aceitaria (bloqueio, convidador sem papel, que voltam
+    a valer se a situacao mudar): a moderacao precisa ve-los para cancelar.
+    """
+    _, mine = await require_moderator(session, actor, community_id)
+    inviter, invitee = aliased(User), aliased(User)
+    query = (
+        select(Invitation, invitee.username, inviter.username)
+        .join(invitee, invitee.id == Invitation.invitee_id)
+        .join(inviter, inviter.id == Invitation.inviter_id)
+        .where(Invitation.community_id == community_id, Invitation.status == "pending")
+    )
+    if cursor is not None:
+        query = query.where(
+            tuple_(Invitation.created_at, Invitation.id) < tuple_(*decode_cursor(cursor))
+        )
+    query = query.order_by(Invitation.created_at.desc(), Invitation.id.desc()).limit(PAGE_SIZE + 1)
+    rows = (await session.execute(query)).all()
+    page = rows[:PAGE_SIZE]
+    return PendingInvitationPage(
+        items=[
+            PendingInvitationOut(
+                id=invitation.id,
+                username=invitee_name,
+                inviter_username=inviter_name,
+                can_revoke=_can_revoke(actor, mine, invitation),
+                created_at=invitation.created_at,
+            )
+            for invitation, invitee_name, inviter_name in page
+        ],
+        next_cursor=(
+            encode_cursor(page[-1][0].created_at, page[-1][0].id) if len(rows) > PAGE_SIZE else None
+        ),
+    )
 
 
 async def respond(
@@ -237,9 +296,7 @@ async def _get_revocable(session: AsyncSession, actor: User, invitation_id: UUID
     if row is None:
         raise _not_found()
     invitation, membership = row
-    if invitation.inviter_id != actor.id and not policy.can_administer(
-        role=active_role(membership)
-    ):
+    if not _can_revoke(actor, membership, invitation):
         raise _not_found()
     return invitation
 

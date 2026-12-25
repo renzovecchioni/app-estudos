@@ -38,6 +38,7 @@ from estudos.modules.social.models import (
 from estudos.modules.social.schemas import AnswerOut, FeedPage, PostIn, PostOut
 from estudos.modules.social.visibility import (
     POST_NOT_FOUND,
+    author_banned_from_community,
     get_own_post,
     get_visible_post,
     visible_posts,
@@ -275,8 +276,16 @@ async def build_post_outs(
         .join(User, User.id == Post.author_id)
         .outerjoin(Subject, Subject.id == Post.subject_id)
         .outerjoin(Topic, Topic.id == Post.topic_id)
-        # Apagar a comunidade e logico: a FK continua, o selo e que some.
-        .outerjoin(Community, and_(Community.id == Post.community_id, listed_communities()))
+        # Apagar a comunidade e logico e banir o autor nao mexe no post: a FK continua, o selo e
+        # que some.
+        .outerjoin(
+            Community,
+            and_(
+                Community.id == Post.community_id,
+                listed_communities(),
+                ~author_banned_from_community(),
+            ),
+        )
         .where(Post.id.in_(ids), visible_posts(viewer))
     )
     extra = {row.id: row for row in rows}

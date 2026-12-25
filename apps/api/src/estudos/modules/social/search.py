@@ -5,7 +5,8 @@ do `LIMIT`. Item invisivel nunca ocupa vaga, nunca muda a ordem e nunca gera err
 (sem oraculo de existencia). A visibilidade vem das portas unicas: `visible_posts` (posts),
 `visible_subjects` (materias, assuntos e questoes) e `blocked_ids` + `participant_filter`
 (usuarios); nada e reimplementado aqui. Comunidades: so as publicas e nao apagadas
-(`listed_communities`), e so para quem participa da rede (`can_participate`), como em descobrir.
+(`listed_communities`) que quem busca pode ver (`visible_communities`: o banido nao), e so para
+quem participa da rede (`can_participate`), como em descobrir.
 
 O termo chega normalizado de `normalize_search` (Python); `users.search_text` e
 `posts.search_text` foram gravados com a mesma funcao. Materias, assuntos, questoes e comunidades
@@ -21,7 +22,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.text import LIKE_ESCAPE, escape_like, normalize_search
 from estudos.modules.communities.models import Community
-from estudos.modules.communities.visibility import active_member_count, listed_communities
+from estudos.modules.communities.visibility import (
+    active_member_count,
+    listed_communities,
+    visible_communities,
+)
 from estudos.modules.profiles.policy import can_participate
 from estudos.modules.profiles.service import blocked_ids, participant_filter
 from estudos.modules.questions.models import Question
@@ -164,12 +169,16 @@ async def search_questions(session: AsyncSession, viewer: User, term: str) -> li
 
 async def search_communities(session: AsyncSession, viewer: User, term: str) -> list[CommunityHit]:
     """So pelo nome. Vazia para quem nao participa da rede, como `communities.service.discover`:
-    o menor restrito nunca descobre uma comunidade publica."""
+    o menor restrito nunca descobre uma comunidade publica, e o banido nao ve a que o baniu."""
     if not can_participate(viewer.birth_date, viewer.username):
         return []
     query = select(
         Community.id, Community.name, Community.category, active_member_count().label("members")
-    ).where(listed_communities(), _contains(_folded(Community.name), term))
+    ).where(
+        listed_communities(),
+        visible_communities(viewer),
+        _contains(_folded(Community.name), term),
+    )
     rows = await session.execute(_by_name(query, Community.name, term, Community.id))
     return [CommunityHit(id=i, name=n, category=c, member_count=m) for i, n, c, m in rows]
 

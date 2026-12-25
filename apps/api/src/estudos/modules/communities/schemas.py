@@ -277,6 +277,21 @@ class InvitationOut(BaseModel):
     created_at: datetime
 
 
+class PendingInvitationOut(BaseModel):
+    """Convite sem resposta, para quem modera. Os nomes sao nulos se a pessoa apagou o dela."""
+
+    id: UUID
+    username: str | None  # do convidado
+    inviter_username: str | None
+    can_revoke: bool  # quem fez o convite, ou admin
+    created_at: datetime
+
+
+class PendingInvitationPage(BaseModel):
+    items: list[PendingInvitationOut]
+    next_cursor: str | None
+
+
 class InvitationAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

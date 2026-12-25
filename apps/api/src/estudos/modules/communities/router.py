@@ -38,6 +38,7 @@ from estudos.modules.communities.schemas import (
     MessageIn,
     MessageOut,
     MessagePage,
+    PendingInvitationPage,
     ReactionsOut,
     RequestAnswer,
     RequestOut,
@@ -313,6 +314,17 @@ async def invite_to_community(
         username=body.username.strip().lower(),
         created_at=invitation.created_at,
     )
+
+
+@router.get("/{community_id}/invitations", response_model=PendingInvitationPage)
+async def list_sent_invitations(
+    community_id: UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+):
+    """Os pendentes da comunidade, para quem pode convidar."""
+    return await invitations.list_sent(session, user, community_id, cursor)
 
 
 @invitations_router.get("", response_model=list[InvitationOut])

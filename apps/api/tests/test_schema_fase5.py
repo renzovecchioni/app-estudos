@@ -608,6 +608,8 @@ async def test_indexes_declared_on_models():
         defs = {name: definition for name, definition in rows}
     assert "gin_trgm_ops" in defs["ix_communities_search_trgm"]
     assert "USING gin" in defs["ix_communities_search_trgm"]
+    assert "(image_file_id)" in defs["ix_communities_image_file"]
+    assert "(author_id)" in defs["ix_messages_author"]
     assert "(visibility, deleted_at)" in defs["ix_communities_visibility_deleted"]
     assert "(user_id, status)" in defs["ix_cm_user_status"]
     assert "(community_id, status, role)" in defs["ix_cm_community_status_role"]

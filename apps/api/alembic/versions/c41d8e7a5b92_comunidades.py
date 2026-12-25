@@ -47,6 +47,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['image_file_id'], ['files.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
+    op.create_index('ix_communities_image_file', 'communities', ['image_file_id'], unique=False)
     op.create_index('ix_communities_search_trgm', 'communities', ['search_text'], unique=False, postgresql_using='gin', postgresql_ops={'search_text': 'gin_trgm_ops'})
     op.create_index('ix_communities_visibility_deleted', 'communities', ['visibility', 'deleted_at'], unique=False)
     op.create_table('community_members',
@@ -122,6 +123,7 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['reply_to_id'], ['messages.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
+    op.create_index('ix_messages_author', 'messages', ['author_id'], unique=False)
     op.create_index('ix_messages_channel_created', 'messages', ['channel_id', sa.literal_column('created_at DESC'), sa.literal_column('id DESC')], unique=False)
     op.create_table('message_attachments',
     sa.Column('message_id', sa.Uuid(), nullable=False),
@@ -204,6 +206,7 @@ def downgrade() -> None:
     op.drop_table('message_reactions')
     op.drop_table('message_attachments')
     op.drop_index('ix_messages_channel_created', table_name='messages')
+    op.drop_index('ix_messages_author', table_name='messages')
     op.drop_table('messages')
     op.drop_table('channel_members')
     op.drop_index('uq_channels_name', table_name='channels', postgresql_where=sa.text('deleted_at IS NULL'))
@@ -216,4 +219,5 @@ def downgrade() -> None:
     op.drop_table('community_members')
     op.drop_index('ix_communities_visibility_deleted', table_name='communities')
     op.drop_index('ix_communities_search_trgm', table_name='communities', postgresql_using='gin', postgresql_ops={'search_text': 'gin_trgm_ops'})
+    op.drop_index('ix_communities_image_file', table_name='communities')
     op.drop_table('communities')

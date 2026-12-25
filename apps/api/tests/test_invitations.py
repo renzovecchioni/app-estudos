@@ -439,6 +439,103 @@ async def test_replacing_a_stale_invite_at_the_limit(client):
     assert await invited(client, m2, cid, "bia") != old
 
 
+async def test_dead_invites_do_not_use_up_the_limit(client):
+    """Um moderador hostil que enche a fila e perde o papel nao trava a comunidade privada."""
+    ana, m1, m2, _, cid = await _private_with_mods(client)
+    await _fill_invitations(cid, m1, 100)
+    r = await invite(client, ana, cid, "bia")
+    assert r.status_code == 409  # enquanto ele modera, os convites valem e contam
+    await _lose_power(client, "banned", ana, m1, cid)
+    await _fill_invitations(cid, m2, 99)
+    await invited(client, ana, cid, "bia")  # a centesima vaga dos que valem
+    await make_user(client, "caio")
+    assert (await invite(client, ana, cid, "caio")).status_code == 409
+
+
+# --- convites enviados ------------------------------------------------------------------------
+
+
+async def sent(client, who, cid, cursor=None):
+    query = f"?cursor={cursor}" if cursor else ""
+    return await call(client, who, "GET", cid, f"/invitations{query}")
+
+
+async def test_sent_list_shows_pending_ones_and_who_can_revoke(client):
+    ana, m1, m2, bia, cid = await _private_with_mods(client)
+    caio, davi = await users(client, "caio", "davi")
+    by_admin = await invited(client, ana, cid, "bia")
+    by_m1 = await invited(client, m1, cid, "caio")
+    declined = await invited(client, m1, cid, "davi")
+    await respond(client, davi, declined, accept=False)
+    [other] = await seed(visibility="private", member=ana)
+    await add_invitation(other, ana, davi)
+
+    async def view(who):
+        r = await sent(client, who, cid)
+        assert r.status_code == 200, r.text
+        assert r.json()["next_cursor"] is None
+        return r.json()["items"]
+
+    items = await view(m1)
+    assert set(items[0]) == {"id", "username", "inviter_username", "can_revoke", "created_at"}
+    fields = ("id", "username", "inviter_username", "can_revoke")
+    assert [tuple(i[f] for f in fields) for i in items] == [  # do mais novo ao mais antigo
+        (by_m1, "caio", "mod1", True),
+        (by_admin, "bia", "ana", False),
+    ]
+    assert [i["can_revoke"] for i in await view(ana)] == [True, True]
+    assert [i["can_revoke"] for i in await view(m2)] == [False, False]
+    # `can_revoke` e o que a rota de revogar aceita.
+    assert (await revoke(client, m2, by_m1)).status_code == 404
+    assert (await revoke(client, m1, by_admin)).status_code == 404
+    assert (await revoke(client, m1, by_m1)).status_code == 204
+    assert [i["id"] for i in await view(ana)] == [by_admin]
+
+
+async def test_sent_list_keeps_what_the_invitee_or_a_lost_role_would_hide(client):
+    """Bloqueio, nome apagado e convidador sem papel nao somem: a moderacao precisa cancelar."""
+    ana, m1, _, bia, cid = await _private_with_mods(client)
+    i = await invited(client, m1, cid, "bia")
+    await block(client, bia, ana)
+    await _lose_power(client, "demoted", ana, m1, cid)
+    async with SessionLocal() as s:
+        (await s.get(User, UUID(bia["id"]))).username = None
+        await s.commit()
+    [item] = (await sent(client, ana, cid)).json()["items"]
+    assert (item["id"], item["username"], item["can_revoke"]) == (i, None, True)
+    assert (await revoke(client, ana, i)).status_code == 204
+    assert (await sent(client, ana, cid)).json()["items"] == []
+
+
+@pytest.mark.parametrize("visibility", ["public", "private"])
+async def test_only_who_can_invite_sees_the_sent_list(client, visibility):
+    ana, mod, member, stranger, banned = await users(
+        client, "ana", "mod", "member", "stranger", "banned"
+    )
+    c = await created(client, ana, visibility=visibility)
+    await set_member(c["id"], mod, role="moderator")
+    await set_member(c["id"], member)
+    await set_member(c["id"], banned, status="banned", role="admin")
+    codes = [
+        (await sent(client, who, c["id"])).status_code
+        for who in (ana, mod, member, stranger, banned)
+    ]
+    # Quem ve a publica sem ser membro sabe que ela existe: falta papel, nao visibilidade.
+    assert codes == [200, 200, 403, 403 if visibility == "public" else 404, 404]
+
+
+async def test_sent_list_is_paginated(client):
+    ana = await make_user(client, "ana")
+    c = await created(client, ana, visibility="private")
+    await _fill_invitations(c["id"], ana, 25)  # todos na mesma transacao: a data empata
+    first = (await sent(client, ana, c["id"])).json()
+    second = (await sent(client, ana, c["id"], first["next_cursor"])).json()
+    assert (len(first["items"]), len(second["items"])) == (20, 5)
+    assert second["next_cursor"] is None
+    assert len({i["id"] for i in first["items"] + second["items"]}) == 25
+    assert (await sent(client, ana, c["id"], "lixo")).status_code == 422
+
+
 # --- revogar e isolamento ---------------------------------------------------------------------
 
 
@@ -502,6 +599,7 @@ async def test_someone_elses_invitation_is_the_same_404(client):
 async def test_invitation_routes_require_login(client):
     for method, path in (
         ("GET", "/invitations"),
+        ("GET", f"/communities/{uuid4()}/invitations"),
         ("PUT", f"/invitations/{uuid4()}"),
         ("DELETE", f"/invitations/{uuid4()}"),
     ):

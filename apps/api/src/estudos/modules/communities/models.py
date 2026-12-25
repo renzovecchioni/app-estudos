@@ -43,6 +43,7 @@ class Community(IdMixin, CreatedAtMixin, Base):
             postgresql_ops={"search_text": "gin_trgm_ops"},
         ),
         Index("ix_communities_visibility_deleted", "visibility", "deleted_at"),
+        Index("ix_communities_image_file", "image_file_id"),  # `files.service.in_use`
     )
 
     name: Mapped[str] = mapped_column(String(60))
@@ -152,6 +153,7 @@ class Message(IdMixin, CreatedAtMixin, Base):
             text("created_at DESC"),
             text("id DESC"),
         ),
+        Index("ix_messages_author", "author_id"),  # contagem de 24 h a cada envio
     )
 
     channel_id: Mapped[UUID] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"))
