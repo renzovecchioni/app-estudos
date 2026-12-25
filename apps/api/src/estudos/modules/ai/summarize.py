@@ -64,7 +64,7 @@ from estudos.modules.ai.sharing import AI_LABEL
 from estudos.modules.ai.tiers import tier_for
 from estudos.modules.materials.models import Flashcard, Material
 from estudos.modules.materials.schemas import MaterialOut
-from estudos.modules.subjects.service import get_visible_subject
+from estudos.modules.subjects.service import get_visible_subject, subject_not_found
 from estudos.modules.users.models import User
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,7 @@ MAX_TRANSCRIPT_CHARS = 120_000
 LABEL_TRANSCRIPT = "transcrição da aula e notas do aluno"
 NOT_READY = "O resumo desta gravação ainda não está pronto"
 ALREADY_SAVED = "Esta gravação já foi salva nesta matéria"
+_FOREIGN_KEY_VIOLATION = "23503"  # SQLSTATE do Postgres
 _LISTS = ("concepts", "formulas", "examples", "important_points", "review_questions")
 
 ProviderFactory = Callable[[], LLMProvider]
@@ -405,14 +406,20 @@ def _transcript_notes(segments: Sequence[RecordingSegment]) -> list[str]:
 
 async def _claim_save(session: AsyncSession, recording_id: UUID, subject_id: UUID) -> None:
     """Registra o salvamento; o segundo na mesma matéria é 409. Só a chave de `recording_saves`
-    quer dizer "já salva": qualquer outro erro de integridade sobe."""
+    quer dizer "já salva". Referência que sumiu depois da conferência é o 404 de matéria
+    inexistente, e qualquer outro erro de integridade sobe.
+
+    Vem antes das notas: a partir daqui a matéria não pode mais ser apagada até o commit.
+    """
     session.add(RecordingSave(recording_id=recording_id, subject_id=subject_id))
     try:
         await session.flush()
     except IntegrityError as exc:
-        if getattr(exc.orig.__cause__, "constraint_name", None) != SAVES_PK:
-            raise
-        raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
+        if getattr(exc.orig.__cause__, "constraint_name", None) == SAVES_PK:
+            raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
+        if exc.orig.sqlstate == _FOREIGN_KEY_VIOLATION:
+            raise subject_not_found() from None
+        raise
 
 
 async def save(

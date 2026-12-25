@@ -279,7 +279,7 @@ async def retry(session: AsyncSession, user: User, recording_id: UUID) -> Record
     """Recomeça a gravação que falhou, com uma reserva nova. FAZ O COMMIT (em `quota.reserve`).
 
     Com a transcrição já feita, só o resumo roda outra vez e nenhum minuto é cobrado. Sem ela, a
-    aula é transcrita de novo e os minutos contam.
+    aula é transcrita de novo e os minutos contam. Falha do próprio áudio não recomeça (409).
     """
     _check_allowed(user)
     # A trava faz de dois pedidos simultâneos um 202 e um 409.
@@ -287,6 +287,10 @@ async def retry(session: AsyncSession, user: User, recording_id: UUID) -> Record
     if row.status != "failed":
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Só uma gravação que falhou pode ser tentada de novo"
+        )
+    if not row.retryable:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, {"code": "not_retryable", "error_code": row.error_code}
         )
     transcribed = await session.scalar(
         select(exists().where(RecordingSegment.recording_id == row.id))

@@ -34,6 +34,8 @@ GENERATION_KINDS = "('summary','flashcards','mindmap','exercises','simulado','gu
 GENERATION_STATUSES = "('queued','running','ready','failed','saved','cancelled')"
 RECORDING_STATUSES = "('created','queued','transcribing','summarizing','ready','failed')"
 RETENTION_DAYS = "(7,30,90)"
+# Falhas do proprio audio: tentar de novo daria no mesmo e cobraria os minutos outra vez.
+PERMANENT_FAILURES = ("duration_mismatch", "duration_unknown", "no_speech", "audio_missing")
 SAVES_PK = "pk_recording_saves"
 
 
@@ -211,6 +213,11 @@ class Recording(IdMixin, CreatedAtMixin, Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+    @property
+    def retryable(self) -> bool:
+        """Se `POST /recordings/{id}/retry` pode dar certo; o app esconde o botao se nao."""
+        return self.status == "failed" and self.error_code not in PERMANENT_FAILURES
 
 
 class RecordingSegment(Base):

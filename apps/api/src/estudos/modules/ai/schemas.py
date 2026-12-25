@@ -384,6 +384,7 @@ class RecordingOut(BaseModel):
     retention_days: RetentionDays
     delete_after: datetime | None  # nulo até o envio do áudio
     error_code: str | None
+    retryable: bool  # falhou por um motivo que uma nova tentativa pode resolver
     created_at: datetime
 
 

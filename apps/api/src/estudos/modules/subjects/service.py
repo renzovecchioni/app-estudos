@@ -14,13 +14,17 @@ def visible_subjects(user: User):
     return or_(Subject.owner_id.is_(None), Subject.owner_id == user.id)
 
 
+def subject_not_found() -> HTTPException:
+    """404 tambem para disciplina de outro usuario: nao revela que existe."""
+    return HTTPException(status.HTTP_404_NOT_FOUND, "Disciplina nao encontrada")
+
+
 async def get_visible_subject(session: AsyncSession, user: User, subject_id: UUID) -> Subject:
     subject = await session.scalar(
         select(Subject).where(Subject.id == subject_id, visible_subjects(user))
     )
     if subject is None:
-        # 404 tambem para disciplina de outro usuario: nao revela que existe.
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Disciplina nao encontrada")
+        raise subject_not_found()
     return subject
 
 

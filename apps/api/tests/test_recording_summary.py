@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, null, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -37,6 +37,7 @@ from estudos.modules.ai.providers.base import (
 )
 from estudos.modules.ai.providers.echo import EchoProvider
 from estudos.modules.materials.models import Flashcard, Material
+from estudos.modules.subjects.models import Subject
 from estudos.worker import run_once
 from tests.ai_fakes import FakeLLM, serialize
 from tests.ai_routes import AI_ROUTES
@@ -625,17 +626,40 @@ async def test_concurrent_saves_store_once(client, ana, llm):
     assert (await _count(Material), await _count(Flashcard)) == (1, 1)
 
 
-async def test_other_integrity_errors_are_not_reported_as_already_saved(
+async def test_subject_deleted_while_saving_is_404_and_stores_nothing(
     client, ana, llm, monkeypatch
 ):
     rid = await _ready(client, ana, llm)
+    r = await client.post("/subjects", json={"name": "Outra"}, headers=auth(ana))
+    other = r.json()["id"]
+    check = summarize.get_visible_subject
 
-    async def accept(*args):  # a matéria sumiu entre a conferência e a gravação
-        return None
+    async def then_deleted(session, user, subject_id):
+        """A matéria some logo depois da conferência e antes da gravação."""
+        found = await check(session, user, subject_id)
+        await _exec(delete(Subject).where(Subject.id == UUID(other)))
+        return found
 
-    monkeypatch.setattr(summarize, "get_visible_subject", accept)
+    parts = ["summary", "flashcards", "transcript"]
+    with monkeypatch.context() as m:
+        m.setattr(summarize, "get_visible_subject", then_deleted)
+        gone = await _save(client, ana, rid, parts, other)
+    missing = await _save(client, ana, rid, parts, str(uuid4()))
+    assert gone.status_code == missing.status_code == 404
+    assert gone.json() == missing.json()
+    assert await _count(Material) == await _count(Flashcard) == await _count(RecordingSave) == 0
+    assert (await _save(client, ana, rid, parts)).status_code == 200
+
+
+async def test_other_integrity_errors_are_real_errors(client, ana, llm, monkeypatch):
+    rid = await _ready(client, ana, llm)
+
+    def broken(**kwargs):
+        return RecordingSave(**kwargs, created_at=null())  # viola NOT NULL
+
+    monkeypatch.setattr(summarize, "RecordingSave", broken)
     with pytest.raises(IntegrityError):
-        await _save(client, ana, rid, ["summary"], str(uuid4()))
+        await _save(client, ana, rid, ["summary"])
     assert await _count(Material) == await _count(RecordingSave) == 0
 
 
@@ -688,6 +712,53 @@ async def test_retry_only_from_failed_and_charges_once(client, ana, llm, fake_tr
     assert used["monthly_recording_minutes"]["used"] == 50
     assert used["monthly_tokens"]["used"] == 15
     assert await _work(hours=1) is False
+
+
+@pytest.mark.parametrize(
+    "code", ["duration_mismatch", "duration_unknown", "no_speech", "audio_missing"]
+)
+async def test_retry_of_a_permanent_failure_is_409_and_reserves_nothing(client, ana, llm, code):
+    rid = await _create(client, ana)
+    assert (await _get(client, ana, rid))["retryable"] is False
+    assert (await _upload(client, ana, rid)).status_code == 202
+    await _exec(
+        update(Recording).values(status="failed", error_code=code),
+        update(Job).values(status="done"),
+        update(AiUsage).values(status="settled", minutes=50),
+    )
+    assert (await _get(client, ana, rid))["retryable"] is False
+    r = await _retry(client, ana, rid)
+    assert r.status_code == 409
+    assert r.json() == {"detail": {"code": "not_retryable", "error_code": code}}
+    row = await _row(rid)
+    assert (row.status, row.error_code) == ("failed", code)
+    assert await _count(AiUsage) == await _count(Job) == 1
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["timeout", "transcription_error", "unavailable", "job_lost", "consent_required"]
+    + ["invalid_output", "refused", "provider_error", "internal_error"],
+)
+async def test_retry_of_a_temporary_failure_charges_once(client, ana, llm, code):
+    rid = await _create(client, ana)
+    assert (await _upload(client, ana, rid)).status_code == 202
+    await _exec(
+        update(Recording).values(status="failed", error_code=code),
+        update(Job).values(status="done"),
+        update(AiUsage).values(status="released"),
+    )
+    assert (await _get(client, ana, rid))["retryable"] is True
+    r = await _retry(client, ana, rid)
+    assert (r.status_code, r.json()["retryable"]) == (202, False)
+    assert (await _retry(client, ana, rid)).status_code == 409
+    llm.script.append(json.dumps(output()))
+    assert await _work() and await _work()
+    assert (await _get(client, ana, rid))["retryable"] is False  # pronta
+    assert [(u.status, u.minutes) for u in await _all(AiUsage)] == [
+        ("released", 0),
+        ("settled", 50),
+    ]
 
 
 async def test_retry_without_transcript_transcribes_again(client, ana, llm, fake_transcriber):
