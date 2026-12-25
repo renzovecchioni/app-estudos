@@ -110,6 +110,31 @@ AI_ROUTES: list[AiRoute] = [
     # Multipart (`file` e `duration_ms`), nao JSON: quem percorre a matriz monta o formulario.
     AiRoute("POST", "/recordings/{recording_id}/audio", actor="owner", needs_consent=True),
     AiRoute("GET", "/recordings/{recording_id}/transcript", actor="owner", needs_consent=True),
+    AiRoute(
+        "PATCH",
+        "/recordings/{recording_id}/output",
+        actor="owner",
+        needs_consent=True,
+        body={
+            "output": {
+                "summary": {"text": "Resumo", "refs": [], "needs_review": False},
+                "concepts": [],
+                "formulas": [],
+                "examples": [],
+                "important_points": [],
+                "review_questions": [],
+                "flashcards": [],
+            }
+        },
+    ),
+    AiRoute(
+        "POST",
+        "/recordings/{recording_id}/save",
+        actor="owner",
+        needs_consent=True,
+        body={"subject_id": "00000000-0000-4000-8000-000000000001", "parts": ["summary"]},
+    ),
+    AiRoute("POST", "/recordings/{recording_id}/retry", actor="owner", needs_consent=True),
 ]
 
 

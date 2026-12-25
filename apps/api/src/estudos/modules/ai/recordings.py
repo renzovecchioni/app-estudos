@@ -1,10 +1,10 @@
 """Gravação de aula: cadastro com consentimento, notas, envio do áudio, retenção e exclusão.
 
 Estados: `created` (cadastro e notas) → `queued` (áudio enviado) → `transcribing` → `summarizing` →
-`ready` ou `failed`. O áudio é enviado uma vez só. A transcrição e o resumo são do worker: o envio
-só enfileira o trabalho `JOB_KIND`.
+`ready` ou `failed` (de onde `retry` recomeça). O áudio é enviado uma vez só. A transcrição e o
+resumo são do worker: o envio só enfileira o trabalho `JOB_KIND`.
 
-A gravação inteira usa UMA reserva de cota (`ai_usage.ref_type = USAGE_REF`), feita no envio com os
+Cada tentativa usa UMA reserva de cota (`ai_usage.ref_type = USAGE_REF`), feita no envio com os
 minutos declarados e os tokens estimados do resumo.
 
 Ordem das travas: gravação, arquivo, trabalho, uso de IA. Nenhum conteúdo vai para log.
@@ -15,7 +15,7 @@ from math import ceil
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import and_, delete, func, or_, select, tuple_, update
+from sqlalchemy import and_, delete, exists, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.config import get_settings
@@ -24,7 +24,7 @@ from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.storage import Storage
 from estudos.modules.ai import policy, quota
 from estudos.modules.ai.consent import CONSENT_VERSION
-from estudos.modules.ai.models import AiUsage, Recording
+from estudos.modules.ai.models import AiUsage, Recording, RecordingSegment
 from estudos.modules.ai.providers.base import LLMRequest
 from estudos.modules.ai.schemas import (
     RecordingIn,
@@ -41,6 +41,7 @@ from estudos.modules.users import clock
 from estudos.modules.users.models import User
 
 JOB_KIND = "ai.transcribe"
+SUMMARY_JOB_KIND = "ai.summarize"
 USAGE_REF = "recording"  # `ai_usage.ref_type`
 MAX_OPEN = 5  # gravações fora de `ready` e `failed` por usuário
 PAGE_SIZE = 20
@@ -50,7 +51,7 @@ LANGUAGE = "pt"
 # por minuto. A duração tem teto, então a estimativa também tem.
 _CHARS_PER_MINUTE = 1000
 _PROMPT_CHARS = 6000  # instruções e contexto
-_SUMMARY_MAX_TOKENS = 4000
+SUMMARY_MAX_TOKENS = 4000
 
 
 def _not_found() -> HTTPException:
@@ -75,17 +76,20 @@ async def get_owned(
     return row
 
 
+async def find_locked(session: AsyncSession, user_id: UUID, recording_id: UUID) -> Recording | None:
+    """Para o worker: a gravação travada e relida do banco, ou `None` se foi apagada."""
+    return await session.scalar(
+        select(Recording)
+        .where(Recording.id == recording_id, Recording.user_id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 # --- cadastro ------------------------------------------------------------------------------
 
 
-async def create(session: AsyncSession, user: User, body: RecordingIn) -> Recording:
-    _check_allowed(user)
-    if body.consent_version != CONSENT_VERSION:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "O texto do consentimento mudou. Leia a versão atual e aceite de novo.",
-        )
-    await get_visible_subject(session, user, body.subject_id)
+async def _check_open(session: AsyncSession, user: User) -> None:
     # Uma criação por vez por usuário até o commit: a contagem abaixo já vê a anterior.
     await session.execute(
         select(
@@ -100,8 +104,19 @@ async def create(session: AsyncSession, user: User, body: RecordingIn) -> Record
     if opened >= MAX_OPEN:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Você já tem gravações demais em aberto. Envie ou apague uma para criar outra.",
+            "Você já tem gravações demais em aberto. Envie ou apague uma e tente de novo.",
         )
+
+
+async def create(session: AsyncSession, user: User, body: RecordingIn) -> Recording:
+    _check_allowed(user)
+    if body.consent_version != CONSENT_VERSION:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "O texto do consentimento mudou. Leia a versão atual e aceite de novo.",
+        )
+    await get_visible_subject(session, user, body.subject_id)
+    await _check_open(session, user)
     now = clock.utcnow()
     row = Recording(
         id=uuid4(),
@@ -175,7 +190,7 @@ def _estimate(minutes: int, notes: list[dict]) -> int:
     """Tokens do resumo desta gravação, para a reserva."""
     task = "recording_summary"
     request = LLMRequest(
-        task=task, tier=tier_for(task), system="", messages=[], max_tokens=_SUMMARY_MAX_TOKENS
+        task=task, tier=tier_for(task), system="", messages=[], max_tokens=SUMMARY_MAX_TOKENS
     )
     chars = _PROMPT_CHARS + minutes * _CHARS_PER_MINUTE + sum(len(note["text"]) for note in notes)
     return quota.estimate_tokens(chars, request)
@@ -192,7 +207,7 @@ async def _check_queue(session: AsyncSession, user: User) -> None:
     if queued >= get_settings().ai_max_queued_jobs_per_user:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            "Você já tem pedidos demais na fila. Espere um terminar para enviar o áudio.",
+            "Você já tem pedidos demais na fila. Espere um terminar e tente de novo.",
         )
 
 
@@ -244,13 +259,60 @@ async def upload_audio(
     except BaseException:  # inclui cota negada (429) e cancelamento
         await files_service.discard_bytes(storage, file.storage_key)
         raise
-    # Já confirmado: o worker pode ter começado, ou o aluno apagado. Só esta coluna muda.
+    await _link_usage(session, row, reservation)
+    return row
+
+
+async def _link_usage(
+    session: AsyncSession, row: Recording, reservation: quota.Reservation
+) -> None:
+    """Já confirmado: o worker pode ter começado, ou o aluno apagado. Só esta coluna muda."""
     await session.execute(
         update(Recording)
         .where(Recording.id == row.id)
         .values(usage_id=reservation.usage_id)
         .execution_options(synchronize_session=False)
     )
+
+
+async def retry(session: AsyncSession, user: User, recording_id: UUID) -> Recording:
+    """Recomeça a gravação que falhou, com uma reserva nova. FAZ O COMMIT (em `quota.reserve`).
+
+    Com a transcrição já feita, só o resumo roda outra vez e nenhum minuto é cobrado. Sem ela, a
+    aula é transcrita de novo e os minutos contam.
+    """
+    _check_allowed(user)
+    # A trava faz de dois pedidos simultâneos um 202 e um 409.
+    row = await get_owned(session, user, recording_id, lock=True)
+    if row.status != "failed":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Só uma gravação que falhou pode ser tentada de novo"
+        )
+    transcribed = await session.scalar(
+        select(exists().where(RecordingSegment.recording_id == row.id))
+    )
+    if not transcribed and row.audio_file_id is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "O áudio desta gravação não está mais disponível"
+        )
+    await _check_open(session, user)
+    await _check_queue(session, user)
+    minutes = ceil((row.duration_ms or 0) / 60_000)
+    row.status = "summarizing" if transcribed else "queued"
+    row.error_code = row.usage_id = None
+    kind = SUMMARY_JOB_KIND if transcribed else JOB_KIND
+    await enqueue(session, kind, user.id, {"recording_id": str(row.id)})
+    reservation = await quota.reserve(
+        session,
+        user,
+        "recording",
+        tier=tier_for("recording_summary"),
+        est_tokens=_estimate(minutes, row.notes),
+        minutes=0 if transcribed else minutes,
+        ref_type=USAGE_REF,
+        ref_id=row.id,
+    )
+    await _link_usage(session, row, reservation)
     return row
 
 
@@ -259,8 +321,11 @@ async def upload_audio(
 
 async def find_reservation(session: AsyncSession, row: Recording) -> AiUsage | None:
     """A reserva da gravação. `usage_id` é gravado depois do commit que libera o trabalho, então o
-    vínculo inverso (`ref_id`) também vale; entre várias, a que está aberta e é a mais nova."""
-    linked = and_(AiUsage.ref_type == USAGE_REF, AiUsage.ref_id == row.id)
+    vínculo inverso (`ref_id`) também vale; entre várias, a que está aberta e é a mais nova. O
+    reparo do JSON do resumo aponta para a mesma gravação, mas é outra reserva."""
+    linked = and_(
+        AiUsage.kind == "recording", AiUsage.ref_type == USAGE_REF, AiUsage.ref_id == row.id
+    )
     return await session.scalar(
         select(AiUsage)
         .where(AiUsage.user_id == row.user_id, or_(AiUsage.id == row.usage_id, linked))

@@ -206,6 +206,15 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['recording_id'], ['recordings.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('recording_id', 'idx')
     )
+    # Uma gravacao e salva uma vez so em cada materia.
+    op.create_table('recording_saves',
+    sa.Column('recording_id', sa.Uuid(), nullable=False),
+    sa.Column('subject_id', sa.Uuid(), nullable=False),
+    sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
+    sa.ForeignKeyConstraint(['recording_id'], ['recordings.id'], name='fk_recording_saves_recording', ondelete='CASCADE'),
+    sa.ForeignKeyConstraint(['subject_id'], ['subjects.id'], name='fk_recording_saves_subject', ondelete='CASCADE'),
+    sa.PrimaryKeyConstraint('recording_id', 'subject_id', name='pk_recording_saves')
+    )
 
     # O que veio da IA. `materials.kind` e `origin` ganham valores.
     op.add_column('materials', sa.Column('ai_generated', sa.Boolean(), server_default='false', nullable=False))
@@ -251,6 +260,7 @@ def downgrade() -> None:
     op.drop_column('flashcards', 'ai_generated')
     op.drop_column('materials', 'ai_generated')
 
+    op.drop_table('recording_saves')
     op.drop_table('recording_segments')
     op.drop_index('ix_recordings_user_created', table_name='recordings')
     op.drop_index('ix_recordings_audio_file', table_name='recordings')

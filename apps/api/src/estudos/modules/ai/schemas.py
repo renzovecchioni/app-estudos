@@ -15,6 +15,7 @@ from pydantic import (
 from estudos.core.text import PlainText, no_control_chars, no_nul
 from estudos.modules.ai.generation_schemas import MAX_COUNT, Kind
 from estudos.modules.ai.prompts import neutralize
+from estudos.modules.ai.recording_schemas import LessonOutput, Part
 from estudos.modules.materials.schemas import MaterialOut
 
 
@@ -386,8 +387,31 @@ class RecordingOut(BaseModel):
     created_at: datetime
 
 
+class RecordingOutputOut(LessonOutput):
+    truncated: bool  # a transcrição passou do limite: o resumo cobre só a parte inicial
+    ai_generated: Literal[True] = True
+
+
 class RecordingDetail(RecordingOut):
     notes: list[RecordingNote]
+    output: RecordingOutputOut | None = None  # só em `ready`
+
+
+class RecordingOutputPatch(BaseModel):
+    """Substitui o resumo inteiro. O aluno decide `needs_review`: ele acabou de conferir."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    output: LessonOutput
+
+
+class RecordingSaveIn(BaseModel):
+    """Partes do resumo (e a transcrição) que vão para a matéria."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID
+    parts: Annotated[list[Part], Field(min_length=1, max_length=20)]
 
 
 class RecordingPage(BaseModel):

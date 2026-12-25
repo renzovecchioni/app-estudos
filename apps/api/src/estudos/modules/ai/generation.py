@@ -18,7 +18,6 @@ Limite conhecido: uma reserva que espera na fila mais de `quota.RESERVATION_TTL`
 até ser acertada, então com o worker parado o teto pode ser passado por poucas gerações.
 """
 
-import asyncio
 import json
 import logging
 from collections.abc import Callable, Sequence
@@ -45,20 +44,17 @@ from estudos.modules.ai.generation_schemas import (
     parse_output,
     validate_output,
 )
-from estudos.modules.ai.models import AiGeneration, AiUsage, Recording, RecordingSegment
-from estudos.modules.ai.prompts import generation_system, repair_system, wrap_material
-from estudos.modules.ai.providers.base import (
-    LLMBlock,
-    LLMMessage,
-    LLMProvider,
-    LLMRequest,
-    LLMResult,
-    ProviderError,
-    ProviderRefused,
-    ProviderTimeout,
-    ProviderUnavailable,
-    ProviderUsage,
+from estudos.modules.ai.llm_calls import (
+    Charge,
+    Gone,
+    Stop,
+    produce,
+    request_chars,
+    user_message,
 )
+from estudos.modules.ai.models import AiGeneration, AiUsage, Recording, RecordingSegment
+from estudos.modules.ai.prompts import generation_system, wrap_material
+from estudos.modules.ai.providers.base import LLMProvider, LLMRequest, ProviderUnavailable
 from estudos.modules.ai.schemas import (
     GenerationDetail,
     GenerationIn,
@@ -200,20 +196,12 @@ async def _build_request(
         task=task,
         tier=tier_for(task),
         system=generation_system(source.kind, prefs, source.count),
-        messages=[_user_message("\n\n".join(parts))],
+        messages=[user_message("\n\n".join(parts))],
         max_tokens=(
             _MAX_TOKENS.get(source.kind) or 300 + _TOKENS_PER_ITEM[source.kind] * source.count
         ),
     )
     return request, sources
-
-
-def _user_message(text: str) -> LLMMessage:
-    return LLMMessage(role="user", blocks=[LLMBlock(kind="text", text=text)])
-
-
-def _chars(request: LLMRequest) -> int:
-    return len(request.system) + sum(len(b.text or "") for m in request.messages for b in m.blocks)
 
 
 # --- criar ---------------------------------------------------------------------------------
@@ -242,7 +230,7 @@ async def create(session: AsyncSession, user: User, body: GenerationIn) -> AiGen
     request, _ = await _build_request(session, user, source, note_pdf)
     if not await _materials_are_readable(session, user, material_ids):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _UNREADABLE_KIND)
-    chars = _chars(request) + (MAX_MATERIAL_CHARS if has_pdf else 0)
+    chars = request_chars(request) + (MAX_MATERIAL_CHARS if has_pdf else 0)
 
     # Uma criação por vez por usuário até o commit: a contagem abaixo já vê a anterior.
     await session.execute(
@@ -297,26 +285,6 @@ async def create(session: AsyncSession, user: User, body: GenerationIn) -> AiGen
 # --- trabalho ------------------------------------------------------------------------------
 
 
-class _Stop(Exception):
-    """A geração termina em `failed` com `code`, sem nova tentativa."""
-
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
-
-
-class _Gone(Exception):
-    """O aluno cancelou ou apagou a geração durante o trabalho."""
-
-
-@dataclass
-class _Charge:
-    """Uma reserva e o que o provedor cobrou por ela (`None`: nada informado)."""
-
-    reservation: quota.Reservation
-    usage: ProviderUsage | None = None
-
-
 @dataclass
 class _Run:
     """Estado de uma execução. Só valores: a sessão perde os objetos entre as transações."""
@@ -324,7 +292,7 @@ class _Run:
     id: UUID
     user_id: UUID
     source: _Source
-    charges: list[_Charge] = field(default_factory=list)
+    charges: list[Charge] = field(default_factory=list)
 
 
 async def _get(
@@ -390,7 +358,7 @@ async def _begin(session: AsyncSession, job: Job) -> _Run | None:
             free_text=row.source.get("free_text"),
             recording_id=UUID(recording_id) if recording_id else None,
         ),
-        charges=[_Charge(reservation)],
+        charges=[Charge(reservation)],
     )
     row.status = "running"
     row.usage_id = reservation.usage_id
@@ -402,12 +370,12 @@ async def _load_user(session: AsyncSession, run: _Run) -> User:
     """O dono, se a geração segue ativa e o consentimento de IA também."""
     row = await _get(session, run.user_id, run.id)
     if row is None or row.status not in _ACTIVE:
-        raise _Gone
+        raise Gone
     user = await session.get(User, run.user_id)
     if user is None:
-        raise _Gone
+        raise Gone
     if not consent.is_active(await consent.get_row(session, user.id)):
-        raise _Stop("consent_required")
+        raise Stop("consent_required")
     return user
 
 
@@ -426,13 +394,13 @@ async def _prepare(
 
             await _build_request(session, user, run.source, collect)
             if not await _materials_are_readable(session, user, run.source.material_ids):
-                raise _Stop("source_unreadable")
+                raise Stop("source_unreadable")
             await session.commit()
             session.expunge_all()  # a leitura abaixo demora: tudo é relido depois
             for file in files:
                 text = await material_pdf_text(session, storage, file)
                 if text is None:
-                    raise _Stop("source_unreadable")
+                    raise Stop("source_unreadable")
                 texts[file.id] = text
 
         async def pdf_text(file: File) -> str | None:
@@ -441,49 +409,10 @@ async def _prepare(
         user = await _load_user(session, run)
         prepared = await _build_request(session, user, run.source, pdf_text)
     except HTTPException:  # matéria, assunto, material ou gravação que sumiu depois do pedido
-        raise _Stop("source_missing") from None
+        raise Stop("source_missing") from None
     await session.commit()
     session.expunge_all()  # depois da chamada, consentimento e dono são lidos de novo do banco
     return prepared
-
-
-async def _call(provider: LLMProvider, request: LLMRequest, charge: _Charge) -> str:
-    """Uma chamada com prazo máximo. Anota em `charge` o que foi cobrado, mesmo na falha."""
-    try:
-        async with asyncio.timeout(CALL_DEADLINE_SECONDS):
-            result: LLMResult = await provider.complete(request)
-    except (ProviderTimeout, TimeoutError):
-        raise _Stop("timeout") from None
-    except ProviderUnavailable:
-        raise _Stop("unavailable") from None
-    except ProviderError as exc:
-        charge.usage = exc.usage
-        raise _Stop("refused" if isinstance(exc, ProviderRefused) else "provider_error") from None
-    except Exception as exc:  # defeito no adaptador: só a classe vai para o log
-        log.error("provedor de ia falhou: task=%s erro=%s", request.task, type(exc).__name__)
-        raise _Stop("provider_error") from None
-    charge.usage = ProviderUsage(result.input_tokens, result.output_tokens, result.model)
-    if result.stop_reason == "refusal":
-        raise _Stop("refused")
-    if not result.text.strip():
-        raise _Stop("provider_error")
-    return result.text
-
-
-def _repair_request(request: LLMRequest, kind: Kind, raw: str, errors: list[str]) -> LLMRequest:
-    schema = json.dumps(OUTPUT_MODELS[kind].model_json_schema(), ensure_ascii=False)
-    problem = f"{raw}\n\nErros encontrados:\n" + "\n".join(f"- {error}" for error in errors)
-    return LLMRequest(
-        task="json_repair",
-        tier=tier_for("json_repair"),
-        system=repair_system(),
-        messages=[
-            _user_message(
-                f"Esquema esperado:\n{schema}\n\n{wrap_material('JSON inválido', problem)}"
-            )
-        ],
-        max_tokens=request.max_tokens,
-    )
 
 
 async def _produce(
@@ -491,30 +420,17 @@ async def _produce(
 ) -> dict:
     """O resultado validado, com no máximo um reparo (reserva própria, acertada junto)."""
     kind, count = run.source.kind, run.source.count
-    raw = await _call(provider, request, run.charges[0])
-    try:
-        return parse_output(kind, raw, count)
-    except InvalidOutput as exc:
-        repair = _repair_request(request, kind, raw, exc.errors)
-
-    user = await _load_user(session, run)  # não paga o reparo de algo cancelado
-    try:
-        reservation = await quota.reserve(
-            session,
-            user,
-            "repair",
-            tier=repair.tier,
-            est_tokens=quota.estimate_tokens(_chars(repair), repair),
-            ref_type=USAGE_REF,
-            ref_id=run.id,
-        )
-    except quota.QuotaExceeded:
-        raise _Stop("invalid_output") from None
-    run.charges.append(_Charge(reservation))
-    try:
-        return parse_output(kind, await _call(provider, repair, run.charges[1]), count)
-    except (InvalidOutput, _Stop):
-        raise _Stop("invalid_output") from None
+    return await produce(
+        session,
+        provider,
+        request,
+        run.charges,
+        model=OUTPUT_MODELS[kind],
+        parse=lambda raw: parse_output(kind, raw, count),
+        load_user=lambda: _load_user(session, run),  # não paga o reparo de algo cancelado
+        ref=(USAGE_REF, run.id),
+        deadline=CALL_DEADLINE_SECONDS,
+    )
 
 
 async def _finish(
@@ -577,13 +493,13 @@ async def run_job(
         try:
             provider = provider_factory()
         except ProviderUnavailable:
-            raise _Stop("unavailable") from None
+            raise Stop("unavailable") from None
         result = await _produce(session, provider, run, request)
         await _finish(session, run, result=result, sources=sources)
-    except _Gone:
+    except Gone:
         await session.rollback()
         await _finish(session, run)
-    except _Stop as stop:
+    except Stop as stop:
         await session.rollback()
         await _finish(session, run, error=stop.code)
     except Exception as exc:

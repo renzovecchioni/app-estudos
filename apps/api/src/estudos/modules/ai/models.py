@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    PrimaryKeyConstraint,
     SmallInteger,
     String,
     Text,
@@ -33,6 +34,7 @@ GENERATION_KINDS = "('summary','flashcards','mindmap','exercises','simulado','gu
 GENERATION_STATUSES = "('queued','running','ready','failed','saved','cancelled')"
 RECORDING_STATUSES = "('created','queued','transcribing','summarizing','ready','failed')"
 RETENTION_DAYS = "(7,30,90)"
+SAVES_PK = "pk_recording_saves"
 
 
 class AiConsent(Base):
@@ -225,3 +227,18 @@ class RecordingSegment(Base):
     text: Mapped[str] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(REAL)
     low_confidence: Mapped[bool] = mapped_column(Boolean, server_default="false")
+
+
+class RecordingSave(Base):
+    """Registro de que a gravacao ja foi salva na materia: a chave garante uma vez so."""
+
+    __tablename__ = "recording_saves"
+    __table_args__ = (PrimaryKeyConstraint("recording_id", "subject_id", name=SAVES_PK),)
+
+    recording_id: Mapped[UUID] = mapped_column(
+        ForeignKey("recordings.id", ondelete="CASCADE", name="fk_recording_saves_recording")
+    )
+    subject_id: Mapped[UUID] = mapped_column(
+        ForeignKey("subjects.id", ondelete="CASCADE", name="fk_recording_saves_subject")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

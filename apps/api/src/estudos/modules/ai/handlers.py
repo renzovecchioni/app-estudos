@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from estudos.core.config import get_settings
 from estudos.core.jobs import Job, register
 from estudos.core.storage import Storage, get_storage
-from estudos.modules.ai import generation, recordings, transcription
+from estudos.modules.ai import generation, recordings, summarize, transcription
 from estudos.modules.ai.providers.base import LLMProvider, Transcriber
 from estudos.modules.ai.providers.registry import get_llm_provider, get_transcriber_provider
 
@@ -78,3 +78,12 @@ async def handle_transcription(session: AsyncSession, job: Job) -> None:
 
 
 register_maintenance(transcription.close_lost)
+
+
+# --- resumo de aula ------------------------------------------------------------------------
+
+
+@register(recordings.SUMMARY_JOB_KIND)
+async def handle_summary(session: AsyncSession, job: Job) -> None:
+    # Mesmo provedor da geracao: o resumo de uma aula longa tambem passa do prazo do Tutor.
+    await summarize.run_job(session, job, generation_llm)

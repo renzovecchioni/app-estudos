@@ -34,14 +34,14 @@ def _clean(value: str) -> str:
     return _INVALID.sub("", value).strip()
 
 
-def _text(max_length: int):
+def clean_text(max_length: int):
     """Texto limpo, sem espaço nas pontas, não vazio e com teto (medido depois da limpeza)."""
     return Annotated[str, AfterValidator(_clean), Field(min_length=1, max_length=max_length)]
 
 
-Title = _text(200)
-Label = _text(120)
-Paragraph = _text(8000)
+Title = clean_text(200)
+Label = clean_text(120)
+Paragraph = clean_text(8000)
 
 
 class Section(BaseModel):
@@ -65,15 +65,15 @@ class DocumentOutput(BaseModel):
 
 
 class ExamReviewOutput(DocumentOutput):
-    checklist: Annotated[list[_text(500)], Field(min_length=1, max_length=40)]
+    checklist: Annotated[list[clean_text(500)], Field(min_length=1, max_length=40)]
 
     def as_note(self) -> str:
         return super().as_note() + "\n\nChecklist\n" + "\n".join(f"- {x}" for x in self.checklist)
 
 
 class Card(BaseModel):
-    front: _text(500)  # os tetos de `FlashcardIn`
-    back: _text(2000)
+    front: clean_text(500)  # os tetos de `FlashcardIn`
+    back: clean_text(2000)
 
 
 class FlashcardsOutput(BaseModel):
@@ -102,10 +102,10 @@ class MindmapOutput(BaseModel):
 
 
 class Item(BaseModel):
-    statement: _text(3000)
-    choices: Annotated[list[_text(500)], Field(min_length=2, max_length=5)]
+    statement: clean_text(3000)
+    choices: Annotated[list[clean_text(500)], Field(min_length=2, max_length=5)]
     answer_index: Annotated[int, Field(strict=True, ge=0)]
-    explanation: _text(3000)
+    explanation: clean_text(3000)
 
     @model_validator(mode="after")
     def _answer_exists(self) -> Self:
@@ -143,10 +143,19 @@ class InvalidOutput(Exception):
         self.errors = errors
 
 
-def validate_output(kind: Kind, data: Any) -> dict:
-    """O resultado limpo, pronto para gravar; `InvalidOutput` se não couber no formato."""
+def read_object(raw: str) -> Any:
+    """O objeto JSON da resposta do modelo, aceitando cerca de código ou frase em volta."""
+    start, end = raw.find("{"), raw.rfind("}")
     try:
-        return OUTPUT_MODELS[kind].model_validate(data).model_dump()
+        return json.loads(raw[start : end + 1] if 0 <= start < end else raw)
+    except (ValueError, RecursionError):
+        raise InvalidOutput(["raiz: não é um objeto JSON válido"]) from None
+
+
+def validate_model(model: type[BaseModel], data: Any) -> dict:
+    """Os dados limpos, prontos para gravar; `InvalidOutput` se não couberem no formato."""
+    try:
+        return model.model_validate(data).model_dump()
     except ValidationError as exc:
         found = exc.errors(include_url=False, include_input=False, include_context=False)
         raise InvalidOutput(
@@ -157,18 +166,17 @@ def validate_output(kind: Kind, data: Any) -> dict:
         ) from None
 
 
+def validate_output(kind: Kind, data: Any) -> dict:
+    return validate_model(OUTPUT_MODELS[kind], data)
+
+
 def parse_output(kind: Kind, raw: str, count: int | None) -> dict:
-    """Lê a resposta do modelo. Aceita cerca de código ou frase em volta do objeto JSON.
+    """Lê a resposta do modelo.
 
     Acima do teto do tipo a saída é inválida; entre o pedido (`count`) e o teto, o excesso é
     descartado: o aluno nunca recebe mais do que pediu e não se paga um reparo por isso.
     """
-    start, end = raw.find("{"), raw.rfind("}")
-    try:
-        data = json.loads(raw[start : end + 1] if 0 <= start < end else raw)
-    except (ValueError, RecursionError):
-        raise InvalidOutput(["raiz: não é um objeto JSON válido"]) from None
-    result = validate_output(kind, data)
+    result = validate_output(kind, read_object(raw))
     if count is not None:
         for key in ("cards", "items"):
             if key in result:

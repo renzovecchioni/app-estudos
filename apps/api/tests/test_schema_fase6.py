@@ -35,6 +35,7 @@ TABLES = {
     "ai_generations",
     "recordings",
     "recording_segments",
+    "recording_saves",
 }
 
 

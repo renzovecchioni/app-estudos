@@ -48,8 +48,10 @@ from estudos.modules.ai.providers.base import (
 )
 from estudos.modules.ai.recordings import (
     JOB_KIND,
+    SUMMARY_JOB_KIND,
     USAGE_REF,
     close_reservation,
+    find_locked,
     find_reservation,
     get_owned,
 )
@@ -59,7 +61,6 @@ from estudos.modules.users.models import User
 
 log = logging.getLogger(__name__)
 
-SUMMARY_JOB_KIND = "ai.summarize"
 TRANSCRIPT_PAGE_SIZE = 100
 
 # Prazo da transcrição: base (inclui carregar o modelo, e baixá-lo no primeiro uso) mais o dobro da
@@ -153,22 +154,13 @@ def segments_from(
 # --- trabalho ------------------------------------------------------------------------------
 
 
-async def _locked(session: AsyncSession, user_id: UUID, recording_id: UUID) -> Recording | None:
-    return await session.scalar(
-        select(Recording)
-        .where(Recording.id == recording_id, Recording.user_id == user_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-
-
 async def _begin(session: AsyncSession, job: Job) -> _Run | None:
     """Relê dono e estado, marca `transcribing` e faz commit. `None`: não há o que fazer."""
     try:
         recording_id = UUID(str(job.payload.get("recording_id")))
     except ValueError:
         raise NonRetryable("trabalho sem gravação válida") from None
-    row = await _locked(session, job.user_id, recording_id)
+    row = await find_locked(session, job.user_id, recording_id)
     if row is None:
         # Apagada antes de começar: a reserva que sobrar é fechada por `close_lost`.
         raise NonRetryable("gravação inexistente")
@@ -279,7 +271,7 @@ async def _store(
 
     Apagada durante a transcrição: o resultado é descartado e contam só os minutos gastos.
     """
-    row = await _locked(session, run.user_id, run.recording_id)
+    row = await find_locked(session, run.user_id, run.recording_id)
     if row is None or row.status not in _ACTIVE:
         await _settle(session, run, model, minutes, final=True)
         return
@@ -296,7 +288,7 @@ async def _store(
 
 async def _fail(session: AsyncSession, run: _Run, model: str, stop: _Stop) -> None:
     """Marca a falha (se a gravação ainda existe) e fecha a reserva, SEM commit (é do worker)."""
-    row = await _locked(session, run.user_id, run.recording_id)
+    row = await find_locked(session, run.user_id, run.recording_id)
     if row is not None and row.status in _ACTIVE:
         row.status, row.error_code = "failed", stop.code
     if stop.minutes is None:

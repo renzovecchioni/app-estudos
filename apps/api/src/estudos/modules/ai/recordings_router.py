@@ -7,16 +7,19 @@ from fastapi import APIRouter, Depends, Form, Response, UploadFile, status
 
 from estudos.core.deps import SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import recordings, transcription
+from estudos.modules.ai import recordings, summarize, transcription
 from estudos.modules.ai.consent import ConsentedUser
-from estudos.modules.ai.deps import StorageDep, TranscriberDep
+from estudos.modules.ai.deps import LLMDep, StorageDep, TranscriberDep
 from estudos.modules.ai.schemas import (
     MAX_DURATION_MS,
+    GenerationSavedOut,
     RecordingDetail,
     RecordingIn,
     RecordingNotesIn,
+    RecordingOutputPatch,
     RecordingPage,
     RecordingPatch,
+    RecordingSaveIn,
     TranscriptPage,
 )
 
@@ -90,6 +93,36 @@ async def get_transcript(
 ):
     """Os trechos transcritos, em ordem. 409 enquanto a transcrição não começou."""
     return await transcription.get_transcript(session, user, recording_id, cursor)
+
+
+@router.patch("/{recording_id}/output", response_model=RecordingDetail, dependencies=[_write_limit])
+async def edit_output(
+    recording_id: UUID, body: RecordingOutputPatch, user: ConsentedUser, session: SessionDep
+):
+    """Corrige o resumo, enviado inteiro. Só com a gravação pronta (409)."""
+    return await summarize.edit_output(session, user, recording_id, body.output)
+
+
+@router.post("/{recording_id}/save", response_model=GenerationSavedOut, dependencies=[_write_limit])
+async def save_recording(
+    recording_id: UUID, body: RecordingSaveIn, user: ConsentedUser, session: SessionDep
+):
+    """Salva as partes escolhidas em uma matéria, uma vez só por matéria (409 depois)."""
+    return await summarize.save(session, user, recording_id, body)
+
+
+@router.post(
+    "/{recording_id}/retry",
+    response_model=RecordingDetail,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[_upload_limit],
+)
+async def retry_recording(
+    recording_id: UUID, user: ConsentedUser, session: SessionDep, _llm: LLMDep
+):
+    """Tenta de novo o que falhou e gasta cota outra vez. A transcrição pronta é reaproveitada."""
+    # `_llm` só confere se há IA: quem a chama é o worker.
+    return await recordings.retry(session, user, recording_id)
 
 
 @router.delete(

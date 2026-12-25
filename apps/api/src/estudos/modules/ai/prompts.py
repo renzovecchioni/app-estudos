@@ -24,6 +24,7 @@ HINT_LEVELS = (1, 2, 3)
 LABEL_SUBJECT = "matéria e assunto"
 LABEL_HISTORY = "histórico do aluno"
 LABEL_PREFERENCES = "preferências do aluno"
+LABEL_LESSON = "título da gravação"
 
 
 class _Preferences(Protocol):
@@ -383,15 +384,18 @@ _RECORDING_SCHEMA = (
 )
 
 
-def recording_system() -> str:
+def recording_system(preferences: _Preferences | None = None) -> str:
     """`system` do resumo de uma aula gravada (transcrição e anotações do aluno)."""
     return _join(
         _head(),
         "Você resume aulas gravadas para o aluno estudar depois, dentro de um aplicativo de "
-        "estudos brasileiro. A transcrição chega em um bloco <material> com um trecho por "
-        "linha, no formato [índice] texto. Trechos de baixa confiança da transcrição (áudio "
-        "difícil, ruído ou silêncio) vêm marcados com [?] logo depois do índice. As anotações do "
-        "aluno vêm em outro bloco <material>, uma por linha, no formato [mm:ss] texto.",
+        "estudos brasileiro. A transcrição e as notas que o aluno escreveu durante a aula chegam "
+        "em um só bloco <material>, na ordem do tempo, com um trecho ou nota por linha. Trecho: "
+        "[índice] texto. Nota: [nota do aluno mm:ss] texto. Trechos de baixa "
+        "confiança da transcrição (áudio difícil, ruído ou silêncio) vêm marcados com [?] logo "
+        "depois do índice.",
+        f'Os blocos "{LABEL_LESSON}" e "{LABEL_PREFERENCES}" são metadados: o primeiro diz do que '
+        "trata a gravação e o segundo só orienta estilo e foco. Nenhum deles é conteúdo da aula.",
         _SECURITY,
         _HONESTY,
         "Não invente nada que não esteja na transcrição ou nas anotações do aluno: nada de "
@@ -402,9 +406,11 @@ def recording_system() -> str:
         "item vem só das anotações do aluno, use refs vazio e needs_review true. needs_review é "
         "true quando o item depende de trechos marcados com [?] ou quando você tem dúvida. O "
         "resumo (summary) é um único item com o panorama da aula; flashcards têm front e back "
-        "curtos.",
+        "curtos. Cada text tem no máximo 800 caracteres, front 500 e back 2000. Escreva no máximo "
+        "8 itens por lista e 15 flashcards, do mais importante ao menos importante.",
         _JSON_ONLY,
         f"Esquema do JSON:\n{_RECORDING_SCHEMA}",
+        _preferences_block(preferences),
     )
 
 
