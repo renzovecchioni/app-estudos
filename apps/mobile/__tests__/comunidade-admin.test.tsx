@@ -9,6 +9,7 @@ import type {
   JoinRequestOut,
   Me,
   MemberOut,
+  PendingInvitationOut,
   PersonOut,
   Role,
 } from "@/api/types";
@@ -98,6 +99,15 @@ const person = (over: Partial<PersonOut> = {}): PersonOut => ({
   ...over,
 });
 
+const sentInvite = (over: Partial<PendingInvitationOut> = {}): PendingInvitationOut => ({
+  id: "i9",
+  username: "caio",
+  inviter_username: "ana",
+  can_revoke: true,
+  created_at: "2026-12-21T10:00:00Z",
+  ...over,
+});
+
 type World = {
   me: Me;
   detail: CommunityOut;
@@ -105,6 +115,9 @@ type World = {
   members: MemberOut[];
   requests: JoinRequestOut[];
   bans: PersonOut[];
+  /** Convites pendentes, do mais novo ao mais antigo; `pageSize` por página. */
+  sent: PendingInvitationOut[];
+  pageSize: number;
   channelMembers: Record<string, PersonOut[]>;
   fail: Record<string, Error>;
   notFound: boolean;
@@ -120,6 +133,8 @@ function serve(over: Partial<World> = {}) {
     members: [self, member(), member({ id: "u3", username: "leo", display_name: "Leo", role: "moderator" })],
     requests: [],
     bans: [],
+    sent: [],
+    pageSize: 20,
     channelMembers: {},
     fail: {},
     notFound: false,
@@ -167,7 +182,17 @@ function serve(over: Partial<World> = {}) {
       return { status: "none", role: null };
     }
     if (path === "/communities/k1/invitations" && method === "POST") {
+      world.sent = [sentInvite({ id: "i1", username: String(body!.username) }), ...world.sent];
       return { id: "i1", community_id: "k1", username: body!.username, created_at: "2026-12-21T10:00:00Z" };
+    }
+    if (path.startsWith("/communities/k1/invitations") && method === "GET") {
+      const from = Number(/cursor=(\d+)/.exec(path)?.[1] ?? 0);
+      const to = from + world.pageSize;
+      return { items: world.sent.slice(from, to), next_cursor: to < world.sent.length ? String(to) : null };
+    }
+    if (path.startsWith("/invitations/") && method === "DELETE") {
+      world.sent = world.sent.filter((i) => i.id !== path.split("/")[2]);
+      return undefined;
     }
     if (path === "/communities/k1/membership" && method === "DELETE") return { status: "none", role: null };
     if (/^\/channels\/c\w+$/.test(path) && method === "PATCH") {
@@ -256,7 +281,7 @@ describe("acesso à tela", () => {
     expect(screen.getByText("Comunidade não encontrada")).toBeTruthy();
     for (const name of ["Dados", "Pedidos de entrada", "Convidar", "Canais", "Banidos"]) expect(heading(name)).toBe(false);
     expect(has("Sair da comunidade")).toBe(false);
-    expect(apiMock.mock.calls.map(([p]) => p).filter((p) => /requests|bans|members/.test(p))).toEqual([]);
+    expect(apiMock.mock.calls.map(([p]) => p).filter((p) => /requests|bans|members|invitations/.test(p))).toEqual([]);
   });
 
   test("comunidade inexistente ou de que a pessoa não pode saber: o mesmo estado", async () => {
@@ -611,11 +636,98 @@ describe("convidar", () => {
     expect(screen.getByText(/já tem 100 convites sem resposta/)).toBeTruthy();
   });
 
-  test("não há lista de convites enviados nem Revogar (a API não oferece a lista)", async () => {
+  test("lista os convites sem resposta e revoga; quem não pode revogar só vê", async () => {
+    serve({
+      detail: as("moderator"),
+      sent: [sentInvite(), sentInvite({ id: "i8", username: "duda", inviter_username: "leo", can_revoke: false })],
+    });
+    await show();
+    expect(screen.getByText("@caio")).toBeTruthy();
+    expect(screen.getByText("Convite de @ana")).toBeTruthy();
+    expect(screen.getByText("@duda")).toBeTruthy();
+    expect(has("Revogar convite de @duda")).toBe(false);
+    await tap("Revogar convite de @caio");
+    expect(calls("DELETE", "/invitations/i9")).toHaveLength(1);
+    expect(screen.queryByText("@caio")).toBeNull();
+    expect(screen.getByText("@duda")).toBeTruthy();
+  });
+
+  test("o convite enviado entra na lista", async () => {
     serve();
     await show();
-    expect(screen.queryByText(/Revogar/)).toBeNull();
-    expect(apiMock.mock.calls.some(([p]) => /invitations/.test(p) && p !== "/communities/k1/invitations")).toBe(false);
+    expect(screen.getByText("Nenhum convite sem resposta.")).toBeTruthy();
+    await type("Nome de usuário", "bia");
+    await tap("Convidar");
+    expect(has("Revogar convite de @bia")).toBe(true);
+    expect(screen.queryByText("Nenhum convite sem resposta.")).toBeNull();
+  });
+
+  test("convite já respondido (404 ao revogar): avisa e relê a lista", async () => {
+    serve({ sent: [sentInvite()] });
+    await show();
+    world.fail["DELETE /invitations/i9"] = new ApiError(404, "Convite nao encontrado");
+    world.sent = [];
+    await tap("Revogar convite de @caio");
+    expect(screen.getByText("Este convite já foi respondido ou cancelado.")).toBeTruthy();
+    expect(screen.queryByText("@caio")).toBeNull();
+  });
+
+  test("um Revogar por vez: o segundo toque antes da resposta não manda outro", async () => {
+    serve({ sent: [sentInvite(), sentInvite({ id: "i8", username: "duda" })] });
+    await show();
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const base = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (init?.method === "DELETE") await held;
+      return base(path, init);
+    });
+    await press("Revogar convite de @caio");
+    await press("Revogar convite de @duda");
+    await act(async () => release());
+    await settle();
+    const deleted = apiMock.mock.calls.filter(([, i]) => i?.method === "DELETE").map(([p]) => p);
+    expect(deleted).toEqual(["/invitations/i9"]);
+  });
+
+  test("lista longa: Carregar mais traz os seguintes", async () => {
+    serve({ sent: [sentInvite(), sentInvite({ id: "i8", username: "duda" })], pageSize: 1 });
+    await show();
+    expect(screen.queryByText("@duda")).toBeNull();
+    await tap("Carregar mais convites");
+    expect(screen.getByText("@caio")).toBeTruthy();
+    expect(screen.getByText("@duda")).toBeTruthy();
+    expect(has("Carregar mais convites")).toBe(false);
+  });
+
+  test("falha ao carregar mais mantém os que já apareceram e oferece tentar de novo", async () => {
+    serve({ sent: [sentInvite(), sentInvite({ id: "i8", username: "duda" })], pageSize: 1 });
+    await show();
+    world.fail["GET /communities/k1/invitations?cursor=1"] = new ApiError(403, "Sem permissao");
+    await tap("Carregar mais convites");
+    expect(screen.getByText("@caio")).toBeTruthy();
+    delete world.fail["GET /communities/k1/invitations?cursor=1"];
+    await tap("Tentar de novo");
+    expect(screen.getByText("@duda")).toBeTruthy();
+  });
+
+  test("falha ao ler a lista não impede de convidar", async () => {
+    serve();
+    world.fail["GET /communities/k1/invitations"] = new ApiError(403, "Sem permissao");
+    await show();
+    expect(has("Tentar de novo")).toBe(true);
+    await type("Nome de usuário", "bia");
+    await tap("Convidar");
+    expect(screen.getByText("Convite enviado para @bia.")).toBeTruthy();
+  });
+
+  test("convidado ou convidador que apagou o nome continua na lista", async () => {
+    serve({ sent: [sentInvite({ username: null, inviter_username: null })] });
+    await show();
+    expect(screen.getByText("Pessoa sem nome de usuário")).toBeTruthy();
+    expect(screen.queryByText(/null/)).toBeNull();
+    await tap("Revogar convite de pessoa sem nome de usuário");
+    expect(calls("DELETE", "/invitations/i9")).toHaveLength(1);
   });
 
   test("dois toques seguidos mandam um convite só", async () => {

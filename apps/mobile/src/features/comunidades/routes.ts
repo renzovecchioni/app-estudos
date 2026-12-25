@@ -1,18 +1,14 @@
 import type { Href } from "expo-router";
 
-/**
- * Destinos das Comunidades. As telas chegam nas próximas tarefas da Fase 5, então os caminhos são
- * texto simples: quando todas existirem, o `as Href` pode sair, como em `features/rede/routes.ts`.
- */
-const href = (path: string) => path as Href;
+/** Destinos das Comunidades, tipados (`typedRoutes`) como em `features/rede/routes.ts`. */
 const enc = encodeURIComponent;
 
-export const communitiesHref = () => href("/comunidades");
-export const newCommunityHref = () => href("/comunidades/nova");
-export const invitationsHref = () => href("/comunidades/convites");
-export const discoverHref = () => href("/comunidades/descobrir");
-export const communityHref = (id: string) => href(`/comunidades/${enc(id)}`);
-export const membersHref = (id: string) => href(`/comunidades/${enc(id)}/membros`);
-export const adminHref = (id: string) => href(`/comunidades/${enc(id)}/configurar`);
-export const channelHref = (id: string, channelId: string) =>
-  href(`/comunidades/${enc(id)}/canal/${enc(channelId)}`);
+export const communitiesHref = (): Href => "/comunidades";
+export const newCommunityHref = (): Href => "/comunidades/nova";
+export const invitationsHref = (): Href => "/comunidades/convites";
+export const discoverHref = (): Href => "/comunidades/descobrir";
+export const communityHref = (id: string): Href => `/comunidades/${enc(id)}`;
+export const membersHref = (id: string): Href => `/comunidades/${enc(id)}/membros`;
+export const adminHref = (id: string): Href => `/comunidades/${enc(id)}/configurar`;
+export const channelHref = (id: string, channelId: string): Href =>
+  `/comunidades/${enc(id)}/canal/${enc(channelId)}`;

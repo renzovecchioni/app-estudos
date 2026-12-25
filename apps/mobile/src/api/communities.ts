@@ -28,6 +28,7 @@ import type {
   MessageIn,
   MessageOut,
   MessagePage,
+  PendingInvitationPage,
   PersonOut,
   ReactionCode,
   ReactionsOut,
@@ -50,6 +51,9 @@ export const communityKeys = {
   members: (id: string) => ["communities", "community", id, "members"] as const,
   requests: (id: string) => ["communities", "community", id, "requests"] as const,
   bans: (id: string) => ["communities", "community", id, "bans"] as const,
+  /** Convites pendentes que a comunidade enviou. */
+  sentInvitations: (id: string) => ["communities", "community", id, "sent-invitations"] as const,
+  /** Convites que eu recebi. */
   invitations: ["communities", "invitations"] as const,
   channelMembers: (channelId?: string) =>
     channelId
@@ -123,6 +127,20 @@ export const useBans = (id: string, { enabled = true } = {}) =>
 
 /** Convites pendentes que eu recebi. */
 export const useInvitations = () => useList<InvitationOut[]>(communityKeys.invitations, "/invitations", true);
+
+/** Convites sem resposta que a comunidade enviou: só moderador e admin. */
+export const useSentInvitations = (id: string) =>
+  useInfiniteQuery({
+    queryKey: communityKeys.sentInvitations(id),
+    queryFn: ({ pageParam }) =>
+      api<PendingInvitationPage>(
+        `${communityPath(id)}/invitations${pageParam ? `?cursor=${enc(pageParam)}` : ""}`,
+      ),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: id !== "",
+    retry: retryTransient,
+  });
 
 export const useChannelMembers = (channelId: string, { enabled = true } = {}) =>
   useList<ChannelMembersOut>(
@@ -455,16 +473,31 @@ export function useUnban() {
 
 /**
  * O erro chega como a API o mandou. Quem não pode ser convidado dá um 404 genérico ("Comunidade nao
- * encontrada"): a tela mostra o próprio texto. Nada em cache muda: o app não lista convites feitos.
+ * encontrada"): a tela mostra o próprio texto.
  */
-export const useInvite = () =>
-  useMutation({
+export function useInvite() {
+  const client = useQueryClient();
+  return useMutation({
     mutationFn: ({ communityId, username }: { communityId: string; username: string }) =>
       api<SentInvitationOut>(`${communityPath(communityId)}/invitations`, {
         method: "POST",
         body: { username },
       }),
+    onSuccess: (_data, { communityId }) => invalidate(client, communityKeys.sentInvitations(communityId)),
   });
+}
+
+/** Cancela um convite sem resposta: o que eu fiz ou, para o administrador, qualquer um. */
+export function useRevokeInvitation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ invitationId }: { communityId: string; invitationId: string }) =>
+      api<void>(`/invitations/${enc(invitationId)}`, { method: "DELETE" }),
+    // Também no erro: 404 diz que o convite da lista já foi respondido ou cancelado.
+    onSettled: (_data, _error, { communityId }) =>
+      invalidate(client, communityKeys.sentInvitations(communityId)),
+  });
+}
 
 export function useRespondInvitation() {
   const client = useQueryClient();

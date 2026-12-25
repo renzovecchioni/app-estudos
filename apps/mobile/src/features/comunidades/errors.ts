@@ -20,7 +20,7 @@ export function createCommunityErrorMessage(error: unknown): string {
   return socialErrorMessage(error);
 }
 
-export type AdminErrorContext = "invite" | "channel" | "request" | "leave";
+export type AdminErrorContext = "invite" | "revoke" | "channel" | "request" | "leave";
 
 /**
  * Erro das ações de administração em português. O servidor manda os textos sem acento; os 409 e o 404
@@ -34,9 +34,10 @@ export function adminErrorMessage(error: unknown, context?: AdminErrorContext): 
       if (error.status === 404) return "Não foi possível convidar esse usuário";
       const pending = /ja tem (\d+) convites/i.exec(error.message);
       if (error.status === 409 && pending) {
-        return `Esta comunidade já tem ${pending[1]} convites sem resposta. Espere as respostas para convidar mais.`;
+        return `Esta comunidade já tem ${pending[1]} convites sem resposta. Revogue algum ou espere as respostas para convidar mais.`;
       }
     }
+    if (context === "revoke" && error.status === 404) return "Este convite já foi respondido ou cancelado.";
     if (context === "request" && error.status === 404) return "Este pedido já foi respondido.";
     if (context === "leave" && error.status === 409 && /transfira a administracao/i.test(error.message)) {
       return "Transfira a administração ou apague a comunidade.";

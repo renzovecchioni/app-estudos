@@ -10,11 +10,11 @@ import { tokens } from "@/ui/tokens";
 
 import { adminErrorMessage } from "../errors";
 import { Section } from "./Section";
+import { SentInvitations } from "./SentInvitations";
 import { useGuard } from "./useGuard";
 
 /**
- * Convite por `username` exato. O app não lista os convites enviados (a API não tem essa rota), então
- * só confirma o envio. Toda recusa do servidor (inexistente, bloqueado, já membro...) mostra o mesmo texto.
+ * Convite por `username` exato e, embaixo, os convites ainda sem resposta. Toda recusa do servidor (inexistente, bloqueado, já membro...) mostra o mesmo texto.
  */
 export function InviteSection({ communityId }: { communityId: string }) {
   const [username, setUsername] = useState("");
@@ -52,6 +52,7 @@ export function InviteSection({ communityId }: { communityId: string }) {
         {sent ? <Text accessibilityRole="text">{`Convite enviado para @${sent}.`}</Text> : null}
         <ErrorText>{invite.isError ? adminErrorMessage(invite.error, "invite") : null}</ErrorText>
       </View>
+      <SentInvitations communityId={communityId} />
     </Section>
   );
 }

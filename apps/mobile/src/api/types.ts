@@ -512,6 +512,16 @@ export type InvitationOut = {
 };
 /** Convite que eu fiz; `username` é o do convidado. */
 export type SentInvitationOut = { id: string; community_id: string; username: string; created_at: string };
+/** Convite sem resposta, para quem modera. Os nomes são nulos se a pessoa apagou o dela. */
+export type PendingInvitationOut = {
+  id: string;
+  username: string | null;
+  inviter_username: string | null;
+  /** Fui eu que convidei, ou sou administrador. */
+  can_revoke: boolean;
+  created_at: string;
+};
+export type PendingInvitationPage = { items: PendingInvitationOut[]; next_cursor: string | null };
 
 export type ChannelOut = {
   id: string;

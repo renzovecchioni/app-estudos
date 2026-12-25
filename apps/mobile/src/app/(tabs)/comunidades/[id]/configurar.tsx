@@ -62,7 +62,13 @@ export default function ConfigurarScreen() {
   // O detalhe já é limpo pelo `readItem`; o que a tela lia junto sai também.
   useEffect(() => {
     if (!notFound) return;
-    for (const key of [communityKeys.channels, communityKeys.members, communityKeys.requests, communityKeys.bans]) {
+    for (const key of [
+      communityKeys.channels,
+      communityKeys.members,
+      communityKeys.requests,
+      communityKeys.bans,
+      communityKeys.sentInvitations,
+    ]) {
       client.removeQueries({ queryKey: key(communityId) });
     }
   }, [notFound, client, communityId]);
