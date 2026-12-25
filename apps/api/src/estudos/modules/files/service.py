@@ -1,5 +1,6 @@
 """Upload validado por conteudo: o tipo vem da assinatura dos bytes, nunca do cliente."""
 
+import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
@@ -25,6 +26,7 @@ from estudos.modules.users.models import User
 log = logging.getLogger(__name__)
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_AUDIO_BYTES = 40 * 1024 * 1024  # só no envio do áudio de uma gravação de aula
 # Arquivos enviados que ainda nao foram usados. O fluxo normal usa logo apos o envio;
 # so falhas e abuso acumulam; o dono libera o que nao usa com `DELETE /files/{id}`.
 MAX_UNATTACHED = 20
@@ -64,19 +66,59 @@ def sniff(data: bytes) -> tuple[str, str] | None:
     return None
 
 
-async def read_upload(upload: UploadFile) -> bytes:
-    """Le no maximo `MAX_UPLOAD_BYTES + 1` bytes do arquivo.
+_AUDIO_HEADER = 12  # menor que isto nenhum formato aceito tem cabeçalho completo
+# Imagens usam o mesmo contêiner (`ftyp`) do m4a.
+_IMAGE_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"} | {
+    b"avif",
+    b"avis",
+}
+
+
+def _is_mp3(data: bytes) -> bool:
+    if data[:3] == b"ID3":
+        return data[3] in (2, 3, 4)  # versão da tag: distingue de um texto que começa com "ID3"
+    # Quadro MPEG: sincronismo, camada III (0 seria AAC/ADTS) e taxas que não são as reservadas.
+    return (
+        data[0] == 0xFF
+        and data[1] & 0xF0 == 0xF0
+        and data[1] & 0x06 == 0x02
+        and data[2] & 0xF0 != 0xF0
+        and data[2] & 0x0C != 0x0C
+    )
+
+
+def sniff_audio(data: bytes) -> tuple[str, str] | None:
+    """`(mime, extensão)` do áudio pela assinatura, ou `None` se o tipo não é aceito."""
+    if len(data) < _AUDIO_HEADER:
+        return None
+    if data[4:8] == b"ftyp" and data[8:12] not in _IMAGE_BRANDS:
+        return "audio/mp4", "m4a"
+    if data[:4] == b"\x1aE\xdf\xa3":
+        return "audio/webm", "webm"
+    if data[:4] == b"OggS":
+        return "audio/ogg", "ogg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav", "wav"
+    if _is_mp3(data):
+        return "audio/mpeg", "mp3"
+    return None
+
+
+async def read_upload(upload: UploadFile, limit: int | None = None) -> bytes:
+    """Le no maximo `limit + 1` bytes do arquivo (`limit` padrão: `MAX_UPLOAD_BYTES`).
 
     O parser multipart ja gravou o corpo em arquivo temporario: o teto do corpo da requisicao
     inteira e responsabilidade do proxy reverso (documentado no ADR 0006).
     """
-    data = await upload.read(MAX_UPLOAD_BYTES + 1)
+    if limit is None:
+        limit = MAX_UPLOAD_BYTES
+    data = await upload.read(limit + 1)
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Arquivo vazio")
-    if len(data) > MAX_UPLOAD_BYTES:
+    if len(data) > limit:
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE,
-            f"Arquivo acima de {MAX_UPLOAD_BYTES // (1024 * 1024)} MiB",
+            f"Arquivo acima de {limit // (1024 * 1024)} MiB",
         )
     return data
 
@@ -89,8 +131,8 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
             "Tipo de arquivo nao aceito (use PDF, PNG, JPG ou WEBP)",
         )
     mime, ext = kind
-    # Unico caminho que grava no storage: toda imagem (biblioteca, foto de perfil, anexos) perde
-    # EXIF/GPS aqui, ANTES de `size` e `sha256`. PDF nao e limpo (limite conhecido).
+    # Toda imagem passa por aqui (biblioteca, foto de perfil, anexos; `store_audio` so aceita
+    # audio) e perde EXIF/GPS ANTES de `size` e `sha256`. PDF nao e limpo (limite conhecido).
     if mime.startswith("image/"):
         try:
             data = strip_image_metadata(data, mime)
@@ -123,6 +165,45 @@ async def store_upload(session: AsyncSession, storage: Storage, user: User, data
         await session.commit()
     except Exception:
         await storage.delete(key)  # nao deixa bytes sem linha de metadados
+        raise
+    return record
+
+
+async def discard_bytes(storage: Storage, key: str) -> None:
+    """Apaga os bytes sem nunca levantar erro: quem chama já decidiu o resultado."""
+    try:
+        await storage.delete(key)
+    except Exception as exc:  # bytes órfãos: limite conhecido do ADR 0006
+        log.error("nao foi possivel apagar os bytes de %s: %s", key, type(exc).__name__)
+
+
+async def store_audio(session: AsyncSession, storage: Storage, user: User, data: bytes) -> File:
+    """Grava os bytes e a linha do áudio, SEM commit.
+
+    Quem chama vincula o arquivo na mesma transação (por isso ele não conta nos não usados) e, se
+    ela não for confirmada, apaga os bytes com `discard_bytes`.
+    """
+    kind = sniff_audio(data)
+    if kind is None:
+        raise HTTPException(
+            status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            "Tipo de áudio não aceito (use M4A, WEBM, OGG, WAV ou MP3)",
+        )
+    mime, ext = kind
+    digest = await asyncio.to_thread(hashlib.sha256, data)  # até 40 MiB: fora do event loop
+    record = File(
+        owner_id=user.id,
+        storage_key=f"{user.id}/{uuid4()}.{ext}",
+        mime=mime,
+        size_bytes=len(data),
+        sha256=digest.hexdigest(),
+    )
+    try:
+        await storage.put(record.storage_key, data)
+        session.add(record)
+        await session.flush()
+    except BaseException:  # inclui cancelamento: nem escrita parcial fica
+        await discard_bytes(storage, record.storage_key)
         raise
     return record
 

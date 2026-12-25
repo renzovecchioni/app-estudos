@@ -518,7 +518,7 @@ def test_every_ai_route_is_listed(app):
     registered = {
         (method.upper(), path)
         for path, methods in app.openapi()["paths"].items()
-        if path.startswith("/ai/")
+        if path.startswith(("/ai/", "/recordings"))
         for method in methods
     }
     listed = [(r.method, r.path) for r in AI_ROUTES]

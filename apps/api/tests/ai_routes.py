@@ -1,4 +1,5 @@
-"""Lista UNICA das rotas de IA (`/ai/*`), com quem pode chamar e se exigem consentimento.
+"""Lista UNICA das rotas de IA (`/ai/*` e `/recordings*`), com quem pode chamar e se
+exigem consentimento.
 
 `tests/test_ai_quota.py::test_every_ai_route_is_listed` falha se uma rota registrada no app ficar
 de fora: toda rota nova entra AQUI, na task que a cria. O caminho e o mesmo registrado no FastAPI
@@ -78,6 +79,36 @@ AI_ROUTES: list[AiRoute] = [
         needs_consent=True,
         body={"subject_id": "00000000-0000-4000-8000-000000000001"},
     ),
+    AiRoute(
+        "POST",
+        "/recordings",
+        actor="user",
+        needs_consent=True,
+        body={
+            "subject_id": "00000000-0000-4000-8000-000000000001",
+            "consent_recording": True,
+            "consent_version": "2026-12",
+        },
+    ),
+    AiRoute("GET", "/recordings", actor="user", needs_consent=True),
+    AiRoute("GET", "/recordings/{recording_id}", actor="owner", needs_consent=True),
+    AiRoute(
+        "PATCH",
+        "/recordings/{recording_id}",
+        actor="owner",
+        needs_consent=True,
+        body={"title": "Aula 1"},
+    ),
+    AiRoute("DELETE", "/recordings/{recording_id}", actor="owner", needs_consent=True),
+    AiRoute(
+        "PUT",
+        "/recordings/{recording_id}/notes",
+        actor="owner",
+        needs_consent=True,
+        body={"notes": [{"t_ms": 0, "text": "Nota"}]},
+    ),
+    # Multipart (`file` e `duration_ms`), nao JSON: quem percorre a matriz monta o formulario.
+    AiRoute("POST", "/recordings/{recording_id}/audio", actor="owner", needs_consent=True),
 ]
 
 

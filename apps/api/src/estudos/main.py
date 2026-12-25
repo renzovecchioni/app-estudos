@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -6,11 +7,13 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.types import Scope
 
 from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
 from estudos.core.realtime import dsn_from, hub
 from estudos.modules.activity.router import router as activity_router
+from estudos.modules.ai.recordings_router import router as recordings_router
 from estudos.modules.ai.router import router as ai_router
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
@@ -35,6 +38,25 @@ from estudos.modules.today.router import router as today_router
 from estudos.modules.users.router import router as users_router
 
 _MULTIPART_OVERHEAD = 64 * 1024  # delimitadores e cabecalhos das partes
+_HEX = "[0-9a-fA-F]"
+_AUDIO_PATH = re.compile(rf"/recordings/{_HEX}{{8}}(?:-{_HEX}{{4}}){{3}}-{_HEX}{{12}}/audio")
+
+
+def body_limit(scope: Scope) -> int:
+    """Teto do corpo (arquivo + folga do multipart): só o envio de áudio passa do teto comum.
+
+    O caminho precisa ser exatamente o da rota, também na forma crua: com `%2F`, `//` ou barra no
+    fim vale o teto comum.
+    """
+    path = scope["path"]
+    raw = scope.get("raw_path") or path.encode("utf-8", "replace")
+    is_audio = (
+        scope["method"] == "POST"
+        and _AUDIO_PATH.fullmatch(path) is not None
+        and raw == path.encode("ascii")
+    )
+    limit = files_service.MAX_AUDIO_BYTES if is_audio else files_service.MAX_UPLOAD_BYTES
+    return limit + _MULTIPART_OVERHEAD
 
 
 @asynccontextmanager
@@ -62,10 +84,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Estudos API", version="0.1.0", lifespan=lifespan)
     app.add_exception_handler(RequestValidationError, _invalid_request)
 
-    # Teto do corpo (arquivo + folga do multipart), valido para todas as rotas.
-    app.add_middleware(
-        BodyLimitMiddleware, limit=lambda: files_service.MAX_UPLOAD_BYTES + _MULTIPART_OVERHEAD
-    )
+    app.add_middleware(BodyLimitMiddleware, limit=body_limit)
 
     origins = get_settings().cors_origins
     if origins:  # app nativo nao precisa de CORS; so para web/dev
@@ -104,6 +123,7 @@ def create_app() -> FastAPI:
         messages_router,
         invitations_router,
         ai_router,
+        recordings_router,
         ws_router,
     ):
         app.include_router(router)

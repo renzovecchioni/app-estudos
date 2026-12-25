@@ -17,6 +17,7 @@ from estudos.modules.ai.consent import (
 )
 from estudos.modules.ai.models import AiConsent
 from estudos.modules.ai.policy import can_record_lesson, can_use_history
+from estudos.modules.ai.recordings_router import router as recordings_router
 from estudos.modules.ai.router import router as ai_router
 from estudos.modules.users import clock
 from estudos.modules.users.models import User
@@ -119,7 +120,8 @@ def test_consent_gate_is_exactly_on_the_routes_that_need_it():
     """A matriz `AI_ROUTES` diz quais exigem consentimento; o app tem de concordar."""
     needs = {(r.method, r.path): r.needs_consent for r in AI_ROUTES}
     seen = 0
-    for route in ai_router.routes:  # o `app` aninha os routers; o roteador de IA e o mesmo
+    # O `app` aninha os routers; os roteadores de IA sao os mesmos.
+    for route in [*ai_router.routes, *recordings_router.routes]:
         path = route.path
         for method in route.methods - {"HEAD"}:
             gated = require_consent in _dependency_calls(route.dependant)

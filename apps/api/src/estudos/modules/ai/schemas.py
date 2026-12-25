@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -292,3 +293,103 @@ class GenerationPatch(BaseModel):
 class GenerationSavedOut(BaseModel):
     materials: list[MaterialOut]
     flashcards: int  # quantos cartões foram criados
+
+
+# --- gravação de aula ------------------------------------------------------------------------
+
+RECORDING_TITLE_MAX = 120
+MAX_DURATION_MS = 120 * 60 * 1000
+MAX_NOTES = 200
+NOTE_MAX = 500
+RetentionDays = Literal[7, 30, 90]
+RecordingStatus = Literal["created", "queued", "transcribing", "summarizing", "ready", "failed"]
+RecordingTitle = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=RECORDING_TITLE_MAX),
+    AfterValidator(no_nul),
+]
+
+
+def _literally_true(value: object) -> object:
+    if value is not True:  # `Literal[True]` sozinho aceitaria o número 1
+        raise ValueError("o consentimento precisa ser true")
+    return value
+
+
+class RecordingIn(BaseModel):
+    """O aceite é explícito e próprio de cada gravação: quem grava declara que tem a autorização
+    de quem será gravado. `consent_version` é a versão do texto atual (`GET /ai/consent`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID
+    title: RecordingTitle | None = None
+    consent_recording: Annotated[Literal[True], BeforeValidator(_literally_true)]
+    consent_version: str
+    retention_days: RetentionDays = 30
+
+
+class RecordingPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: RecordingTitle | None = None
+    retention_days: RetentionDays | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.title is None and self.retention_days is None:
+            raise ValueError("informe o título ou a retenção")
+        return self
+
+
+class RecordingNote(BaseModel):
+    """Nota escrita durante a aula; `t_ms` é o instante da gravação."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    t_ms: Annotated[int, Field(strict=True, ge=0, le=MAX_DURATION_MS)]
+    text: Annotated[PlainText, Field(max_length=NOTE_MAX)]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if not neutralize(self.text).strip():
+            raise ValueError("nota vazia")
+        return self
+
+
+class RecordingNotesIn(BaseModel):
+    """Substitui todas as notas; vêm na ordem do tempo (instantes iguais são aceitos)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    notes: Annotated[list[RecordingNote], Field(max_length=MAX_NOTES)]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        times = [note.t_ms for note in self.notes]
+        if times != sorted(times):
+            raise ValueError("notas fora da ordem do tempo")
+        return self
+
+
+class RecordingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    subject_id: UUID
+    title: str
+    status: RecordingStatus
+    duration_ms: int | None
+    retention_days: RetentionDays
+    delete_after: datetime | None  # nulo até o envio do áudio
+    error_code: str | None
+    created_at: datetime
+
+
+class RecordingDetail(RecordingOut):
+    notes: list[RecordingNote]
+
+
+class RecordingPage(BaseModel):
+    items: list[RecordingOut]
+    next_cursor: str | None
