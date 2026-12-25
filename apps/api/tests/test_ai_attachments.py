@@ -605,3 +605,41 @@ async def test_at_most_pdf_max_concurrent_extractions_run_at_once(monkeypatch):
     results = await asyncio.gather(*(attachments._extract(b"x") for _ in range(6)))
     assert results == [("ok", False)] * 6  # esperar a vez nao e erro
     assert state["max"] == attachments.PDF_MAX_CONCURRENT == 2
+
+
+async def test_real_threads_stay_bounded_even_when_waiting_coroutines_are_cancelled(monkeypatch):
+    """Cancelar o pedido nao para a thread da extracao: o limite vale para threads reais."""
+    lock = threading.Lock()
+    state = {"now": 0, "max": 0}
+    release = threading.Event()
+
+    def blocking(data):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+        release.wait(10)
+        with lock:
+            state["now"] -= 1
+        return "ok", False
+
+    async def wait_for_running(count):
+        for _ in range(200):
+            with lock:
+                if state["now"] >= count:
+                    return
+            await asyncio.sleep(0.01)
+        raise AssertionError("as extracoes nao comecaram")
+
+    monkeypatch.setattr(attachments, "extract_pdf_text", blocking)
+    first = [asyncio.create_task(attachments._extract(b"x")) for _ in range(2)]
+    await wait_for_running(2)
+    for task in first:  # os pedidos somem, mas as 2 threads continuam presas
+        task.cancel()
+    await asyncio.gather(*first, return_exceptions=True)
+    later = [asyncio.create_task(attachments._extract(b"x")) for _ in range(3)]
+    await asyncio.sleep(0.3)  # tempo para um (indevido) terceiro e quarto comecarem
+    with lock:
+        assert state["max"] <= attachments.PDF_MAX_CONCURRENT
+    release.set()
+    assert await asyncio.gather(*later) == [("ok", False)] * 3
+    assert state["max"] <= attachments.PDF_MAX_CONCURRENT

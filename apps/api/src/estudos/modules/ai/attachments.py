@@ -3,6 +3,14 @@
 O tipo vem do mime GRAVADO no upload (assinatura dos bytes), nunca do nome nem do que o cliente
 declarou. Esta camada so le e valida; quem grava `ai_message_files` e a rota do Tutor, na mesma
 transacao da mensagem. Nenhum conteudo (bytes, texto extraido, nome) vai para log.
+
+Limites conhecidos da leitura de PDF (o pypdf é Python puro e disputa o GIL):
+- O prazo (`PDF_TIME_BUDGET_SECONDS`) só é conferido entre as páginas. O custo de UMA página é
+  limitado pelo próprio pypdf (medido em até ~3,6 s; fluxos acima de ~8 MB descomprimidos são
+  recusados em ~2 s), então o total fica em torno de prazo + uma página.
+- Não há isolamento por processo nem `rlimit` de memória, por decisão. Se o app abrir ao público,
+  revisitar com a extração em processo isolado.
+- No máximo `PDF_MAX_CONCURRENT` extrações ao mesmo tempo, em threads de um executor dedicado.
 """
 
 import asyncio
@@ -12,8 +20,8 @@ import re
 import threading
 import time
 import warnings
-import weakref
 from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import UUID
@@ -168,24 +176,16 @@ def extract_pdf_text(data: bytes) -> tuple[str, bool]:
     return text, False
 
 
-# Um semaforo por laco de eventos (os testes criam varios; o da aplicacao e um so).
-_semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]" = (
-    weakref.WeakKeyDictionary()
-)
-
-
-def _semaphore() -> asyncio.Semaphore:
-    loop = asyncio.get_running_loop()
-    semaphore = _semaphores.get(loop)
-    if semaphore is None:
-        semaphore = _semaphores[loop] = asyncio.Semaphore(PDF_MAX_CONCURRENT)
-    return semaphore
+# Executor so da extracao de PDF: o limite vale para THREADS reais. Um semaforo preso a corrotina
+# nao serve, porque cancelar o pedido libera a vaga mas a thread segue ate o prazo; aqui a fila
+# fica no executor e nunca ha mais de `PDF_MAX_CONCURRENT` threads lendo PDF. Threads sao criadas
+# sob demanda, e o executor serve a qualquer laco de eventos.
+_executor = ThreadPoolExecutor(max_workers=PDF_MAX_CONCURRENT, thread_name_prefix="pdf-extract")
 
 
 async def _extract(data: bytes) -> tuple[str, bool]:
-    # Esperar a vez nao e erro: so limita quantas leituras de PDF ocupam threads ao mesmo tempo.
-    async with _semaphore():
-        return await asyncio.to_thread(extract_pdf_text, data)
+    # Esperar a vez na fila do executor nao e erro.
+    return await asyncio.get_running_loop().run_in_executor(_executor, extract_pdf_text, data)
 
 
 async def material_pdf_text(session: AsyncSession, storage: Storage, file: File) -> str | None:
