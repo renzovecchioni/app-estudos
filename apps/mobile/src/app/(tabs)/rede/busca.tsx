@@ -239,7 +239,11 @@ export default function BuscaScreen() {
         );
       case "community":
         return (
-          <CommunityHitRow community={item.community} onOpen={() => router.push(communityHref(item.community.id))} />
+          <CommunityHitRow
+            community={item.community}
+            // `withAnchor`: a lista da aba Comunidades fica embaixo, mesmo que a aba nunca tenha sido aberta.
+            onOpen={() => router.push(communityHref(item.community.id), { withAnchor: true })}
+          />
         );
       case "question":
         return (

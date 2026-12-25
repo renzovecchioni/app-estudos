@@ -49,7 +49,7 @@ export function DeleteCommunitySection({ communityId, communityName }: Props) {
             onPress={() => {
               if (!matches) return;
               guard((done) =>
-                remove.mutate(communityId, { onSuccess: () => router.replace(communitiesHref()), onSettled: done }),
+                remove.mutate(communityId, { onSuccess: () => router.dismissTo(communitiesHref()), onSettled: done }),
               );
             }}
           />

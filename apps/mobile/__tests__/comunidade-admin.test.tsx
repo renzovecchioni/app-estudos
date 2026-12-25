@@ -16,7 +16,7 @@ import * as upload from "@/lib/upload";
 
 import { renderScreen } from "./helpers/render";
 
-const mockRouter = { replace: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
+const mockRouter = { replace: jest.fn(), dismissTo: jest.fn(), push: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
 const mockParams = { id: "k1" };
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
@@ -901,7 +901,7 @@ describe("sair da comunidade", () => {
     expect(calls("DELETE", "/communities/k1/membership")).toHaveLength(0);
     await tap("Confirmar saída");
     expect(calls("DELETE", "/communities/k1/membership")).toHaveLength(1);
-    expect(mockRouter.replace).toHaveBeenCalledWith("/comunidades");
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith("/comunidades");
   });
 
   test("Cancelar não sai", async () => {
@@ -920,7 +920,7 @@ describe("sair da comunidade", () => {
     await tap("Sair da comunidade");
     await tap("Confirmar saída");
     expect(screen.getByText("Transfira a administração ou apague a comunidade.")).toBeTruthy();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
     await tap("Promover outro administrador");
     // Só quem pode virar admin: ela mesma e quem já é admin não aparecem.
     expect(has("Promover @ana")).toBe(false);
@@ -934,7 +934,7 @@ describe("sair da comunidade", () => {
     delete world.fail["DELETE /communities/k1/membership"];
     await tap("Sair da comunidade");
     await tap("Confirmar saída");
-    expect(mockRouter.replace).toHaveBeenCalledWith("/comunidades");
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith("/comunidades");
   });
 
   test("o atalho de promover só aparece para o administrador", async () => {
@@ -991,7 +991,7 @@ describe("apagar comunidade", () => {
     expect(isDisabled(final())).toBe(false);
     await tap("Apagar para sempre");
     expect(calls("DELETE", "/communities/k1")).toHaveLength(1);
-    expect(mockRouter.replace).toHaveBeenCalledWith("/comunidades");
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith("/comunidades");
   });
 
   test("dois toques no botão final mandam um DELETE só", async () => {
@@ -1030,7 +1030,7 @@ describe("apagar comunidade", () => {
     await type("Nome da comunidade", "ENEM 2027");
     await tap("Apagar para sempre");
     expect(screen.getByText("So um administrador da comunidade pode fazer isso")).toBeTruthy();
-    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
   });
 
   test("nome com HTML exige o mesmo texto, que não é interpretado", async () => {

@@ -401,7 +401,7 @@ describe("PostCard: selo da comunidade", () => {
     await renderScreen(<PostCard post={post({ community: { id: "k1", name: "ENEM 2027" } })} />);
     const badge = await screen.findByRole("button", { name: "Abrir comunidade ENEM 2027" });
     await fireEvent.press(badge);
-    expect(router.push).toHaveBeenCalledWith(communityHref("k1"));
+    expect(router.push).toHaveBeenCalledWith(communityHref("k1"), { withAnchor: true });
     expect(screen.getByText("ENEM 2027")).toBeTruthy();
   });
 
@@ -450,7 +450,7 @@ describe("Busca: filtro Comunidades", () => {
     await fireEvent.press(screen.getByRole("tab", { name: "Comunidades" }));
     await typeSearch("enem");
     await fireEvent.press(await screen.findByRole("button", { name: /Abrir comunidade ENEM 2027/ }));
-    expect(router.push).toHaveBeenCalledWith(communityHref("k1"));
+    expect(router.push).toHaveBeenCalledWith(communityHref("k1"), { withAnchor: true });
     expect(screen.getByText("Vestibular SP")).toBeTruthy();
     expect(calls("/search")).toEqual(["/search?q=enem&type=communities"]);
   });

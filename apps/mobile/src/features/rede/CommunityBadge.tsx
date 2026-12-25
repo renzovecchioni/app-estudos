@@ -33,7 +33,7 @@ export function CommunityBadge({ community }: { community: NamedRef }) {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`Abrir comunidade ${community.name}`}
-      onPress={() => router.push(communityHref(community.id))}
+      onPress={() => router.push(communityHref(community.id), { withAnchor: true })}
       style={styles.touch}
     >
       {content}

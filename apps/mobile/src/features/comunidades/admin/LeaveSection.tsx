@@ -41,7 +41,7 @@ export function LeaveSection({ communityId, communityName, isAdmin, selfId }: Pr
           setPromoted(null);
           leave.reset();
           guard((done) =>
-            leave.mutate(communityId, { onSuccess: () => router.replace(communitiesHref()), onSettled: done }),
+            leave.mutate(communityId, { onSuccess: () => router.dismissTo(communitiesHref()), onSettled: done }),
           );
         }}
       />
