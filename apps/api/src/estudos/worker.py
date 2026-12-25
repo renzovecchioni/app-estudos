@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos import models  # noqa: F401  (carrega todas as tabelas: as FKs de `jobs` as exigem)
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 IDLE_SLEEP = 2  # segundos de espera com a fila vazia
 MAINTENANCE_INTERVAL = 300  # segundos entre `recover_stale` e a manutencao da IA
+HEARTBEAT_SECONDS = 60  # renova `locked_at` do trabalho em curso (bem abaixo dos 15 min do stale)
 ERROR_MESSAGE_CHARS = 200
 
 SessionFactory = Callable[[], AsyncSession]
@@ -45,17 +47,64 @@ def _describe(exc: BaseException) -> str:
     return name
 
 
+class _LostJob(Exception):
+    """O trabalho foi retomado por outro worker durante o handler: o resultado e descartado."""
+
+
+def _owns(job: Job | None, worker_id: str, attempts: int) -> bool:
+    """`attempts` distingue esta execucao de uma nova do mesmo worker depois de `recover_stale`."""
+    return (
+        job is not None
+        and job.status == "running"
+        and job.locked_by == worker_id
+        and job.attempts == attempts
+    )
+
+
+async def _assert_owner(session: AsyncSession, job_id: UUID, worker_id: str, attempts: int) -> None:
+    """Na transacao do handler, logo antes do commit: trava a linha e confere a posse.
+
+    `recover_stale` pode devolver a fila um trabalho cujo handler ainda roda; sem esta checagem os
+    dois workers gravariam os efeitos. Se a posse mudou, quem chama desfaz tudo (rollback).
+    """
+    query = select(Job).where(Job.id == job_id).with_for_update()
+    job = await session.scalar(query.execution_options(populate_existing=True))
+    if not _owns(job, worker_id, attempts):
+        raise _LostJob
+
+
+async def _renew_lock(session_factory: SessionFactory, job_id: UUID, worker_id: str) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status == "running", Job.locked_by == worker_id)
+            .values(locked_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+
+async def _heartbeat(session_factory: SessionFactory, job_id: UUID, worker_id: str) -> None:
+    """Enquanto o handler roda, mostra que o worker esta vivo (senao `recover_stale` o retoma)."""
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+        try:
+            await _renew_lock(session_factory, job_id, worker_id)
+        except Exception as exc:  # nunca derruba o handler; so a classe vai para o log
+            logger.warning("batimento do trabalho %s falhou: %s", job_id, type(exc).__name__)
+
+
 async def _finish_running(
     session_factory: SessionFactory,
     job_id: UUID,
     worker_id: str,
+    attempts: int,
     finish: Callable[[AsyncSession, Job], object],
 ) -> None:
-    """Terceira transacao: so mexe no trabalho se ele ainda e deste worker e segue `running`."""
+    """Terceira transacao: so mexe no trabalho se ele ainda e desta execucao e segue `running`."""
     async with session_factory() as session:
         job = await session.get(Job, job_id)
-        if job is None or job.status != "running" or job.locked_by != worker_id:
-            logger.warning("trabalho %s mudou durante a execucao; resultado descartado", job_id)
+        if not _owns(job, worker_id, attempts):
+            logger.warning("trabalho %s perdido; resultado descartado", job_id)
             return
         await finish(session, job)
         await session.commit()
@@ -74,7 +123,7 @@ async def run_once(
         await session.commit()
         if job is None:
             return False
-        job_id, kind = job.id, job.kind
+        job_id, kind, attempts = job.id, job.kind, job.attempts
 
     handler = JOB_HANDLERS.get(kind)
     error: Exception | None = None
@@ -82,16 +131,24 @@ async def run_once(
         error = NonRetryable(kind)
         error_text = f"UnknownKind: {kind}"
     else:
+        heartbeat = asyncio.create_task(_heartbeat(session_factory, job_id, worker_id))
         try:
             async with session_factory() as session:
                 await handler(session, await session.get_one(Job, job_id))
+                await _assert_owner(session, job_id, worker_id, attempts)
                 await session.commit()
+        except _LostJob:
+            logger.warning("trabalho %s perdido; efeitos do handler desfeitos", job_id)
+            return True
         except Exception as exc:
             error, error_text = exc, _describe(exc)
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
 
     if error is None:
         await _finish_running(
-            session_factory, job_id, worker_id, lambda s, j: complete(s, j, now=clock())
+            session_factory, job_id, worker_id, attempts, lambda s, j: complete(s, j, now=clock())
         )
         logger.info("trabalho %s (%s) concluido", job_id, kind)
         return True
@@ -101,6 +158,7 @@ async def run_once(
         session_factory,
         job_id,
         worker_id,
+        attempts,
         lambda s, j: fail(s, j, error_text, retry=retry, now=clock()),
     )
     logger.error(

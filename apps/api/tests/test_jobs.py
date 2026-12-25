@@ -439,6 +439,117 @@ async def test_run_once_does_not_overwrite_a_job_taken_over_meanwhile(handlers, 
     assert (await _get(job.id)).status == "cancelled"
 
 
+def _heartbeat_tasks():
+    return [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_heartbeat"]
+
+
+async def test_heartbeat_renews_locked_at_while_handler_runs_and_stops_after(
+    handlers, user_id, monkeypatch
+):
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.01)
+    claimed_at = datetime.now(UTC) - timedelta(hours=1)
+    job = await _enqueue(user_id, run_after=claimed_at)
+    seen = {}
+
+    @register("demo")
+    async def slow(session, job_):
+        for _ in range(500):  # espera o batimento (no maximo ~5 s), sem depender do relogio
+            await asyncio.sleep(0.01)
+            if (await _get(job.id)).locked_at > claimed_at:
+                seen["renewed"] = True
+                seen["running_tasks"] = len(_heartbeat_tasks())
+                return
+
+    await worker.run_once(SessionLocal, "w", now=claimed_at)
+    assert seen == {"renewed": True, "running_tasks": 1}
+    assert _heartbeat_tasks() == []
+    assert (await _get(job.id)).status == "done"
+
+
+async def test_heartbeat_stops_when_the_handler_raises(handlers, user_id, monkeypatch):
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.01)
+
+    @register("demo")
+    async def boom(session, job):
+        await asyncio.sleep(0.05)
+        raise RuntimeError("falhou")
+
+    await _enqueue(user_id)
+    await worker.run_once(SessionLocal, "w", now=T0)
+    assert _heartbeat_tasks() == []
+
+
+async def test_heartbeat_failure_never_crashes_the_handler(handlers, user_id, monkeypatch, caplog):
+    monkeypatch.setattr(worker, "HEARTBEAT_SECONDS", 0.01)
+
+    async def broken(session_factory, job_id, worker_id):
+        raise ConnectionError("SENHA-NO-DSN")
+
+    monkeypatch.setattr(worker, "_renew_lock", broken)
+    ran = []
+
+    @register("demo")
+    async def handle(session, job):
+        await asyncio.sleep(0.1)
+        ran.append(True)
+
+    job = await _enqueue(user_id)
+    with caplog.at_level(logging.DEBUG):
+        await worker.run_once(SessionLocal, "w", now=T0)
+    assert ran == [True]
+    assert (await _get(job.id)).status == "done"
+    assert "ConnectionError" in caplog.text
+    assert "SENHA-NO-DSN" not in caplog.text
+
+
+async def test_handler_of_a_job_taken_over_by_another_worker_is_rolled_back(
+    handlers, user_id, caplog
+):
+    """`recover_stale` + `claim` de outro worker durante o handler: os efeitos do primeiro somem."""
+
+    @register("demo")
+    async def slow(session, job):
+        session.add(Job(kind="efeito-do-primeiro", user_id=job.user_id, payload={}))
+        await session.flush()
+        async with SessionLocal() as other:  # o outro worker acha o trabalho parado e o pega
+            later = T0 + timedelta(minutes=20)
+            assert await recover_stale(other, later) == 1
+            await other.commit()
+        async with SessionLocal() as other:
+            taken = await claim(other, ["demo"], "w2", later)
+            assert taken.id == job.id and taken.attempts == 2
+            await other.commit()
+
+    job = await _enqueue(user_id)
+    with caplog.at_level(logging.DEBUG):
+        assert await worker.run_once(SessionLocal, "w1", now=T0) is True
+    assert "perdido" in caplog.text
+    row = await _get(job.id)
+    assert (row.status, row.locked_by, row.attempts) == ("running", "w2", 2)
+    async with SessionLocal() as s:
+        assert await s.scalar(select(Job.id).where(Job.kind == "efeito-do-primeiro")) is None
+        row = await s.get(Job, job.id)
+        await complete(s, row, now=T0)  # so o segundo worker conclui
+        await s.commit()
+    assert (await _get(job.id)).status == "done"
+
+
+async def test_takeover_while_handler_raises_does_not_overwrite_the_new_owner(handlers, user_id):
+    @register("demo")
+    async def slow(session, job):
+        async with SessionLocal() as other:
+            later = T0 + timedelta(minutes=20)
+            await recover_stale(other, later)
+            await claim(other, ["demo"], "w1", later)  # mesmo worker, nova execucao (attempts=2)
+            await other.commit()
+        raise RuntimeError("falhou")
+
+    job = await _enqueue(user_id)
+    await worker.run_once(SessionLocal, "w1", now=T0)
+    row = await _get(job.id)
+    assert (row.status, row.attempts, row.last_error) == ("running", 2, None)
+
+
 async def test_run_once_logs_only_ids_and_class_names(handlers, user_id, caplog):
     @register("demo")
     async def handle(session, job):
