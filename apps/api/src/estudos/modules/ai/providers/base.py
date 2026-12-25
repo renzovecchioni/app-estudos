@@ -60,6 +60,15 @@ class LLMResult:
     stop_reason: str
 
 
+@dataclass(frozen=True)
+class ProviderUsage:
+    """Tokens que o provedor cobrou por uma chamada sem resposta aproveitavel."""
+
+    input_tokens: int
+    output_tokens: int
+    model: str
+
+
 @dataclass
 class TranscriptSegment:
     start_ms: int
@@ -112,9 +121,17 @@ class ProviderTimeout(_ProviderFailure):
 
 
 class ProviderError(_ProviderFailure):
-    """O provedor recusou ou falhou (502)."""
+    """O provedor recusou ou falhou (502).
+
+    `usage` vem preenchido quando o provedor respondeu (e cobrou) sem conteudo aproveitavel: a cota
+    acerta esses tokens em vez de devolver a reserva.
+    """
 
     message = "A inteligencia artificial falhou ao responder. Tente novamente mais tarde"
+
+    def __init__(self, *, usage: ProviderUsage | None = None) -> None:
+        super().__init__()
+        self.usage = usage
 
 
 class ProviderRefused(ProviderError):

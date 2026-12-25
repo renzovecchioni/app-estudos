@@ -24,6 +24,7 @@ from estudos.modules.ai.providers.base import (
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
+    ProviderUsage,
     effective_effort,
     output_budget,
 )
@@ -84,7 +85,7 @@ class AnthropicProvider:
         self, task: str, params: dict
     ) -> tuple[LLMResult | ProviderError | ProviderTimeout, bool]:
         """Uma chamada: o resultado, ou o erro generico e se vale tentar de novo."""
-        message = None
+        message = usage = None
         reason, retryable = "resposta invalida", False
         try:
             # O prazo do SDK vale por operacao de rede; este limita a chamada inteira.
@@ -99,17 +100,32 @@ class AnthropicProvider:
             reason, retryable = "conexao", True
         except (AnthropicError, ValueError):  # corpo que nao e JSON
             pass
-        if message is not None and (result := _result(message)) is not None:
-            # Recusa ou texto em branco nao e resposta: vira erro para a cota ser devolvida.
-            if result.stop_reason != "refusal" and result.text.strip():
-                return result, False
-            reason = result.stop_reason
+        if isinstance(message, Message):  # um proxy pode devolver 200 com HTML
+            usage = _usage(message, params["model"])
+            text = _text(message)
+            stop_reason = getattr(message, "stop_reason", None)
+            answered = stop_reason != "refusal" and bool(text.strip())
+            if answered and usage is not None:
+                return (
+                    LLMResult(
+                        text=text,
+                        input_tokens=usage.input_tokens,
+                        output_tokens=usage.output_tokens,
+                        model=usage.model,
+                        stop_reason=stop_reason,
+                    ),
+                    False,
+                )
+            if not answered and stop_reason is not None:
+                reason = stop_reason
         logger.warning(
             "chamada de IA falhou: tarefa=%s modelo=%s motivo=%s", task, params["model"], reason
         )
         if reason == "timeout":
             return ProviderTimeout(), retryable
-        return (ProviderRefused() if reason == "refusal" else ProviderError()), retryable
+        error = ProviderRefused if reason == "refusal" else ProviderError
+        # Recusa e resposta em branco tambem sao cobradas: o erro leva os tokens para a cota.
+        return error(usage=usage), retryable
 
     def _params(self, request: LLMRequest) -> dict:
         # `request.temperature` nao vai: a API atual recusa parametros de amostragem (400) em todos
@@ -138,17 +154,16 @@ def _block(block: LLMBlock) -> dict:
     }
 
 
-def _result(message: Message) -> LLMResult | None:
-    """`None` se o corpo 200 nao for uma mensagem (HTML de um proxy, campos ausentes)."""
-    if not isinstance(message, Message):
+def _text(message: Message) -> str:
+    """Texto visivel; blocos de raciocinio (`thinking`) nao fazem parte da resposta."""
+    blocks = getattr(message, "content", None) or []
+    return "".join(b.text for b in blocks if b.type == "text")
+
+
+def _usage(message: Message, configured_model: str) -> ProviderUsage | None:
+    """Tokens informados na resposta; `None` se faltarem (o SDK nao valida o corpo)."""
+    usage = getattr(message, "usage", None)
+    tokens = (getattr(usage, "input_tokens", None), getattr(usage, "output_tokens", None))
+    if not all(isinstance(n, int) for n in tokens):
         return None
-    if getattr(message, "content", None) is None or getattr(message, "usage", None) is None:
-        return None
-    return LLMResult(
-        # Blocos de raciocinio (`thinking`) nao fazem parte da resposta.
-        text="".join(b.text for b in message.content if b.type == "text"),
-        input_tokens=message.usage.input_tokens,
-        output_tokens=message.usage.output_tokens,
-        model=message.model,
-        stop_reason=message.stop_reason,
-    )
+    return ProviderUsage(*tokens, model=getattr(message, "model", None) or configured_model)

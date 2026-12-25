@@ -27,6 +27,7 @@ from estudos.modules.ai.providers.base import (
     ProviderRefused,
     ProviderTimeout,
     ProviderUnavailable,
+    ProviderUsage,
     TranscriptResult,
     output_budget,
 )
@@ -272,6 +273,7 @@ async def test_upstream_429_and_5xx_retry_once_then_provider_error(status, waits
     assert len(waits) == 1 and 0 < waits[0] <= 2
     assert str(info.value) == ProviderError.message
     assert VENDOR_TEXT not in everything_about(info.value) + caplog.text
+    assert info.value.usage is None
 
 
 async def test_retry_recovers_after_one_transient_failure(waits):
@@ -295,6 +297,7 @@ async def test_connection_error_retries_once_then_provider_error(waits):
     with pytest.raises(ProviderError) as info:
         await make_provider(handler).complete(make_request())
     assert len(calls) == 2 and len(waits) == 1
+    assert info.value.usage is None
     assert VENDOR_TEXT not in everything_about(info.value)
 
 
@@ -314,6 +317,7 @@ async def test_upstream_401_never_echoes_key(status, waits, caplog):
     assert len(calls) == 1 and waits == []
     assert str(info.value) == ProviderError.message
     assert info.value.__cause__ is None and info.value.__context__ is None
+    assert info.value.usage is None
     shown = everything_about(info.value) + caplog.text + repr(provider) + repr(vars(provider))
     assert KEY not in shown + repr(settings) + str(settings)
     assert "invalid x-api-key" not in shown
@@ -343,6 +347,7 @@ async def test_bad_request_is_not_retried(waits):
 async def test_malformed_success_body_is_provider_error(response):
     with pytest.raises(ProviderError) as info:
         await make_provider(lambda _: response).complete(make_request())
+    assert info.value.usage is None
     assert VENDOR_TEXT not in everything_about(info.value)
 
 
@@ -371,6 +376,8 @@ async def test_blank_or_refused_answer_is_error_without_retry(
         details = {"type": "refusal", "category": "bio", "explanation": VENDOR_TEXT}
         return ok(
             request,
+            model="modelo-da-resposta",
+            usage={"input_tokens": 321, "output_tokens": 54},
             content=content,
             stop_reason=stop_reason,
             stop_details=details if stop_reason == "refusal" else None,
@@ -380,8 +387,42 @@ async def test_blank_or_refused_answer_is_error_without_retry(
         await make_provider(handler).complete(make_request())
     assert type(info.value) is error and str(info.value) == error.message
     assert len(calls) == 1 and waits == []
+    # O fornecedor cobra estes tokens: a cota precisa conhece-los.
+    assert info.value.usage == ProviderUsage(321, 54, "modelo-da-resposta")
+    assert info.value.__cause__ is None and info.value.__context__ is None
     assert f"motivo={stop_reason}" in caplog.text
-    assert VENDOR_TEXT not in everything_about(info.value) + caplog.text
+    shown = everything_about(info.value) + caplog.text
+    assert VENDOR_TEXT not in shown and KEY not in shown
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [None, {}, {"input_tokens": 5}, {"input_tokens": None, "output_tokens": 5}, VENDOR_TEXT],
+    ids=["nulo", "vazio", "sem-saida", "entrada-nula", "texto"],
+)
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"content": [], "stop_reason": "refusal"}, ProviderRefused),
+        ({"content": []}, ProviderError),
+        ({}, ProviderError),  # texto bom sem contagem: nao ha como acertar a cota
+    ],
+    ids=["recusa", "vazia", "com-texto"],
+)
+async def test_answer_without_numeric_usage_is_error_with_no_usage(usage, overrides, error, waits):
+    provider = make_provider(lambda r: ok(r, usage=usage, **overrides))
+    with pytest.raises(ProviderError) as info:
+        await provider.complete(make_request())
+    assert type(info.value) is error and info.value.usage is None
+    assert waits == []
+    assert VENDOR_TEXT not in everything_about(info.value)
+
+
+async def test_usage_model_falls_back_to_the_configured_one():
+    provider = make_provider(lambda r: ok(r, content=[], model=None))
+    with pytest.raises(ProviderError) as info:
+        await provider.complete(make_request())
+    assert info.value.usage == ProviderUsage(11, 7, "modelo-capaz")
 
 
 async def test_blank_answer_after_a_transient_failure_is_not_tried_again(waits):
