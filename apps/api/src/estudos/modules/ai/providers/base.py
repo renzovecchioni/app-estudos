@@ -97,7 +97,7 @@ class Transcriber(Protocol):
     is_test: bool
 
     async def probe_duration_ms(self, audio: bytes) -> int | None:
-        """Duracao segundo o container, sem decodificar o audio; `None` se desconhecida."""
+        """Duracao real, medida sem decodificar o audio; `None` se desconhecida."""
         ...
 
     async def transcribe(

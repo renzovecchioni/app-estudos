@@ -47,8 +47,9 @@ class FakeLLM:
 class FakeTranscriber:
     """Devolve sempre `result`, ou o lanca se for excecao; `requests` guarda `(audio, idioma)`.
 
-    `probe` e a duracao lida do container: por padrao a do proprio resultado, `None` se
-    desconhecida. O limite vale como no adaptador real: para no primeiro trecho que o passa.
+    `probe` e a duracao medida antes de transcrever: por padrao a do proprio resultado
+    (1 s se ele for excecao); `None` se desconhecida. O limite vale como no
+    adaptador real: para no primeiro trecho que o passa.
     """
 
     name = "fake"
@@ -67,7 +68,7 @@ class FakeTranscriber:
     async def probe_duration_ms(self, audio: bytes) -> int | None:
         if self.probe is not ...:
             return self.probe
-        return self.result.duration_ms if isinstance(self.result, TranscriptResult) else None
+        return self.result.duration_ms if isinstance(self.result, TranscriptResult) else 1000
 
     async def transcribe(
         self, audio: bytes, *, language: str, limit_ms: int | None = None

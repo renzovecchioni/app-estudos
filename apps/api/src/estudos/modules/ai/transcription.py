@@ -63,14 +63,16 @@ SUMMARY_JOB_KIND = "ai.summarize"
 TRANSCRIPT_PAGE_SIZE = 100
 
 # Prazo da transcrição: base (inclui carregar o modelo, e baixá-lo no primeiro uso) mais o dobro da
-# duração. O pior caso (120 min) dá 4h10, dentro das 6 h em que a reserva da gravação vale.
+# duração. O pior caso (121 min) dá cerca de 4h12, dentro das 6 h em que a reserva da gravação vale.
 TIMEOUT_BASE_SECONDS = 600
 TIMEOUT_PER_AUDIO_SECOND = 2
-PREPARE_TIMEOUT_SECONDS = 120  # ler o áudio do storage e a duração do container
+PREPARE_TIMEOUT_SECONDS = 120  # ler o áudio do storage e medir a duração
 
 # Quanto o áudio real pode passar do declarado (pausas e arredondamento do aparelho).
 TOLERANCE_PERCENT = 10
 TOLERANCE_MS = 60_000
+# Teto do áudio real: o app para a gravação aos 120 min, e o arquivo pode sair um pouco maior.
+MAX_REAL_DURATION_MS = MAX_DURATION_MS + 60_000
 
 _ACTIVE = ("queued", "transcribing")
 _JOB_KINDS = (JOB_KIND, SUMMARY_JOB_KIND)
@@ -106,9 +108,9 @@ def _minutes(duration_ms: int) -> int:
 
 
 def limit_ms(declared_ms: int) -> int:
-    """O maior áudio aceito para a duração declarada, nunca acima do teto de uma gravação."""
+    """O maior áudio real aceito: o menor entre a folga sobre o declarado e o teto absoluto."""
     tolerated = declared_ms + declared_ms * TOLERANCE_PERCENT // 100 + TOLERANCE_MS
-    return min(tolerated, MAX_DURATION_MS)
+    return min(tolerated, MAX_REAL_DURATION_MS)
 
 
 def timeout_seconds(duration_ms: int) -> float:
@@ -194,22 +196,23 @@ async def _begin(session: AsyncSession, job: Job) -> _Run | None:
     return run
 
 
-async def _within[T](seconds: float, work: Awaitable[T]) -> T:
+async def _within[T](seconds: float, work: Awaitable[T], *, minutes: int | None = None) -> T:
     """Espera com prazo. Só o NOSSO prazo vira `timeout`: um `TimeoutError` de dentro (do storage,
-    por exemplo) é um erro comum, que volta para a fila."""
+    por exemplo) é um erro comum, que volta para a fila. `minutes`: o que contar se o prazo vencer.
+    """
     try:
         async with asyncio.timeout(seconds) as deadline:
             return await work
     except TimeoutError:
         if deadline.expired():
-            raise _Stop("timeout") from None
+            raise _Stop("timeout", minutes=minutes) from None
         raise
 
 
 async def _read_audio(
     transcriber: Transcriber, storage: Storage, key: str | None
 ) -> tuple[bytes, int | None]:
-    """O áudio e a duração que o container diz ter."""
+    """O áudio e a duração real, medida sem decodificar (`None` se desconhecida)."""
     if key is None:
         raise _Stop("audio_missing")
     try:
@@ -220,22 +223,29 @@ async def _read_audio(
 
 
 async def _transcribe(run: _Run, transcriber: Transcriber, storage: Storage) -> TranscriptResult:
-    """A transcrição, só se o áudio real couber no declarado.
+    """A transcrição, só de áudio com duração conhecida e dentro do limite.
 
-    A duração do container é conferida ANTES; o limite continua valendo durante a transcrição, para
-    o container que não a informa ou que mente.
+    O modelo decodifica o arquivo inteiro na memória, então a conferência vem ANTES. O limite segue
+    valendo durante a transcrição, como defesa.
+
+    Falha da preparação devolve a cota inteira. Duração acima do limite conta os minutos
+    declarados, e prazo vencido durante a transcrição, os medidos: senão, repetir áudios assim
+    gastaria o servidor de graça.
     """
     audio, probed = await _within(
         PREPARE_TIMEOUT_SECONDS, _read_audio(transcriber, storage, run.storage_key)
     )
+    if probed is None:
+        raise _Stop("duration_unknown")
     limit = limit_ms(run.declared_ms)
     mismatch = _Stop("duration_mismatch", minutes=_minutes(run.declared_ms))
-    if probed is not None and probed > limit:
+    if probed > limit:
         raise mismatch
     try:
         result = await _within(
-            timeout_seconds(limit if probed is None else probed),
+            timeout_seconds(probed),
             transcriber.transcribe(audio, language=run.language, limit_ms=limit),
+            minutes=_minutes(probed),
         )
     except AudioTooLong:
         raise mismatch from None

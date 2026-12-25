@@ -8,6 +8,7 @@ import asyncio
 import io
 import logging
 import threading
+from collections.abc import Iterable
 
 from estudos.modules.ai.providers.base import (
     AudioTooLong,
@@ -17,6 +18,10 @@ from estudos.modules.ai.providers.base import (
 )
 
 log = logging.getLogger(__name__)
+
+# A contagem de pacotes para aqui. Fica acima do maior audio aceito (`transcription.limit_ms`),
+# entao o valor parcial ja basta para recusar.
+PROBE_CAP_MS = 125 * 60_000
 
 # Um modelo por processo e por configuracao: o registro cria um adaptador a cada chamada.
 _models: dict[tuple, object] = {}
@@ -32,6 +37,38 @@ def _load_engine():
     if faster_whisper is None:
         raise ProviderUnavailable
     return faster_whisper
+
+
+def duration_from_container_info(duration: int | None) -> int | None:
+    """`container.duration` (microssegundos) em ms; `None` se ausente ou sem sentido."""
+    if duration is None or duration < 1000:
+        return None
+    return duration // 1000
+
+
+def duration_from_packets(packets: Iterable, *, cap_ms: int) -> int | None:
+    """Duracao em ms pelos tempos dos pacotes (`pts`, `duration`, `time_base`), sem decodificar.
+
+    Vale o maior entre a soma das duracoes e a distancia do primeiro ao ultimo instante: qualquer
+    um dos dois pode faltar ou ser falso. Para no pacote que passa de `cap_ms` e devolve o parcial.
+    `None` se nenhum pacote informa tempo.
+    """
+    total = longest = 0.0
+    first = last = None
+    for packet in packets:
+        if not packet.time_base:
+            continue
+        tick_ms = float(packet.time_base) * 1000
+        length = max(packet.duration or 0, 0) * tick_ms
+        total += length
+        if packet.pts is not None:
+            start = packet.pts * tick_ms
+            first = start if first is None else min(first, start)
+            last = start + length if last is None else max(last, start + length)
+        longest = max(total, 0.0 if last is None else last - first)
+        if longest > cap_ms:
+            break
+    return round(longest) or None
 
 
 def reset_models() -> None:
@@ -72,17 +109,25 @@ class FasterWhisperTranscriber:
         return await asyncio.to_thread(self._probe, audio)
 
     def _probe(self, audio: bytes) -> int | None:
-        """So os metadados do container. Arquivo ilegivel conta como duracao desconhecida: quem
-        diz que ele nao presta e a transcricao."""
+        """Mede pelos pacotes da faixa que sera transcrita, sem decodificar: o container pode nao
+        informar a duracao (webm de navegador) ou mentir, e o modelo decodifica o arquivo inteiro
+        na memoria. A do container so vale se os pacotes nao informam tempo.
+
+        Arquivo ilegivel conta como duracao desconhecida; pacote ausente e falha do servidor.
+        """
         try:
             import av  # vem com o `faster-whisper`
-
+        except ImportError:
+            raise ProviderUnavailable from None
+        informed = None
+        try:
             with av.open(io.BytesIO(audio)) as container:
-                duration = container.duration  # microssegundos
+                informed = duration_from_container_info(container.duration)
+                measured = duration_from_packets(container.demux(audio=0), cap_ms=PROBE_CAP_MS)
         except Exception as exc:
-            log.warning("duracao do audio nao lida: %s", type(exc).__name__)
-            return None
-        return duration // 1000 if duration is not None and duration > 0 else None
+            log.warning("pacotes do audio nao lidos: %s", type(exc).__name__)
+            return informed
+        return measured or informed
 
     async def transcribe(
         self, audio: bytes, *, language: str, limit_ms: int | None = None

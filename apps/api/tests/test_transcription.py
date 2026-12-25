@@ -11,6 +11,7 @@ import os
 import sys
 import threading
 from datetime import UTC, datetime, timedelta
+from fractions import Fraction
 from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
@@ -220,7 +221,14 @@ async def test_actual_duration_settles_minutes_and_may_exceed_declared_without_n
 
 @pytest.mark.parametrize(
     ("declared", "real", "fits"),
-    [(50, 56, True), (50, 56.01, False), (1, 600, False), (115, 120, True), (120, 120.1, False)],
+    [
+        (50, 56, True),
+        (50, 56.01, False),
+        (1, 600, False),
+        (120, 121, True),  # a folga do teto absoluto: o app para sozinho aos 120
+        (120, 121.01, False),
+        (115, 121.01, False),  # caberia em 115 x 1,1 + 1, mas vale o menor dos dois tetos
+    ],
 )
 async def test_real_duration_far_above_declared_fails_without_transcribing(
     client, ana, fake, declared, real, fits
@@ -241,15 +249,24 @@ async def test_real_duration_far_above_declared_fails_without_transcribing(
     assert await _work(1) is False  # não há nova tentativa
 
 
-async def test_unknown_duration_is_capped_while_transcribing(client, ana, fake):
+async def test_unknown_duration_fails_without_transcribing(client, ana, fake):
     fake.probe = None
-    fake.result = result_of(300, seg(0, 9), seg(55 * MINUTE, 57 * MINUTE), seg(57 * MINUTE, 58))
+    rid = await _uploaded(client, ana)
+    await _work()
+    assert fake.calls == 0
+    await _assert_failed(client, ana, rid, "duration_unknown")
+    # Falha da preparação: nada foi transcrito, então tudo volta.
+    assert [(u.status, u.minutes) for u in await _all(AiUsage)] == [("released", 0)]
+    assert await _work(1) is False
+
+
+async def test_limit_still_holds_while_transcribing(client, ana, fake):
+    fake.probe = 50 * MINUTE
+    fake.result = result_of(50, seg(0, 9), seg(55 * MINUTE, 57 * MINUTE))
     rid = await _uploaded(client, ana)
     await _work()
     assert fake.calls == 1 and fake.limits == [56 * MINUTE]
     await _assert_failed(client, ana, rid, "duration_mismatch")
-    [usage] = await _all(AiUsage)
-    assert (usage.status, usage.minutes) == ("settled", 50)
 
 
 async def test_false_container_duration_is_still_capped(client, ana, fake):
@@ -391,20 +408,46 @@ async def test_no_speech_stores_nothing_and_keeps_the_minutes_spent(client, ana,
     assert (await _usage(client, ana))["monthly_tokens"]["used"] == 0
 
 
-@pytest.mark.parametrize("where", ["probe", "transcribe"])
-async def test_hung_transcriber_times_out_and_releases(client, ana, fake, monkeypatch, where):
-    async def hang(*args, **kwargs):
-        await asyncio.sleep(60)
+async def _hang(*args, **kwargs):
+    await asyncio.sleep(60)
 
-    monkeypatch.setattr(fake, "probe_duration_ms" if where == "probe" else "transcribe", hang)
-    monkeypatch.setattr(transcription, "PREPARE_TIMEOUT_SECONDS", 0.05 if where == "probe" else 5)
+
+async def test_timeout_during_transcription_charges_probed_minutes(client, ana, fake, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_monthly_recording_minutes", 50)
+    fake.probe = round(52.5 * MINUTE)  # a medida, e não os 50 declarados
+    monkeypatch.setattr(fake, "transcribe", _hang)
     monkeypatch.setattr(transcription, "TIMEOUT_BASE_SECONDS", 0.05)
     monkeypatch.setattr(transcription, "TIMEOUT_PER_AUDIO_SECOND", 0)
     rid = await _uploaded(client, ana)
     async with asyncio.timeout(10):
         await _work()
     await _assert_failed(client, ana, rid, "timeout")
-    assert [u.status for u in await _all(AiUsage)] == ["released"]
+    assert len(_stored(ana)) == 1
+    [usage] = await _all(AiUsage)
+    assert (usage.status, usage.minutes, usage.model) == ("settled", 53, "fake")
+    used = await _usage(client, ana)
+    assert used["monthly_tokens"]["used"] == 0  # o resumo não rodou
+    meter = used["monthly_recording_minutes"]
+    assert (meter["used"], meter["limit"]) == (53, 50)
+    assert await _work(1) is False
+
+
+@pytest.mark.parametrize("where", ["storage", "probe"])
+async def test_timeout_during_preparation_still_refunds_everything(
+    client, ana, fake, monkeypatch, where
+):
+    rid = await _uploaded(client, ana)
+    if where == "storage":
+        monkeypatch.setattr(type(get_storage()), "get", _hang)
+    else:
+        monkeypatch.setattr(fake, "probe_duration_ms", _hang)
+    monkeypatch.setattr(transcription, "PREPARE_TIMEOUT_SECONDS", 0.05)
+    async with asyncio.timeout(10):
+        await _work()
+    await _assert_failed(client, ana, rid, "timeout")
+    assert fake.calls == 0 and len(_stored(ana)) == 1
+    assert [(u.status, u.minutes) for u in await _all(AiUsage)] == [("released", 0)]
+    assert (await _usage(client, ana))["monthly_recording_minutes"]["used"] == 0
     assert await _work(1) is False
 
 
@@ -728,13 +771,56 @@ async def test_missing_package_is_unavailable(monkeypatch):
         await _adapter().transcribe(b"x", language="pt")
 
 
-@pytest.mark.parametrize(
-    ("duration", "expected"), [(90_500_000, 90_500), (None, None), (0, None), (-1, None)]
-)
-async def test_probe_reads_only_the_container_metadata(monkeypatch, duration, expected):
-    class Container:
-        """Só tem `duration`: qualquer leitura de pacote ou quadro falharia."""
+def pkt(pts=None, duration=None, time_base=Fraction(1, 1000)):
+    return SimpleNamespace(pts=pts, duration=duration, time_base=time_base)
 
+
+@pytest.mark.parametrize(
+    ("duration", "expected"),
+    [(90_500_000, 90_500), (None, None), (0, None), (-1, None), (999, None)],
+)
+def test_duration_from_container_info(duration, expected):
+    assert whisper.duration_from_container_info(duration) == expected
+
+
+@pytest.mark.parametrize(
+    ("packets", "expected"),
+    [
+        ([], None),
+        ([pkt()], None),  # o pacote vazio do fim do arquivo
+        ([pkt(0, 20), pkt(20, 20), pkt()], 40),
+        ([pkt(None, 20), pkt(None, 30)], 50),  # sem instante: soma das durações
+        ([pkt(0), pkt(500), pkt(1500)], 1500),  # sem duração: distância entre os instantes
+        ([pkt(9000, 20), pkt(9020, 20)], 40),  # não começa em zero
+        ([pkt(0, 1), pkt(5000, 1)], 5001),  # durações falsas não escondem os instantes
+        ([pkt(0, 1000), pkt(0, 1000)], 2000),  # instantes falsos não escondem as durações
+        ([pkt(20, 20), pkt(0, 20)], 40),  # fora de ordem
+        ([pkt(5)], None),
+        ([pkt(0, -9), pkt(0, 0)], None),
+        ([pkt(0, 10, None)], None),
+        ([pkt(0, 48_000, Fraction(1, 48_000))], 1000),
+    ],
+)
+def test_duration_from_packets(packets, expected):
+    assert whisper.duration_from_packets(iter(packets), cap_ms=60_000) == expected
+
+
+def test_duration_from_packets_stops_above_the_cap():
+    read = []
+
+    def endless():
+        while True:
+            read.append(1)
+            yield pkt(None, 1000)
+
+    assert whisper.duration_from_packets(endless(), cap_ms=5000) == 6000
+    assert len(read) == 6
+
+
+def _fake_av(monkeypatch, *, duration=None, packets=(), error=None):
+    """Um `av` que só abre e lê pacotes: decodificar falharia por falta de atributo."""
+
+    class Container:
         def __init__(self) -> None:
             self.duration = duration
 
@@ -744,23 +830,57 @@ async def test_probe_reads_only_the_container_metadata(monkeypatch, duration, ex
         def __exit__(self, *exc):
             return False
 
-    opened = []
+        def demux(self, *, audio):
+            assert audio == 0  # a faixa que o faster-whisper decodifica
+            yield from packets
+            if error:
+                raise error
 
     def fake_open(file):
-        opened.append(file.read())
+        assert file.read() == b"audio"
         return Container()
 
     monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=fake_open))
+
+
+@pytest.mark.parametrize(
+    ("duration", "packets", "expected"),
+    [
+        (None, [pkt(0, 1000), pkt(1000, 1000)], 2000),  # webm do navegador
+        (1_000_000, [pkt(0, 9000)], 9000),  # o container mente: valem os pacotes
+        (3_000_000, [], 3000),  # pacotes sem tempo: resta o container
+        (None, [], None),
+        (None, [pkt(None, 200 * MINUTE)], 200 * MINUTE),
+    ],
+)
+async def test_probe_measures_by_packets_without_decoding(monkeypatch, duration, packets, expected):
+    _fake_av(monkeypatch, duration=duration, packets=packets)
     assert await _adapter().probe_duration_ms(b"audio") == expected
-    assert opened == [b"audio"]
 
 
-async def test_probe_of_an_unreadable_file_is_unknown(monkeypatch):
+@pytest.mark.parametrize(("duration", "expected"), [(None, None), (2_000_000, 2000)])
+async def test_probe_with_broken_packets_falls_back_to_the_container(
+    monkeypatch, caplog, duration, expected
+):
+    _fake_av(monkeypatch, duration=duration, packets=[pkt(0, 5)], error=ValueError("segredo"))
+    assert await _adapter().probe_duration_ms(b"audio") == expected
+    assert "segredo" not in caplog.text
+
+
+async def test_probe_of_an_unreadable_file_is_unknown(monkeypatch, caplog):
     def broken(file):
         raise ValueError("segredo")
 
     monkeypatch.setitem(sys.modules, "av", SimpleNamespace(open=broken))
     assert await _adapter().probe_duration_ms(b"x") is None
+    assert "segredo" not in caplog.text
+
+
+async def test_probe_without_the_package_is_unavailable_and_not_unknown(monkeypatch):
+    """Falha do servidor não pode virar `duration_unknown`, que não tenta de novo."""
+    monkeypatch.setitem(sys.modules, "av", None)
+    with pytest.raises(ProviderUnavailable):
+        await _adapter().probe_duration_ms(b"x")
 
 
 @pytest.mark.skipif(
