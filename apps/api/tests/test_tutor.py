@@ -170,6 +170,18 @@ async def test_send_message_saves_both_messages_and_returns_assistant(client, al
         assert set(await s.scalars(select(AiMessage.usage_id))) == {None, usage.id}
 
 
+async def test_lone_surrogate_in_text_is_422_without_provider_call(client, aluna, fake_llm):
+    conversation_id = await _conversation(client, aluna)
+    r = await client.post(
+        f"/ai/conversations/{conversation_id}/messages",
+        content='{"text": "SEGREDO a\\ud83d", "mode": "free"}',
+        headers=auth(aluna) | {"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "text"]
+    assert fake_llm.calls == 0
+    assert await _count(AiMessage) == await _count(AiUsage) == 0
+
+
 async def test_title_is_first_60_chars(client, aluna, fake_llm):
     fake_llm.script += ["a", "b"]
     conversation_id = await _conversation(client, aluna)

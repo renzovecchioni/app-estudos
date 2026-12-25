@@ -326,6 +326,29 @@ async def test_reserve_happens_at_creation_and_provider_not_called_in_request(cl
     assert usage.est_tokens >= sent // 3 + output_budget(request)
 
 
+async def test_lone_surrogate_in_free_text_is_422_and_nothing_is_stored(client, aluna, llm, caplog):
+    subject_id = await _subject(client, aluna)
+    # Corpo cru: o cliente que corta o texto no meio de um emoji manda exatamente isto.
+    body = json.dumps({"subject_id": subject_id, "kind": "summary", "free_text": "SEGREDO a\ud83d"})
+    assert "\\ud83d" in body
+    r = await client.post(
+        "/ai/generations",
+        content=body,
+        headers=auth(aluna) | {"Content-Type": "application/json"},
+    )
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "free_text"]
+    assert await _count(AiGeneration) == await _count(AiUsage) == await _count(Job) == 0
+    assert llm.calls == 0 and "SEGREDO" not in caplog.text
+    # O emoji inteiro continua valendo, mesmo escrito como par de escapes.
+    r = await client.post(
+        "/ai/generations",
+        content=body.replace("\\ud83d", "\\ud83d\\ude00"),
+        headers=auth(aluna) | {"Content-Type": "application/json"},
+    )
+    assert r.status_code == 202
+    assert (await _rows(AiGeneration))[0].source["free_text"] == "SEGREDO a\U0001f600"
+
+
 async def test_create_without_provider_is_503(client, aluna):
     r = await _post(client, aluna, await _subject(client, aluna))
     assert r.status_code == 503
@@ -595,29 +618,41 @@ async def test_no_connection_is_held_during_the_provider_call(client, aluna, llm
     assert (await _get(client, aluna, generation_id))["status"] == "ready"
 
 
-async def test_cancelled_while_running_discards_result(client, aluna, llm, monkeypatch):
+@pytest.mark.parametrize("answer", [json.dumps(DOCUMENT), "ruim"], ids=["valida", "invalida"])
+@pytest.mark.parametrize("deletes", [1, 2], ids=["um-delete", "dois-deletes"])
+async def test_cancelled_while_running_discards_result(
+    client, aluna, llm, monkeypatch, answer, deletes
+):
     subject_id = await _subject(client, aluna)
 
     class Cancelling(FakeLLM):
         """O aluno desiste enquanto o provedor responde."""
 
         async def complete(self, request):
-            r = await client.delete(f"/ai/generations/{generation_id}", headers=auth(aluna))
-            assert r.status_code == 204
+            for _ in range(deletes):
+                r = await client.delete(f"/ai/generations/{generation_id}", headers=auth(aluna))
+                assert r.status_code == 204
             return await super().complete(request)
 
-    monkeypatch.setattr(handlers, "generation_llm", lambda: Cancelling(["ruim"]))
+    provider = Cancelling([answer])
+    monkeypatch.setattr(handlers, "generation_llm", lambda: provider)
     generation_id = await _create(client, aluna, subject_id, free_text="texto particular")
-    await run_once(SessionLocal, "w1")
+    assert await run_once(SessionLocal, "w1")
 
-    out = await _get(client, aluna, generation_id)
-    assert (out["status"], out["result"]) == ("cancelled", None)
-    [row] = await _rows(AiGeneration)
-    assert "particular" not in json.dumps(row.source)
-    # Paga só o que o provedor já consumiu (sem reparo), e a geração do dia volta.
+    assert provider.calls == 1  # nem o reparo de uma resposta inválida é pago
+    rows = await _rows(AiGeneration)
+    if deletes == 1:
+        out = await _get(client, aluna, generation_id)
+        assert (out["status"], out["result"]) == ("cancelled", None)
+        assert "particular" not in json.dumps(rows[0].source)
+    else:  # apagar a já cancelada tira a linha; o trabalho em curso não a recria
+        assert rows == []
+    # Paga uma vez só o que o provedor já consumiu, e a geração do dia volta.
     [usage] = await _rows(AiUsage)
-    assert (usage.status, usage.input_tokens) == ("failed", 10)
-    assert (await _usage(client, aluna))["daily_generations"]["used"] == 0
+    assert (usage.status, usage.input_tokens, usage.output_tokens) == ("failed", 10, 5)
+    used = await _usage(client, aluna)
+    assert (used["daily_generations"]["used"], used["monthly_tokens"]["used"]) == (0, 15)
+    assert [job.status for job in await _rows(Job)] == ["done"]
     r = await client.get("/ai/generations", headers=auth(aluna))
     assert r.json()["items"] == []
 

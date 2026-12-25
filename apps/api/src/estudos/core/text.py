@@ -1,14 +1,21 @@
 """Texto do usuario: validacao comum e normalizacao compartilhada pelas buscas."""
 
+import re
 import unicodedata
 from typing import Annotated
 
 from pydantic import AfterValidator
 
+_UNSTORABLE = re.compile(r"[\x00\ud800-\udfff]")
+
 
 def no_nul(value: str) -> str:
-    """O Postgres recusa NUL em texto: vira 422 aqui em vez de 500 la."""
-    if "\x00" in value:
+    """O Postgres recusa NUL e surrogate solto em texto: vira 422 aqui em vez de 500 la.
+
+    Surrogate solto aparece quando o cliente corta o texto no meio de um emoji. O emoji inteiro
+    chega como um caractere so e passa.
+    """
+    if _UNSTORABLE.search(value):
         raise ValueError("texto com caractere invalido")
     return value
 

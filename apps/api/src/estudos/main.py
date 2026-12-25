@@ -1,7 +1,10 @@
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from estudos.core.bodylimit import BodyLimitMiddleware
@@ -44,8 +47,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await hub.stop()
 
 
+async def _invalid_request(request: Request, exc: RequestValidationError) -> Response:
+    """O 422 padrao do FastAPI. Ele repete a entrada recusada, e um surrogate solto nela quebraria
+    a codificacao da resposta (500): so esse caractere sai como `?`."""
+    body = json.dumps({"detail": jsonable_encoder(exc.errors())}, ensure_ascii=False)
+    return Response(
+        body.encode("utf-8", "replace"),
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        media_type="application/json",
+    )
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="Estudos API", version="0.1.0", lifespan=lifespan)
+    app.add_exception_handler(RequestValidationError, _invalid_request)
 
     # Teto do corpo (arquivo + folga do multipart), valido para todas as rotas.
     app.add_middleware(
