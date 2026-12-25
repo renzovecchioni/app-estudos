@@ -42,13 +42,13 @@ def _consent_out(user, row) -> ConsentOut:
 
 @router.get("/consent", response_model=ConsentOut)
 async def get_consent(user: CurrentUser, session: SessionDep):
-    """Estado do aceite e o texto a mostrar. Nao cria linha."""
+    """Estado do aceite e o texto a mostrar. Não cria linha."""
     return _consent_out(user, await consent.load(session, user))
 
 
 @router.put("/consent", response_model=ConsentOut, dependencies=[_consent_write])
 async def put_consent(body: ConsentIn, user: CurrentUser, session: SessionDep):
-    """Aceita os termos (idempotente). `use_history=true` so para adulto: senao 403."""
+    """Aceita os termos (idempotente). `use_history=true` só para adulto: senão 403."""
     if body.use_history and not policy.can_use_history(user):
         raise consent.history_denied()
     return _consent_out(user, await consent.accept(session, user, use_history=body.use_history))
@@ -56,14 +56,14 @@ async def put_consent(body: ConsentIn, user: CurrentUser, session: SessionDep):
 
 @router.delete("/consent", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_consent_write])
 async def delete_consent(user: CurrentUser, session: SessionDep):
-    """Revoga: bloqueia novos usos, desliga o historico e NAO apaga conteudo."""
+    """Revoga: bloqueia novos usos, desliga o histórico e NÃO apaga conteúdo."""
     await consent.revoke(session, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/preferences", response_model=PreferencesOut)
 async def get_preferences(user: CurrentUser, session: SessionDep):
-    """Padrao (sem linha) quando o usuario nunca salvou. Nao exige consentimento."""
+    """Padrão (sem linha) quando o usuário nunca salvou. Não exige consentimento."""
     return await preferences.get(session, user) or PreferencesOut()
 
 

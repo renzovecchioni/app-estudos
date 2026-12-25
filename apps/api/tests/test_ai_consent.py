@@ -1,5 +1,6 @@
 """Consentimento de IA: aceite, revogacao, regra de idade e a trava `ConsentedUser`."""
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -350,9 +351,16 @@ def test_consent_text_states_what_the_code_does():
     text = CONSENT_TEXT_PT
     assert "Anthropic" in text
     assert "provedor externo" in text
-    assert "transcrito" in text and "servidor do app" in text
-    assert "Revogar" in text and "nao apaga" in text.replace("não", "nao")
-    assert "apagar" in text.lower()
+    assert "áudio" in text and "transcrito" in text and "servidor do app" in text
+    assert "Revogar" in text and "não apaga" in text
+    assert "Apagar seus dados de IA é uma ação separada" in text
+    assert "histórico" in text and "18 anos" in text
+
+
+def test_consent_text_has_no_unaccented_portuguese_words():
+    # Texto mostrado ao aluno (inclusive adolescente): "e enviado" sem acento muda o sentido.
+    assert not re.search(r"\b(voce|nao|historico|audio|sao|so|acao|ja)\b", CONSENT_TEXT_PT)
+    assert not re.search(r"\be (enviado|transcrito|opcional|uma)\b", CONSENT_TEXT_PT)
 
 
 async def test_get_returns_the_text_the_user_accepts(client, ana):

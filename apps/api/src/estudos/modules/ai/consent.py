@@ -22,17 +22,17 @@ CONSENT_VERSION = "2026-12"
 
 CONSENT_TEXT_PT = (
     "Para usar a IA do app, saiba como ela funciona.\n"
-    "- O que voce envia (perguntas, fotos, PDFs, materiais, textos e o que o app incluir no "
-    "contexto) e enviado a um provedor externo de IA (Anthropic) para gerar a resposta.\n"
-    "- O audio de uma aula gravada e transcrito no servidor do app; so o texto transcrito vai ao "
+    "- O que você envia (perguntas, fotos, PDFs, materiais, textos e o que o app incluir no "
+    "contexto) é enviado a um provedor externo de IA (Anthropic) para gerar a resposta.\n"
+    "- O áudio de uma aula gravada é transcrito no servidor do app; só o texto transcrito vai ao "
     "provedor externo.\n"
-    "- O app nao envia seu nome, e-mail, data de nascimento, posts, mensagens nem dados de outras "
+    "- O app não envia seu nome, e-mail, data de nascimento, posts, mensagens nem dados de outras "
     "pessoas.\n"
-    "- As respostas sao geradas por IA e podem conter erros: confira antes de confiar.\n"
-    "- Revogar o consentimento bloqueia novos usos da IA e nao apaga o que ja foi criado. "
-    "Apagar seus dados de IA e uma acao separada.\n"
-    "- Usar seu historico de erros no contexto da IA e opcional, so para maiores de 18 anos com "
-    "data de nascimento informada, e voce pode desligar quando quiser."
+    "- As respostas são geradas por IA e podem conter erros: confira antes de confiar.\n"
+    "- Revogar o consentimento bloqueia novos usos da IA e não apaga o que já foi criado. "
+    "Apagar seus dados de IA é uma ação separada.\n"
+    "- Usar seu histórico de erros no contexto da IA é opcional, só para maiores de 18 anos com "
+    "data de nascimento informada, e você pode desligar quando quiser."
 )
 
 _CONSENT_REQUIRED = {"code": "consent_required"}
