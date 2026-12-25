@@ -1,3 +1,4 @@
+import json
 from functools import lru_cache
 from typing import Literal
 
@@ -47,6 +48,27 @@ class Settings(BaseSettings):
         if len(v) < 32:
             raise ValueError("JWT_SECRET precisa ter pelo menos 32 caracteres")
         return v
+
+    @field_validator("ai_prices_json")
+    @classmethod
+    def _valid_prices(cls, v: str | None) -> str | None:
+        """Falha ao subir, e nao no acerto de uma chamada que ja foi paga."""
+        if v is None or not v.strip():
+            return None
+        prices = json.loads(v)  # `JSONDecodeError` e um `ValueError`
+        if not isinstance(prices, dict) or not all(_is_price(p) for p in prices.values()):
+            raise ValueError(
+                'AI_PRICES_JSON deve ser {"<modelo>": [entrada, saida]}, sem negativos'
+            )
+        return v
+
+
+def _is_price(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(type(n) in (int, float) and 0 <= n < 1_000_000 for n in value)
+    )
 
 
 @lru_cache

@@ -24,7 +24,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 JOB_STATUSES = "('queued','running','done','failed','cancelled')"
 USAGE_KINDS = "('chat','generation','recording','repair')"
-USAGE_STATUSES = "('reserved','settled','released')"
+USAGE_STATUSES = "('reserved','settled','failed','released')"
 GENERATION_KINDS = "('summary','flashcards','mindmap','exercises','simulado','guide','exam_review')"
 GENERATION_STATUSES = "('queued','running','ready','failed','saved','cancelled')"
 RECORDING_STATUSES = "('created','queued','transcribing','summarizing','ready','failed')"
@@ -80,6 +80,7 @@ def upgrade() -> None:
     sa.Column('est_tokens', sa.Integer(), server_default='0', nullable=False),
     sa.Column('input_tokens', sa.Integer(), server_default='0', nullable=False),
     sa.Column('output_tokens', sa.Integer(), server_default='0', nullable=False),
+    sa.Column('est_minutes', sa.Integer(), server_default='0', nullable=False),
     sa.Column('minutes', sa.Integer(), server_default='0', nullable=False),
     sa.Column('cost_micros', sa.BigInteger(), nullable=True),
     sa.Column('ref_type', sa.String(length=20), nullable=True),

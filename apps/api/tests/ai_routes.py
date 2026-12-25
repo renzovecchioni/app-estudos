@@ -1,0 +1,31 @@
+"""Lista UNICA das rotas de IA (`/ai/*`), com quem pode chamar e se exigem consentimento.
+
+`tests/test_ai_quota.py::test_every_ai_route_is_listed` falha se uma rota registrada no app ficar
+de fora: toda rota nova entra AQUI, na task que a cria. O caminho e o mesmo registrado no FastAPI
+(com `{conversation_id}` etc.) e `body` e o corpo JSON minimo e valido.
+"""
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+# `user`: qualquer usuario autenticado, sobre os proprios dados. `owner`: so o dono do recurso do
+# caminho (para os outros, 404).
+Actor = Literal["user", "owner"]
+
+
+@dataclass(frozen=True)
+class AiRoute:
+    method: str
+    path: str
+    actor: Actor
+    needs_consent: bool
+    body: dict[str, Any] | None = None
+
+
+AI_ROUTES: list[AiRoute] = [
+    AiRoute("GET", "/ai/usage", actor="user", needs_consent=False),
+]
+
+
+def route_id(route: AiRoute) -> str:
+    return f"{route.method} {route.path}"

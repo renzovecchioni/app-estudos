@@ -8,6 +8,7 @@ from estudos.core.bodylimit import BodyLimitMiddleware
 from estudos.core.config import get_settings
 from estudos.core.realtime import dsn_from, hub
 from estudos.modules.activity.router import router as activity_router
+from estudos.modules.ai.router import router as ai_router
 from estudos.modules.attempts.router import router as attempts_router
 from estudos.modules.auth.router import router as auth_router
 from estudos.modules.communities.router import channels_router, invitations_router, messages_router
@@ -87,6 +88,7 @@ def create_app() -> FastAPI:
         channels_router,
         messages_router,
         invitations_router,
+        ai_router,
         ws_router,
     ):
         app.include_router(router)

@@ -28,7 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from estudos.core.db import Base, CreatedAtMixin, IdMixin
 
 USAGE_KINDS = "('chat','generation','recording','repair')"
-USAGE_STATUSES = "('reserved','settled','released')"
+USAGE_STATUSES = "('reserved','settled','failed','released')"
 GENERATION_KINDS = "('summary','flashcards','mindmap','exercises','simulado','guide','exam_review')"
 GENERATION_STATUSES = "('queued','running','ready','failed','saved','cancelled')"
 RECORDING_STATUSES = "('created','queued','transcribing','summarizing','ready','failed')"
@@ -84,6 +84,8 @@ class AiUsage(IdMixin, CreatedAtMixin, Base):
     est_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     input_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
     output_tokens: Mapped[int] = mapped_column(Integer, server_default="0")
+    # Minutos de aula: o declarado na reserva e o real, somado pelos acertos (como nos tokens).
+    est_minutes: Mapped[int] = mapped_column(Integer, server_default="0")
     minutes: Mapped[int] = mapped_column(Integer, server_default="0")
     # USD x 10^6; so preenchido quando AI_PRICES_JSON existe.
     cost_micros: Mapped[int | None] = mapped_column(BigInteger)
