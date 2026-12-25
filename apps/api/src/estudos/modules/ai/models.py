@@ -84,6 +84,7 @@ class AiUsage(IdMixin, CreatedAtMixin, Base):
         CheckConstraint(f"status IN {USAGE_STATUSES}", name="ck_ai_usage_status"),
         Index("ix_ai_usage_user_day", "user_id", "local_day"),
         Index("ix_ai_usage_user_month", "user_id", "local_month"),
+        Index("ix_ai_usage_ref", "ref_id"),  # soltar o vinculo do que foi apagado
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -130,6 +131,9 @@ class AiMessage(IdMixin, CreatedAtMixin, Base):
     __table_args__ = (
         CheckConstraint("role IN ('user','assistant')", name="ck_ai_messages_role"),
         Index("ix_ai_messages_conversation_created", "conversation_id", "created_at"),
+        # Cascata de usuario: as FKs para `users` e `ai_usage` procuram por estas colunas.
+        Index("ix_ai_messages_user", "user_id"),
+        Index("ix_ai_messages_usage", "usage_id"),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(
@@ -170,6 +174,7 @@ class AiGeneration(IdMixin, CreatedAtMixin, Base):
         CheckConstraint(f"kind IN {GENERATION_KINDS}", name="ck_ai_generations_kind"),
         CheckConstraint(f"status IN {GENERATION_STATUSES}", name="ck_ai_generations_status"),
         Index("ix_ai_generations_user_created", "user_id", "created_at"),
+        Index("ix_ai_generations_usage", "usage_id"),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -195,7 +200,9 @@ class Recording(IdMixin, CreatedAtMixin, Base):
         CheckConstraint(f"status IN {RECORDING_STATUSES}", name="ck_recordings_status"),
         CheckConstraint(f"retention_days IN {RETENTION_DAYS}", name="ck_recordings_retention_days"),
         Index("ix_recordings_user_created", "user_id", "created_at"),
-        Index("ix_recordings_audio_file", "audio_file_id"),  # `files.service.in_use`
+        # Um arquivo, um uso; tambem serve a `files.service.in_use`.
+        Index("uq_recordings_audio_file", "audio_file_id", unique=True),
+        Index("ix_recordings_usage", "usage_id"),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))

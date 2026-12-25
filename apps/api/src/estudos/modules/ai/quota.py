@@ -7,8 +7,8 @@ na mesma transacao do resultado. Quem devolve a cota e depois levanta erro preci
 
 Reserva sem acerto final deixa de contar depois de `RESERVATION_TTL` (15 min) ou, em `recording`,
 de `RECORDING_RESERVATION_TTL` (6 h): a entrada unica da gravacao fica aberta enquanto a aula e
-transcrita e resumida. A manutencao do worker marca as vencidas como `released` e deve usar os
-mesmos prazos.
+transcrita e resumida. A manutencao do worker (`retention.purge_expired`) fecha as vencidas, com os
+mesmos prazos (`oldest_open`).
 """
 
 import json
@@ -21,7 +21,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.config import get_settings
@@ -94,6 +94,14 @@ def _local_midnight(user: User, day: date) -> datetime:
     return midnight.astimezone(UTC)
 
 
+def oldest_open(now: datetime) -> ColumnElement[datetime]:
+    """Reserva criada antes disto está vencida: não conta mais, e a manutenção a fecha."""
+    return case(
+        (AiUsage.kind == "recording", now - RECORDING_RESERVATION_TTL),
+        else_=now - RESERVATION_TTL,
+    )
+
+
 async def _meters(session: AsyncSession, user: User, now: datetime) -> dict[str, MeterOut]:
     """O usado no dia e no mes locais.
 
@@ -105,11 +113,7 @@ async def _meters(session: AsyncSession, user: User, now: datetime) -> dict[str,
     month = today.replace(day=1)
     next_month = date(month.year + month.month // 12, month.month % 12 + 1, 1)
 
-    oldest_open = case(
-        (AiUsage.kind == "recording", now - RECORDING_RESERVATION_TTL),
-        else_=now - RESERVATION_TTL,
-    )
-    is_open = and_(AiUsage.status == "reserved", AiUsage.created_at >= oldest_open)
+    is_open = and_(AiUsage.status == "reserved", AiUsage.created_at >= oldest_open(now))
     settled = AiUsage.status == "settled"
     tokens = AiUsage.input_tokens + AiUsage.output_tokens
 
@@ -289,6 +293,21 @@ async def release(session: AsyncSession, reservation: Reservation) -> None:
     if usage is not None:
         usage.status = "released"
         await session.flush()
+
+
+async def release_repairs(session: AsyncSession, ref_type: str, ref_id: UUID) -> None:
+    """Devolve o reparo aberto por uma execução que morreu no meio: ninguém mais vai acertá-lo."""
+    await session.execute(
+        update(AiUsage)
+        .where(
+            AiUsage.kind == "repair",
+            AiUsage.ref_type == ref_type,
+            AiUsage.ref_id == ref_id,
+            AiUsage.status == "reserved",
+        )
+        .values(status="released")
+        .execution_options(synchronize_session=False)
+    )
 
 
 async def snapshot(session: AsyncSession, user: User) -> UsageOut:

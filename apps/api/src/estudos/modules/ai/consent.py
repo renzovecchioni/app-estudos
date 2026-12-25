@@ -105,7 +105,10 @@ async def revoke(session: AsyncSession, user: User) -> None:
 
 
 async def require_consent(user: CurrentUser, session: SessionDep) -> User:
-    """Trava das rotas de IA: 403 `consent_required` sem aceite ativo. Nao grava nada."""
+    """Trava das rotas de IA: 403 `consent_required` sem aceite ativo. Nao grava nada.
+
+    `DELETE /ai/data` nao passa por aqui: quem revogou precisa conseguir apagar tudo.
+    """
     row = await get_row(session, user.id)
     if not is_active(row):
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=_CONSENT_REQUIRED)

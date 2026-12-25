@@ -350,12 +350,12 @@ async def close_reservation(session: AsyncSession, usage: AiUsage) -> None:
         await quota.release(session, reservation)
 
 
-async def _close_usage(session: AsyncSession, user: User, recording_id: UUID) -> None:
+async def _close_usage(session: AsyncSession, user_id: UUID, recording_id: UUID) -> None:
     """Cancela o que está na fila e fecha a reserva da gravação que vai sumir.
 
     Com um trabalho rodando a reserva fica aberta: é ele quem sabe o que gastou e a acerta.
     """
-    mine = and_(Job.user_id == user.id, Job.payload["recording_id"].astext == str(recording_id))
+    mine = and_(Job.user_id == user_id, Job.payload["recording_id"].astext == str(recording_id))
     await session.execute(
         update(Job)
         .where(mine, Job.status == "queued")
@@ -379,22 +379,29 @@ async def _close_usage(session: AsyncSession, user: User, recording_id: UUID) ->
     await session.flush()
 
 
-async def remove(session: AsyncSession, storage: Storage, user: User, recording_id: UUID) -> None:
-    """Apaga a gravação em qualquer estado, com trechos, arquivo e, depois do commit, os bytes."""
-    row = await get_owned(session, user, recording_id, lock=True)
+async def delete_row(session: AsyncSession, row: Recording) -> str | None:
+    """Apaga a gravação (já travada), em qualquer estado, com trechos e arquivo, SEM commit.
+
+    Devolve a chave dos bytes, que quem chama apaga depois do commit.
+    """
     file = None
     if row.audio_file_id is not None:
-        file = await files_service.get_owned_file(session, user, row.audio_file_id, lock=True)
-    await _close_usage(session, user, row.id)
+        file = await session.get(File, row.audio_file_id, with_for_update=True)
+    await _close_usage(session, row.user_id, row.id)
     # Os trechos saem em cascata no banco.
     await session.execute(delete(Recording).where(Recording.id == row.id))
-    if file is not None:
-        # Um arquivo tem um uso só; `in_use` é defesa caso outro lugar ainda aponte para ele.
-        gone = await session.scalar(
-            delete(File).where(File.id == file.id, ~files_service.in_use()).returning(File.id)
-        )
-        if gone is None:
-            file = None
+    if file is None:
+        return None
+    # Um arquivo tem um uso só; `in_use` é defesa caso outro lugar ainda aponte para ele.
+    return await session.scalar(
+        delete(File).where(File.id == file.id, ~files_service.in_use()).returning(File.storage_key)
+    )
+
+
+async def remove(session: AsyncSession, storage: Storage, user: User, recording_id: UUID) -> None:
+    """Apaga a gravação do usuário e, depois do commit, os bytes do áudio."""
+    row = await get_owned(session, user, recording_id, lock=True)
+    key = await delete_row(session, row)
     await session.commit()
-    if file is not None:
-        await files_service.discard_bytes(storage, file.storage_key)
+    if key is not None:
+        await files_service.discard_bytes(storage, key)

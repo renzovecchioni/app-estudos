@@ -14,13 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from estudos.core.config import get_settings
 from estudos.core.jobs import Job, register
 from estudos.core.storage import Storage, get_storage
-from estudos.modules.ai import generation, recordings, summarize, transcription
+from estudos.modules.ai import generation, recordings, retention, summarize, transcription
 from estudos.modules.ai.providers.base import LLMProvider, Transcriber
 from estudos.modules.ai.providers.registry import get_llm_provider, get_transcriber_provider
 
 logger = logging.getLogger(__name__)
 
-MaintenanceFn = Callable[[AsyncSession, Storage, datetime], Awaitable[None]]
+MaintenanceFn = Callable[[AsyncSession, Storage, datetime], Awaitable[object]]
 _MAINTENANCE: list[MaintenanceFn] = []
 
 
@@ -60,9 +60,7 @@ async def handle_generation(session: AsyncSession, job: Job) -> None:
     await generation.run_job(session, job, generation_llm, get_storage())
 
 
-# A ordem importa: a geracao perdida primeiro vira `failed`, e so entao pode vencer.
 register_maintenance(generation.close_lost)
-register_maintenance(generation.purge_expired)
 
 
 # --- transcricao de aula -------------------------------------------------------------------
@@ -87,3 +85,10 @@ register_maintenance(transcription.close_lost)
 async def handle_summary(session: AsyncSession, job: Job) -> None:
     # Mesmo provedor da geracao: o resumo de uma aula longa tambem passa do prazo do Tutor.
     await summarize.run_job(session, job, generation_llm)
+
+
+# --- retencao ------------------------------------------------------------------------------
+
+# Depois das duas `close_lost`: o trabalho perdido primeiro fecha o recurso, com o uso parcial, e so
+# entao ele pode vencer. Inclui os rascunhos de `generation.purge_expired`.
+register_maintenance(retention.purge_expired)

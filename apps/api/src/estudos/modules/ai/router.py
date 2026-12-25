@@ -4,7 +4,16 @@ from fastapi import APIRouter, Depends, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import consent, generation, policy, preferences, quota, sharing, tutor
+from estudos.modules.ai import (
+    consent,
+    generation,
+    policy,
+    preferences,
+    quota,
+    retention,
+    sharing,
+    tutor,
+)
 from estudos.modules.ai.consent import ConsentedUser
 from estudos.modules.ai.deps import LLMDep, StorageDep
 from estudos.modules.ai.schemas import (
@@ -32,9 +41,11 @@ from estudos.modules.materials.schemas import MaterialOut
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 # Escritas leves de consentimento e preferencias (por IP, em memoria). Sem `ConsentedUser`:
-# `/ai/consent`, `/ai/usage` e `/ai/preferences` funcionam sem aceite (Definicoes da Fase 6).
+# `/ai/consent`, `/ai/usage`, `/ai/preferences` e `DELETE /ai/data` funcionam sem aceite: quem
+# revogou precisa conseguir apagar tudo.
 _consent_write = Depends(rate_limit("ai_consent", 20, 60))
 _preferences_write = Depends(rate_limit("ai_preferences", 30, 60))
+_data_delete = Depends(rate_limit("ai_data", 10, 60))
 _conversation_write = Depends(rate_limit("ai_conversations", 30, 60))
 _chat_limit = Depends(rate_limit("ai_chat", 30, 60))
 _save_limit = Depends(rate_limit("ai_save", 30, 60))
@@ -100,6 +111,15 @@ async def put_preferences(body: PreferencesIn, user: CurrentUser, session: Sessi
 )
 async def delete_preferences(user: CurrentUser, session: SessionDep):
     await preferences.reset(session, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete("/data", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_data_delete])
+async def delete_data(user: CurrentUser, session: SessionDep, storage: StorageDep):
+    """Apaga conversas, gerações e gravações, com anexos, áudios e transcrições. Não exige
+    consentimento ativo. Ficam o que foi salvo ou publicado, as preferências, o consentimento e o
+    registro de uso (só números)."""
+    await retention.delete_all_ai_data(session, storage, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

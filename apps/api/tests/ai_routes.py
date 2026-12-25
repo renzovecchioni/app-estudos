@@ -1,17 +1,31 @@
-"""Lista UNICA das rotas de IA (`/ai/*` e `/recordings*`), com quem pode chamar e se
-exigem consentimento.
+"""Lista UNICA das rotas de IA (`/ai/*` e `/recordings*`): quem pode chamar e o que respondem.
 
-`tests/test_ai_quota.py::test_every_ai_route_is_listed` falha se uma rota registrada no app ficar
-de fora: toda rota nova entra AQUI, na task que a cria. O caminho e o mesmo registrado no FastAPI
-(com `{conversation_id}` etc.) e `body` e o corpo JSON minimo e valido.
+`tests/test_ai_retention.py` percorre a lista com cada ator (`test_every_ai_route_vs_actors`) e
+falha se uma rota registrada no app ficar de fora (`test_route_matrix_is_complete`): toda rota nova
+entra AQUI, na task que a cria. O caminho e o mesmo registrado no FastAPI (com `{conversation_id}`
+etc.) e `body` e o corpo JSON minimo e valido.
+
+Respostas esperadas, nesta ordem de precedencia:
+- sem token: 401 em todas;
+- sem consentimento ativo: 403 `consent_required` se `needs_consent`, 2xx se nao;
+- sem provedor configurado: 503 se `provider`;
+- recurso de outro usuario (`actor="owner"`): 404 com `not_found`, igual ao de um id inexistente.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
 # `user`: qualquer usuario autenticado, sobre os proprios dados. `owner`: so o dono do recurso do
 # caminho (para os outros, 404).
 Actor = Literal["user", "owner"]
+
+NOT_FOUND = {
+    "conversation_id": "Conversa não encontrada",
+    "ai_message_id": "Mensagem não encontrada",
+    "generation_id": "Geração não encontrada",
+    "recording_id": "Gravação não encontrada",
+}
 
 
 @dataclass(frozen=True)
@@ -21,6 +35,22 @@ class AiRoute:
     actor: Actor
     needs_consent: bool
     body: dict[str, Any] | None = None
+    # Quem a rota exige configurado, mesmo quando so o worker o chama.
+    provider: Literal["llm", "transcriber"] | None = None
+
+    @property
+    def param(self) -> str | None:
+        """Nome do parametro do caminho (`conversation_id`, ...)."""
+        found = re.search(r"{(\w+)}", self.path)
+        return found[1] if found else None
+
+    @property
+    def not_found(self) -> str | None:
+        """Mensagem do 404 para o recurso de outro usuario."""
+        return NOT_FOUND[self.param] if self.actor == "owner" else None
+
+    def url(self, target: object) -> str:
+        return self.path.replace(f"{{{self.param}}}", str(target)) if self.param else self.path
 
 
 AI_ROUTES: list[AiRoute] = [
@@ -33,6 +63,8 @@ AI_ROUTES: list[AiRoute] = [
         "PUT", "/ai/preferences", actor="user", needs_consent=False, body={"styles": ["concise"]}
     ),
     AiRoute("DELETE", "/ai/preferences", actor="user", needs_consent=False),
+    # Quem revogou o consentimento precisa conseguir apagar tudo.
+    AiRoute("DELETE", "/ai/data", actor="user", needs_consent=False),
     AiRoute("POST", "/ai/conversations", actor="user", needs_consent=True, body={}),
     AiRoute("GET", "/ai/conversations", actor="user", needs_consent=True),
     AiRoute("GET", "/ai/conversations/{conversation_id}", actor="owner", needs_consent=True),
@@ -43,6 +75,7 @@ AI_ROUTES: list[AiRoute] = [
         actor="owner",
         needs_consent=True,
         body={"text": "Oi", "mode": "free"},
+        provider="llm",
     ),
     AiRoute(
         "POST",
@@ -61,6 +94,7 @@ AI_ROUTES: list[AiRoute] = [
             "kind": "summary",
             "free_text": "Texto",
         },
+        provider="llm",
     ),
     AiRoute("GET", "/ai/generations", actor="user", needs_consent=True),
     AiRoute("GET", "/ai/generations/{generation_id}", actor="owner", needs_consent=True),
@@ -89,6 +123,7 @@ AI_ROUTES: list[AiRoute] = [
             "consent_recording": True,
             "consent_version": "2026-12",
         },
+        provider="transcriber",
     ),
     AiRoute("GET", "/recordings", actor="user", needs_consent=True),
     AiRoute("GET", "/recordings/{recording_id}", actor="owner", needs_consent=True),
@@ -134,7 +169,13 @@ AI_ROUTES: list[AiRoute] = [
         needs_consent=True,
         body={"subject_id": "00000000-0000-4000-8000-000000000001", "parts": ["summary"]},
     ),
-    AiRoute("POST", "/recordings/{recording_id}/retry", actor="owner", needs_consent=True),
+    AiRoute(
+        "POST",
+        "/recordings/{recording_id}/retry",
+        actor="owner",
+        needs_consent=True,
+        provider="llm",
+    ),
 ]
 
 

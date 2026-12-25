@@ -342,6 +342,7 @@ async def _begin(session: AsyncSession, job: Job) -> _Run | None:
     reservation = await _reservation(session, row)
     if reservation is None:
         raise NonRetryable("geração sem reserva de cota")
+    await quota.release_repairs(session, USAGE_REF, row.id)
     if row.status == "cancelled":
         await quota.release(session, reservation)
         return None
@@ -685,6 +686,8 @@ async def save(
     for material in materials:
         await session.refresh(material)  # a data vem do banco
     row.status = "saved"
+    # O rascunho salvo não vence: o texto do aluno não pode ficar guardado nele para sempre.
+    row.source = {**row.source, "free_text": None}
     row.saved_material_ids = [str(material.id) for material in materials]
     await session.flush()
     return GenerationSavedOut(
@@ -717,17 +720,20 @@ async def close_lost(session: AsyncSession, storage: Storage, now: datetime) -> 
             await quota.release(session, reservation)
 
 
-async def purge_expired(session: AsyncSession, storage: Storage, now: datetime) -> None:
-    """Apaga os rascunhos vencidos (30 dias). O que foi salvo fica, e o uso perde só o vínculo."""
-    ids = list(
-        await session.scalars(
-            delete(AiGeneration)
-            .where(
-                AiGeneration.expires_at <= now,
-                AiGeneration.status.in_(("ready", "failed", "cancelled")),
-            )
-            .returning(AiGeneration.id)
+async def purge_expired(session: AsyncSession, storage: Storage, now: datetime) -> int:
+    """Apaga os rascunhos vencidos (30 dias) e devolve quantos. O que foi salvo fica, e o uso perde
+    só o vínculo. Quem a chama é `retention.purge_expired`."""
+    # A que está em uso fica para a próxima: esperar por ela segurando as outras daria impasse.
+    expired = (
+        select(AiGeneration.id)
+        .where(
+            AiGeneration.expires_at <= now,
+            AiGeneration.status.in_(("ready", "failed", "cancelled")),
         )
+        .with_for_update(skip_locked=True)
     )
+    ids = list(await session.scalars(expired))
     if ids:
+        await session.execute(delete(AiGeneration).where(AiGeneration.id.in_(ids)))
         await _forget_usage_ref(session, ids)
+    return len(ids)

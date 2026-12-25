@@ -97,6 +97,7 @@ def upgrade() -> None:
     )
     op.create_index('ix_ai_usage_user_day', 'ai_usage', ['user_id', 'local_day'], unique=False)
     op.create_index('ix_ai_usage_user_month', 'ai_usage', ['user_id', 'local_month'], unique=False)
+    op.create_index('ix_ai_usage_ref', 'ai_usage', ['ref_id'], unique=False)
     op.create_table('ai_conversations',
     sa.Column('user_id', sa.Uuid(), nullable=False),
     sa.Column('subject_id', sa.Uuid(), nullable=True),
@@ -130,6 +131,9 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index('ix_ai_messages_conversation_created', 'ai_messages', ['conversation_id', 'created_at'], unique=False)
+    # Cascata de usuario: as FKs para `users` e `ai_usage` procuram por estas colunas.
+    op.create_index('ix_ai_messages_user', 'ai_messages', ['user_id'], unique=False)
+    op.create_index('ix_ai_messages_usage', 'ai_messages', ['usage_id'], unique=False)
     op.create_table('ai_message_files',
     sa.Column('message_id', sa.Uuid(), nullable=False),
     sa.Column('position', sa.SmallInteger(), autoincrement=False, nullable=False),
@@ -165,6 +169,7 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index('ix_ai_generations_user_created', 'ai_generations', ['user_id', 'created_at'], unique=False)
+    op.create_index('ix_ai_generations_usage', 'ai_generations', ['usage_id'], unique=False)
     op.create_table('recordings',
     sa.Column('user_id', sa.Uuid(), nullable=False),
     sa.Column('subject_id', sa.Uuid(), nullable=False),
@@ -193,7 +198,8 @@ def upgrade() -> None:
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
-    op.create_index('ix_recordings_audio_file', 'recordings', ['audio_file_id'], unique=False)
+    op.create_index('uq_recordings_audio_file', 'recordings', ['audio_file_id'], unique=True)
+    op.create_index('ix_recordings_usage', 'recordings', ['usage_id'], unique=False)
     op.create_index('ix_recordings_user_created', 'recordings', ['user_id', 'created_at'], unique=False)
     op.create_table('recording_segments',
     sa.Column('recording_id', sa.Uuid(), nullable=False),
@@ -263,15 +269,20 @@ def downgrade() -> None:
     op.drop_table('recording_saves')
     op.drop_table('recording_segments')
     op.drop_index('ix_recordings_user_created', table_name='recordings')
-    op.drop_index('ix_recordings_audio_file', table_name='recordings')
+    op.drop_index('ix_recordings_usage', table_name='recordings')
+    op.drop_index('uq_recordings_audio_file', table_name='recordings')
     op.drop_table('recordings')
+    op.drop_index('ix_ai_generations_usage', table_name='ai_generations')
     op.drop_index('ix_ai_generations_user_created', table_name='ai_generations')
     op.drop_table('ai_generations')
     op.drop_table('ai_message_files')
+    op.drop_index('ix_ai_messages_usage', table_name='ai_messages')
+    op.drop_index('ix_ai_messages_user', table_name='ai_messages')
     op.drop_index('ix_ai_messages_conversation_created', table_name='ai_messages')
     op.drop_table('ai_messages')
     op.drop_index('ix_ai_conversations_user_updated', table_name='ai_conversations')
     op.drop_table('ai_conversations')
+    op.drop_index('ix_ai_usage_ref', table_name='ai_usage')
     op.drop_index('ix_ai_usage_user_month', table_name='ai_usage')
     op.drop_index('ix_ai_usage_user_day', table_name='ai_usage')
     op.drop_table('ai_usage')

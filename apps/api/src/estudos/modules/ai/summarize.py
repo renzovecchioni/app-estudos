@@ -203,18 +203,7 @@ async def _begin(session: AsyncSession, job: Job) -> _Run | None:
     if usage is None:
         raise NonRetryable("gravação sem reserva de cota")
     row.usage_id = usage.id
-    # Reparo de uma execução que morreu no meio: ninguém mais vai acertá-lo.
-    await session.execute(
-        update(AiUsage)
-        .where(
-            AiUsage.kind == "repair",
-            AiUsage.ref_type == USAGE_REF,
-            AiUsage.ref_id == row.id,
-            AiUsage.status == "reserved",
-        )
-        .values(status="released")
-        .execution_options(synchronize_session=False)
-    )
+    await quota.release_repairs(session, USAGE_REF, row.id)
     reservation = quota.Reservation(usage.id, usage.kind, usage.tier)
     run = _Run(row.id, row.user_id, [Charge(reservation)])
     await session.commit()
