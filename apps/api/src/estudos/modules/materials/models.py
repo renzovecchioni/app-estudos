@@ -1,6 +1,15 @@
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, SmallInteger, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    Text,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from estudos.core.db import Base, CreatedAtMixin, IdMixin
@@ -11,9 +20,13 @@ class Material(IdMixin, CreatedAtMixin, Base):
 
     __tablename__ = "materials"
     __table_args__ = (
-        CheckConstraint("kind IN ('note','link','pdf','image')", name="ck_materials_kind"),
+        CheckConstraint(
+            "kind IN ('note','link','pdf','image','mindmap','exercises')", name="ck_materials_kind"
+        ),
         Index("ix_materials_user_subject", "user_id", "subject_id"),
-        CheckConstraint("origin IN ('own','post','message')", name="ck_materials_origin"),
+        CheckConstraint(
+            "origin IN ('own','post','message','ai','recording')", name="ck_materials_origin"
+        ),
         # Um material por anexo do post (posicao); salvar de novo na mesma materia nao duplica.
         Index(
             "uq_materials_post_per_subject",
@@ -67,6 +80,8 @@ class Material(IdMixin, CreatedAtMixin, Base):
     source_label: Mapped[str | None] = mapped_column(String(100))
     # Posicao do anexo no post ou na mensagem (0 a 3); a nota de um post sem anexo usa 0.
     source_position: Mapped[int | None] = mapped_column(SmallInteger)
+    # Gerado pela IA (Fase 6): o app mostra o selo "Gerado por IA".
+    ai_generated: Mapped[bool] = mapped_column(Boolean, server_default="false")
 
 
 class Flashcard(IdMixin, CreatedAtMixin, Base):
@@ -79,3 +94,4 @@ class Flashcard(IdMixin, CreatedAtMixin, Base):
     subject_id: Mapped[UUID] = mapped_column(ForeignKey("subjects.id", ondelete="CASCADE"))
     front: Mapped[str] = mapped_column(Text)
     back: Mapped[str] = mapped_column(Text)
+    ai_generated: Mapped[bool] = mapped_column(Boolean, server_default="false")

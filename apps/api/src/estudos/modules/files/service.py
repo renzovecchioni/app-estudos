@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.imagemeta import InvalidImage, strip_image_metadata
 from estudos.core.storage import Storage
+from estudos.modules.ai.models import AiMessageFile, Recording
 from estudos.modules.communities.models import Community, Message, MessageAttachment
 from estudos.modules.communities.visibility import readable_messages, visible_communities
 from estudos.modules.files.models import File
@@ -33,7 +34,8 @@ FILE_IN_USE = "Arquivo em uso"
 
 def in_use():
     """Arquivo "usado" (fora da cota de nao usados): anexo de material, foto de perfil,
-    anexo de post ou de mensagem, ou imagem de comunidade (o que foi apagado continua contando).
+    anexo de post ou de mensagem, imagem de comunidade, anexo de mensagem do Tutor ou audio de
+    gravacao (o que foi apagado continua contando).
     Tambem e o criterio para recusar um segundo uso do mesmo arquivo (409).
 
     Todo novo lugar que referencia `files.id` entra neste `or_`.
@@ -44,6 +46,8 @@ def in_use():
         select(PostAttachment.post_id).where(PostAttachment.file_id == File.id).exists(),
         select(Community.id).where(Community.image_file_id == File.id).exists(),
         select(MessageAttachment.message_id).where(MessageAttachment.file_id == File.id).exists(),
+        select(AiMessageFile.message_id).where(AiMessageFile.file_id == File.id).exists(),
+        select(Recording.id).where(Recording.audio_file_id == File.id).exists(),
     )
 
 

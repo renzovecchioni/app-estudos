@@ -2,6 +2,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -60,6 +61,8 @@ class Post(IdMixin, CreatedAtMixin, Base):
     achievement: Mapped[dict | None] = mapped_column(JSONB)
     # Texto normalizado (minusculo, sem acento) para a busca por similaridade.
     search_text: Mapped[str | None] = mapped_column(String(400))
+    # Publicado a partir de uma resposta da IA (Fase 6): o feed mostra o aviso.
+    ai_generated: Mapped[bool] = mapped_column(Boolean, server_default="false")
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

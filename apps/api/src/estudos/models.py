@@ -1,7 +1,19 @@
 """Registro de todos os modelos (usado pelo Alembic e pelos testes)."""
 
 from estudos.core.db import Base
+from estudos.core.jobs import Job
 from estudos.modules.activity.models import ActivityDay
+from estudos.modules.ai.models import (
+    AiConsent,
+    AiConversation,
+    AiGeneration,
+    AiMessage,
+    AiMessageFile,
+    AiPreference,
+    AiUsage,
+    Recording,
+    RecordingSegment,
+)
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.auth.models import RefreshToken
 from estudos.modules.communities.models import (
@@ -38,6 +50,13 @@ from estudos.modules.users.models import User
 
 __all__ = [
     "ActivityDay",
+    "AiConsent",
+    "AiConversation",
+    "AiGeneration",
+    "AiMessage",
+    "AiMessageFile",
+    "AiPreference",
+    "AiUsage",
     "Attempt",
     "Base",
     "Block",
@@ -52,6 +71,7 @@ __all__ = [
     "Flashcard",
     "Follow",
     "Invitation",
+    "Job",
     "Material",
     "Message",
     "MessageAttachment",
@@ -63,6 +83,8 @@ __all__ = [
     "PostAttachment",
     "PostSupport",
     "Question",
+    "Recording",
+    "RecordingSegment",
     "RefreshToken",
     "Report",
     "Review",

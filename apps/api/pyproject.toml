@@ -13,7 +13,13 @@ dependencies = [
     "pwdlib[argon2]>=0.2",
     "pyjwt>=2.9",
     "email-validator>=2.2",
+    "anthropic>=0.50",
+    "pypdf>=5",
 ]
+
+[project.optional-dependencies]
+# Transcricao de aulas no servidor; nao entra no ambiente padrao (modelo e dependencias pesados).
+transcription = ["faster-whisper>=1.1"]
 
 [dependency-groups]
 dev = [
