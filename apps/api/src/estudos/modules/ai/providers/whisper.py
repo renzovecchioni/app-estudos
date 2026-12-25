@@ -52,6 +52,10 @@ def duration_from_packets(packets: Iterable, *, cap_ms: int) -> int | None:
     Vale o maior entre a soma das duracoes e a distancia do primeiro ao ultimo instante: qualquer
     um dos dois pode faltar ou ser falso. Para no pacote que passa de `cap_ms` e devolve o parcial.
     `None` se nenhum pacote informa tempo.
+
+    Limite conhecido: os tempos tambem vem do arquivo. Pacotes que declaram tempos curtos medem
+    menos do que o audio decodificado. Endurecimento futuro: decodificar aos poucos, com limite, ou
+    calcular a duracao pelos dados do codec.
     """
     total = longest = 0.0
     first = last = None
@@ -109,25 +113,28 @@ class FasterWhisperTranscriber:
         return await asyncio.to_thread(self._probe, audio)
 
     def _probe(self, audio: bytes) -> int | None:
-        """Mede pelos pacotes da faixa que sera transcrita, sem decodificar: o container pode nao
-        informar a duracao (webm de navegador) ou mentir, e o modelo decodifica o arquivo inteiro
-        na memoria. A do container so vale se os pacotes nao informam tempo.
+        """Mede pelos pacotes da faixa que sera transcrita, sem decodificar: o modelo decodifica o
+        arquivo inteiro na memoria, entao a medida vem antes.
 
-        Arquivo ilegivel conta como duracao desconhecida; pacote ausente e falha do servidor.
+        A duracao que o container informa nunca serve para aceitar (quem envia pode forja-la), so
+        para recusar: acima de `PROBE_CAP_MS` ela e devolvida e estoura o limite. Pacotes ilegiveis
+        ou sem tempo dao `None`, mesmo com medida parcial. O limite conhecido da medida esta em
+        `duration_from_packets`. Sem o PyAV a falha e do servidor (`ProviderUnavailable`).
         """
         try:
             import av  # vem com o `faster-whisper`
         except ImportError:
             raise ProviderUnavailable from None
-        informed = None
+        informed = measured = None
         try:
             with av.open(io.BytesIO(audio)) as container:
                 informed = duration_from_container_info(container.duration)
                 measured = duration_from_packets(container.demux(audio=0), cap_ms=PROBE_CAP_MS)
         except Exception as exc:
             log.warning("pacotes do audio nao lidos: %s", type(exc).__name__)
-            return informed
-        return measured or informed
+        if informed is not None and informed > PROBE_CAP_MS:
+            return max(informed, measured or 0)
+        return measured
 
     async def transcribe(
         self, audio: bytes, *, language: str, limit_ms: int | None = None

@@ -848,7 +848,12 @@ def _fake_av(monkeypatch, *, duration=None, packets=(), error=None):
     [
         (None, [pkt(0, 1000), pkt(1000, 1000)], 2000),  # webm do navegador
         (1_000_000, [pkt(0, 9000)], 9000),  # o container mente: valem os pacotes
-        (3_000_000, [], 3000),  # pacotes sem tempo: resta o container
+        (3_000_000, [], None),  # sem medida, a palavra do container não basta
+        (60_000_000, [pkt(), pkt()], None),  # pacotes sem tempo
+        (60_000_000, [pkt(0, 0.4)], None),  # a medida arredonda para zero
+        (60_000_000, [pkt(0, 9000)], 9000),  # o container não aumenta uma medida aceitável
+        (7_800_000_000, [pkt(0, 9000)], 130 * MINUTE),  # mas serve para recusar
+        (7_800_000_000, [], 130 * MINUTE),
         (None, [], None),
         (None, [pkt(None, 200 * MINUTE)], 200 * MINUTE),
     ],
@@ -858,13 +863,35 @@ async def test_probe_measures_by_packets_without_decoding(monkeypatch, duration,
     assert await _adapter().probe_duration_ms(b"audio") == expected
 
 
-@pytest.mark.parametrize(("duration", "expected"), [(None, None), (2_000_000, 2000)])
-async def test_probe_with_broken_packets_falls_back_to_the_container(
-    monkeypatch, caplog, duration, expected
+@pytest.mark.parametrize(
+    ("duration", "packets", "expected"),
+    [
+        (None, [pkt(0, 5)], None),
+        (2_000_000, [pkt(0, 5)], None),
+        (60_000_000, [pkt(0, 110 * MINUTE)], None),  # parcial longa, erro, container curto
+        (None, [pkt(0, 110 * MINUTE)], None),
+        (7_800_000_000, [pkt(0, 5)], 130 * MINUTE),  # o container só serve para recusar
+    ],
+)
+async def test_probe_with_broken_packets_never_accepts_the_container(
+    monkeypatch, caplog, duration, packets, expected
 ):
-    _fake_av(monkeypatch, duration=duration, packets=[pkt(0, 5)], error=ValueError("segredo"))
+    _fake_av(monkeypatch, duration=duration, packets=packets, error=ValueError("segredo"))
     assert await _adapter().probe_duration_ms(b"audio") == expected
     assert "segredo" not in caplog.text
+
+
+async def test_broken_audio_with_a_short_header_is_never_transcribed(
+    client, ana, fake, monkeypatch
+):
+    """Do arquivo forjado ao desfecho: o adaptador real mede e o modelo não chega a rodar."""
+    packets = [pkt(0, 110 * MINUTE)]
+    _fake_av(monkeypatch, duration=60_000_000, packets=packets, error=ValueError())
+    monkeypatch.setattr(fake, "probe_duration_ms", lambda _: _adapter().probe_duration_ms(b"audio"))
+    rid = await _uploaded(client, ana, duration_ms=MINUTE)
+    await _work()
+    assert fake.calls == 0
+    await _assert_failed(client, ana, rid, "duration_unknown")
 
 
 async def test_probe_of_an_unreadable_file_is_unknown(monkeypatch, caplog):
