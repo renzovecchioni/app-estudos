@@ -15,8 +15,10 @@ from estudos.core.config import get_settings
 from estudos.core.db import SessionLocal
 from estudos.core.jobs import Job
 from estudos.core.ratelimit import reset_all
-from estudos.modules.ai import handlers, recordings, summarize
+from estudos.modules.ai import handlers, quota, recordings, summarize
+from estudos.modules.ai import recording_schemas as rs
 from estudos.modules.ai.generation_schemas import InvalidOutput
+from estudos.modules.ai.llm_calls import request_chars
 from estudos.modules.ai.models import (
     AiConsent,
     AiPreference,
@@ -377,6 +379,31 @@ async def test_crash_before_commit_runs_again_and_charges_once(client, ana, llm)
     assert (await _row(rid)).usage_id == main.id
 
 
+@pytest.mark.parametrize("closes", [False, True], ids=["cortada", "json-que-fecha"])
+async def test_answer_cut_by_the_output_limit_fails_without_repair(client, ana, llm, closes):
+    rid = await _transcribed(client, ana)
+    text = json.dumps(output())
+    text = text if closes else text[: len(text) // 2]
+    # O reparo só saberia fechar as chaves: sobraria um resumo "pronto" com partes faltando.
+    llm.script += [LLMResult(text, 70, 30, "m", "max_tokens"), json.dumps(output(concepts=[]))]
+    assert await _work()
+    assert llm.calls == 1
+    out = await _get(client, ana, rid)
+    assert (out["status"], out["error_code"], out["output"], out["retryable"]) == (
+        ("failed", "output_too_long", None, False)
+    )
+    assert len(await _segments()) == 3 and len(_stored(ana)) == 1
+    [usage] = await _all(AiUsage)
+    assert (usage.kind, usage.status, usage.minutes) == ("recording", "settled", 50)
+    used = await _usage(client, ana)
+    assert used["monthly_tokens"]["used"] == 100
+    assert used["monthly_recording_minutes"]["used"] == 50
+    r = await _retry(client, ana, rid)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"code": "not_retryable", "error_code": "output_too_long"}
+    assert await _count(AiUsage) == 1 and await _work(hours=1) is False
+
+
 @pytest.mark.parametrize(
     ("error", "code", "tokens"),
     [
@@ -715,7 +742,8 @@ async def test_retry_only_from_failed_and_charges_once(client, ana, llm, fake_tr
 
 
 @pytest.mark.parametrize(
-    "code", ["duration_mismatch", "duration_unknown", "no_speech", "audio_missing"]
+    "code",
+    ["duration_mismatch", "duration_unknown", "no_speech", "audio_missing", "output_too_long"],
 )
 async def test_retry_of_a_permanent_failure_is_409_and_reserves_nothing(client, ana, llm, code):
     rid = await _create(client, ana)
@@ -858,9 +886,51 @@ async def test_recording_summary_can_feed_generation_as_source(client, ana, llm)
     assert "Força é massa vezes aceleração." in sent and "[?] ruído ao fundo" in sent
 
 
-def test_reservation_estimate_covers_the_longest_transcript_sent():
-    chars = math.ceil(120 * recordings._CHARS_PER_MINUTE)
-    assert chars >= summarize.MAX_TRANSCRIPT_CHARS
+def _longest_answer() -> str:
+    """A maior resposta que obedece aos limites pedidos no prompt."""
+    refs = [9999] * rs.ASKED_REFS
+    text = item("x" * rs.ASKED_ITEM_CHARS, refs, needs_review=False)
+    answer = {
+        "summary": item("x" * rs.ASKED_SUMMARY_CHARS, refs),
+        **{name: [text] * rs.ASKED_ITEMS for name in LISTS},
+        "flashcards": [card("x" * rs.ASKED_FRONT_CHARS, "x" * rs.ASKED_BACK_CHARS, refs)]
+        * rs.ASKED_FLASHCARDS,
+    }
+    return json.dumps(answer)
+
+
+def test_longest_answer_the_prompt_allows_fits_the_output_budget():
+    request, _ = _request([_segment(0)])
+    for limit in (
+        f"summary, no máximo {rs.ASKED_SUMMARY_CHARS} caracteres",
+        f"text dos demais itens, no máximo {rs.ASKED_ITEM_CHARS} caracteres",
+        f"front, no máximo {rs.ASKED_FRONT_CHARS}; back, no máximo {rs.ASKED_BACK_CHARS}",
+        f"refs, no máximo {rs.ASKED_REFS} índices",
+        f"no máximo {rs.ASKED_ITEMS} itens por lista e {rs.ASKED_FLASHCARDS} flashcards",
+    ):
+        assert limit in request.system
+    answer = _longest_answer()
+    # 3 caracteres por token, com 25% de folga; o raciocínio do modelo tem folga à parte.
+    assert math.ceil(len(answer) / 3) * 1.25 <= request.max_tokens
+    # O pedido nunca passa do que a validação aceita.
+    parsed = summarize.parse_summary(answer, [_segment(9999)])
+    assert len(parsed["concepts"]) == rs.ASKED_ITEMS
+    assert len(parsed["flashcards"]) == rs.ASKED_FLASHCARDS
+
+
+def test_reservation_covers_the_largest_request():
+    """A reserva feita no envio, antes da transcrição, cobre o maior pedido que o resumo monta."""
+    notes = [{"t_ms": 7_199_000, "text": "n" * 500}] * 200
+    segments = [_segment(i, "x" * 60, low=True) for i in range(5000)]
+    assert len(summarize.fit_segments(segments)) < len(segments)
+    prefs = AiPreference(
+        styles=["concise", "deep", "proofs", "examples", "visual", "commented"],
+        education_level="superior",
+        notes="p" * 300,
+    )
+    request, _ = _request(segments, notes, prefs, title="t" * 120)
+    needed = quota.estimate_tokens(request_chars(request), request)
+    assert recordings._estimate(120, notes) >= needed
 
 
 async def test_saved_rows_use_named_constraints(client, ana, llm):

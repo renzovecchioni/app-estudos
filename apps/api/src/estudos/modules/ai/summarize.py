@@ -50,9 +50,14 @@ from estudos.modules.ai.prompts import (
     wrap_material,
 )
 from estudos.modules.ai.providers.base import LLMProvider, LLMRequest, ProviderUnavailable
-from estudos.modules.ai.recording_schemas import MAX_FLASHCARDS, MAX_ITEMS, LessonOutput, Part
-from estudos.modules.ai.recordings import (
+from estudos.modules.ai.recording_schemas import (
+    MAX_FLASHCARDS,
+    MAX_ITEMS,
     SUMMARY_MAX_TOKENS,
+    LessonOutput,
+    Part,
+)
+from estudos.modules.ai.recordings import (
     USAGE_REF,
     close_reservation,
     find_locked,

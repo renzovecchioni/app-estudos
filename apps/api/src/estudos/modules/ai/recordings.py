@@ -26,6 +26,7 @@ from estudos.modules.ai import policy, quota
 from estudos.modules.ai.consent import CONSENT_VERSION
 from estudos.modules.ai.models import AiUsage, Recording, RecordingSegment
 from estudos.modules.ai.providers.base import LLMRequest
+from estudos.modules.ai.recording_schemas import SUMMARY_MAX_TOKENS
 from estudos.modules.ai.schemas import (
     RecordingIn,
     RecordingNote,
@@ -50,8 +51,7 @@ LANGUAGE = "pt"
 # Estimativa do resumo, feita antes de existir transcrição: fala rápida dá cerca de mil caracteres
 # por minuto. A duração tem teto, então a estimativa também tem.
 _CHARS_PER_MINUTE = 1000
-_PROMPT_CHARS = 6000  # instruções e contexto
-SUMMARY_MAX_TOKENS = 4000
+_PROMPT_CHARS = 11_000  # instruções, preferências e as marcas de até 200 notas
 
 
 def _not_found() -> HTTPException:

@@ -84,6 +84,9 @@ async def call(
     charge.usage = ProviderUsage(result.input_tokens, result.output_tokens, result.model)
     if result.stop_reason == "refusal":
         raise Stop("refused")
+    if result.stop_reason == "max_tokens":
+        # Cortada no meio: o reparo só fecharia as chaves, e o que falta sumiria sem aviso.
+        raise Stop("output_too_long")
     if not result.text.strip():
         raise Stop("provider_error")
     return result.text

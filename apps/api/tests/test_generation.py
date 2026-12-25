@@ -559,8 +559,16 @@ async def test_deleted_or_foreign_generation_in_payload_fails_without_provider_c
         (RuntimeError("segredo do aluno"), "provider_error", "released", 0),
         (ProviderRefused(usage=ProviderUsage(30, 4, "m")), "refused", "failed", 34),
         (LLMResult(" ", 30, 4, "m", "end_turn"), "provider_error", "failed", 34),
+        # Cortada no limite de tamanho: nem o JSON que por acaso fecha é aceito.
+        (LLMResult('{"title": "A', 30, 4, "m", "max_tokens"), "output_too_long", "failed", 34),
+        (
+            LLMResult(json.dumps(DOCUMENT), 30, 4, "m", "max_tokens"),
+            "output_too_long",
+            "failed",
+            34,
+        ),
     ],
-    ids=["erro", "timeout", "indisponivel", "defeito", "recusa", "vazio"],
+    ids=["erro", "timeout", "indisponivel", "defeito", "recusa", "vazio", "cortada", "cortada-ok"],
 )
 async def test_provider_error_marks_failed_and_releases(
     client, aluna, llm, error, code, status, tokens, caplog
@@ -571,6 +579,7 @@ async def test_provider_error_marks_failed_and_releases(
 
     out = await _get(client, aluna, generation_id)
     assert (out["status"], out["error_code"], out["result"]) == ("failed", code, None)
+    assert llm.calls == 1  # nada disso se resolve com o reparo do JSON
     [usage] = await _rows(AiUsage)
     assert usage.status == status
     used = await _usage(client, aluna)

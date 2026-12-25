@@ -27,6 +27,18 @@ MAX_ITEM_CHARS = 800
 MAX_ITEMS = 20
 MAX_FLASHCARDS = MAX_COUNT["flashcards"]
 
+# O que o prompt pede ao modelo: menos que os tetos acima, que são só segurança. A maior resposta
+# que obedece a isto tem cerca de 15 mil caracteres com o JSON, uns 5 mil tokens (3 por token), e
+# precisa caber com folga em `SUMMARY_MAX_TOKENS`: resposta cortada é falha.
+ASKED_SUMMARY_CHARS = 800
+ASKED_ITEMS = 6
+ASKED_ITEM_CHARS = 250
+ASKED_REFS = 5
+ASKED_FLASHCARDS = 10
+ASKED_FRONT_CHARS = 120
+ASKED_BACK_CHARS = 250
+SUMMARY_MAX_TOKENS = 7000
+
 
 class _Evidence(BaseModel):
     refs: list[int]

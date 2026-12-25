@@ -34,8 +34,14 @@ GENERATION_KINDS = "('summary','flashcards','mindmap','exercises','simulado','gu
 GENERATION_STATUSES = "('queued','running','ready','failed','saved','cancelled')"
 RECORDING_STATUSES = "('created','queued','transcribing','summarizing','ready','failed')"
 RETENTION_DAYS = "(7,30,90)"
-# Falhas do proprio audio: tentar de novo daria no mesmo e cobraria os minutos outra vez.
-PERMANENT_FAILURES = ("duration_mismatch", "duration_unknown", "no_speech", "audio_missing")
+# Falhas que se repetem com a mesma aula: tentar de novo daria no mesmo e cobraria outra vez.
+PERMANENT_FAILURES = (
+    "duration_mismatch",
+    "duration_unknown",
+    "no_speech",
+    "audio_missing",
+    "output_too_long",
+)
 SAVES_PK = "pk_recording_saves"
 
 

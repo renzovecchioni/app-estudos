@@ -15,6 +15,8 @@ import unicodedata
 from collections.abc import Sequence
 from typing import Protocol
 
+from estudos.modules.ai import recording_schemas as asked
+
 PROMPT_VERSION = "2026-12-a"
 MAX_LABEL_CHARS = 80
 HINT_LEVELS = (1, 2, 3)
@@ -406,8 +408,13 @@ def recording_system(preferences: _Preferences | None = None) -> str:
         "item vem só das anotações do aluno, use refs vazio e needs_review true. needs_review é "
         "true quando o item depende de trechos marcados com [?] ou quando você tem dúvida. O "
         "resumo (summary) é um único item com o panorama da aula; flashcards têm front e back "
-        "curtos. Cada text tem no máximo 800 caracteres, front 500 e back 2000. Escreva no máximo "
-        "8 itens por lista e 15 flashcards, do mais importante ao menos importante.",
+        "curtos.",
+        "Limites, para a resposta não ser cortada: text do summary, no máximo "
+        f"{asked.ASKED_SUMMARY_CHARS} caracteres; text dos demais itens, no máximo "
+        f"{asked.ASKED_ITEM_CHARS} caracteres; front, no máximo {asked.ASKED_FRONT_CHARS}; back, "
+        f"no máximo {asked.ASKED_BACK_CHARS}; refs, no máximo {asked.ASKED_REFS} índices por item; "
+        f"no máximo {asked.ASKED_ITEMS} itens por lista e {asked.ASKED_FLASHCARDS} flashcards. "
+        "Escolha o mais importante e deixe o resto de fora.",
         _JSON_ONLY,
         f"Esquema do JSON:\n{_RECORDING_SCHEMA}",
         _preferences_block(preferences),

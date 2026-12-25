@@ -263,8 +263,8 @@ class GenerationOut(BaseModel):
     subject_id: UUID
     topic_id: UUID | None
     count: int | None
-    # Só em `failed`: refused, provider_error, timeout, unavailable, invalid_output, busy,
-    # source_missing, source_unreadable, consent_required ou internal_error.
+    # Só em `failed`: refused, provider_error, timeout, unavailable, invalid_output,
+    # output_too_long, busy, source_missing, source_unreadable, consent_required ou internal_error.
     error_code: str | None
     sources_used: list[str]
     saved_material_ids: list[UUID]
