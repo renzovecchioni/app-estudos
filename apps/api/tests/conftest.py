@@ -12,6 +12,9 @@ assert_safe_test_database(os.environ["DATABASE_URL"])
 os.environ.setdefault("JWT_SECRET", "segredo-somente-para-testes-0123456789")
 # Uploads dos testes nunca vao para o `.storage/` de desenvolvimento.
 os.environ["STORAGE_LOCAL_DIR"] = tempfile.mkdtemp(prefix="estudos-test-storage-")
+# Nenhum teste chama a IA de verdade, mesmo que o `.env` de quem roda a suite tenha uma chave.
+os.environ["AI_PROVIDER"] = "anthropic"
+os.environ["ANTHROPIC_API_KEY"] = ""
 
 import pytest  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
@@ -21,8 +24,11 @@ from estudos import models  # noqa: E402
 from estudos.core.db import Base, SessionLocal, engine  # noqa: E402
 from estudos.core.ratelimit import reset_all  # noqa: E402
 from estudos.main import create_app  # noqa: E402
+from estudos.modules.ai.deps import get_llm, get_transcriber  # noqa: E402
+from estudos.modules.ai.providers.base import TranscriptResult, TranscriptSegment  # noqa: E402
 from estudos.modules.questions.models import Question  # noqa: E402
 from estudos.modules.subjects.models import Subject, Topic  # noqa: E402
+from tests.ai_fakes import FakeLLM, FakeTranscriber  # noqa: E402
 
 assert models.Base is Base
 
@@ -55,10 +61,33 @@ def _reset_rate_limits():
 
 
 @pytest.fixture
-async def client():
-    app = create_app()
+def app():
+    return create_app()
+
+
+@pytest.fixture
+async def client(app):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
+
+
+@pytest.fixture
+def fake_llm(app):
+    """Troca o LLM do `client`; o teste escreve as respostas em `fake_llm.script`."""
+    fake = FakeLLM([])
+    app.dependency_overrides[get_llm] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_llm, None)
+
+
+@pytest.fixture
+def fake_transcriber(app):
+    """Troca o transcritor do `client`; o teste muda o resultado em `fake_transcriber.result`."""
+    segment = TranscriptSegment(0, 1000, "Trecho de teste", avg_logprob=-0.1, no_speech_prob=0.0)
+    fake = FakeTranscriber(TranscriptResult([segment], duration_ms=1000, language="pt"))
+    app.dependency_overrides[get_transcriber] = lambda: fake
+    yield fake
+    app.dependency_overrides.pop(get_transcriber, None)
 
 
 async def register(client: AsyncClient, email: str = "ana@example.com") -> dict:
