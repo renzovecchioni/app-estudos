@@ -1,10 +1,12 @@
 """Tutor: conversas privadas do usuário e o envio de uma mensagem ao modelo.
 
 `send_message` segue sempre esta ordem:
-1. valida, lê os anexos, monta o contexto e o pedido (só leitura, sem trava);
-2. `quota.reserve`, que faz commit e devolve a conexão ao pool;
-3. chama o provedor, sem transação, conexão nem trava;
-4. em uma transação nova, trava a conversa e os arquivos, grava as duas mensagens, os vínculos
+1. valida no banco e encerra a transação;
+2. lê os anexos e extrai os PDFs, sem conexão (`_read_sources`);
+3. em outra transação, confere tudo de novo e monta o contexto e o pedido;
+4. `quota.reserve`, que faz commit e devolve a conexão ao pool;
+5. chama o provedor, sem transação, conexão nem trava;
+6. em uma transação nova, trava a conversa e os arquivos, grava as duas mensagens, os vínculos
    de anexo e o acerto da cota.
 
 Ordem das travas (envio e exclusão): conversa, arquivos por id, uso de IA.
@@ -21,7 +23,6 @@ import logging
 import re
 from collections.abc import Sequence
 from datetime import timedelta
-from functools import partial
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -32,9 +33,12 @@ from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.storage import Storage
 from estudos.modules.ai import consent, preferences, quota
 from estudos.modules.ai.attachments import (
+    AttachmentError,
     LoadedAttachments,
-    load_attachments,
+    attachment_http,
+    check_attachments,
     material_pdf_text,
+    read_attachments,
 )
 from estudos.modules.ai.context import TRUNCATION_NOTE, ContextBundle, build_context
 from estudos.modules.ai.deps import provider_errors_to_http
@@ -442,6 +446,59 @@ async def _save_exchange(
     return _message_out(question, files), _message_out(reply, [])
 
 
+async def _open_conversation(
+    session: AsyncSession, user_id: UUID, conversation_id: UUID
+) -> AiConversation:
+    """A conversa, se ainda cabe uma pergunta com a resposta (404 e 409)."""
+    conversation = await _get_conversation(session, user_id, conversation_id)
+    if conversation is None:
+        raise _not_found()
+    if conversation.message_count + 2 > MAX_MESSAGES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Esta conversa chegou ao limite de {MAX_MESSAGES} mensagens. Comece uma nova.",
+        )
+    return conversation
+
+
+async def _read_sources(
+    session: AsyncSession, storage: Storage, user: User, body: MessageIn
+) -> tuple[LoadedAttachments, dict[UUID, str | None]]:
+    """Anexos lidos e o texto dos PDFs de material, por arquivo.
+
+    Valida no banco, encerra a transação e só então lê: a conexão fica no pool enquanto um PDF
+    espera a vez ou é extraído. A sessão volta vazia, então o chamador relê tudo o que usar.
+    """
+    files = await check_attachments(session, user, body.file_ids, lock=False)
+    material_files: list[File] = []
+
+    async def collect(file: File) -> None:
+        material_files.append(file)
+
+    # O próprio contexto valida os materiais (404, 422) e diz de quais PDFs precisa do texto.
+    await build_context(
+        session,
+        user,
+        subject_id=None,
+        topic_id=None,
+        question_id=None,
+        material_ids=body.material_ids,
+        reveal_official_solution=False,
+        use_history=False,
+        preferences=None,
+        pdf_text=collect,
+    )
+    await session.commit()
+    session.expunge_all()  # senão `session.get` devolveria as linhas antigas, sem consultar
+
+    loaded = await read_attachments(storage, files)
+    try:
+        texts = {f.id: await material_pdf_text(session, storage, f) for f in material_files}
+    except AttachmentError as exc:  # só `busy`: responder sem o material enganaria o aluno
+        raise attachment_http(exc) from None
+    return loaded, texts
+
+
 async def send_message(
     session: AsyncSession,
     storage: Storage,
@@ -450,17 +507,23 @@ async def send_message(
     conversation_id: UUID,
     body: MessageIn,
 ) -> SentMessageOut:
-    conversation = await _get_conversation(session, user.id, conversation_id)
-    if conversation is None:
-        raise _not_found()
-    if conversation.message_count + 2 > MAX_MESSAGES:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Esta conversa chegou ao limite de {MAX_MESSAGES} mensagens. Comece uma nova.",
-        )
+    conversation = await _open_conversation(session, user.id, conversation_id)
+    user_id = user.id
+    if body.file_ids or body.material_ids:
+        loaded, pdf_texts = await _read_sources(session, storage, user, body)
+        # A leitura pode ter levado segundos: nada do que foi lido antes decide o que vem agora.
+        user = await session.get(User, user_id)
+        if user is None:
+            raise _not_found()
+        await consent.require_consent(user, session)
+        conversation = await _open_conversation(session, user_id, conversation_id)
+        await check_attachments(session, user, body.file_ids, lock=False)
+    else:
+        loaded, pdf_texts = LoadedAttachments([], None, False, []), {}
 
-    # Sem trava: ler um PDF pode levar segundos. `_lock_free_files` reconfere na gravação.
-    loaded = await load_attachments(session, storage, user, body.file_ids, lock=False)
+    async def pdf_text(file: File) -> str | None:
+        return pdf_texts.get(file.id)
+
     reveal = body.mode in _REVEAL_MODES and await _is_catalog_question(
         session, conversation.question_id
     )
@@ -475,7 +538,7 @@ async def send_message(
         reveal_official_solution=reveal,
         use_history=consent.effective_use_history(user, await consent.get_row(session, user.id)),
         preferences=prefs,
-        pdf_text=partial(material_pdf_text, session, storage),
+        pdf_text=pdf_text,
     )
     request = LLMRequest(
         task=TASK,
@@ -490,7 +553,7 @@ async def send_message(
     chars = len(request.system) + sum(
         len(block.text or "") for message in request.messages for block in message.blocks
     )
-    user_id, file_ids = user.id, [file.id for file in loaded.files]
+    file_ids = [file.id for file in loaded.files]
     reservation = await quota.reserve(
         session,
         user,

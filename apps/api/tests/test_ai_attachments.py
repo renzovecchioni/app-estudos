@@ -400,6 +400,7 @@ def test_extract_30_pages_is_accepted():
 
 def test_attachment_error_codes_have_fixed_messages():
     assert set(attachments.ATTACHMENT_MESSAGES) == {
+        "busy",
         "encrypted",
         "empty",
         "no_text",
@@ -643,3 +644,48 @@ async def test_real_threads_stay_bounded_even_when_waiting_coroutines_are_cancel
     release.set()
     assert await asyncio.gather(*later) == [("ok", False)] * 3
     assert state["max"] <= attachments.PDF_MAX_CONCURRENT
+
+
+async def test_extraction_queue_is_bounded_and_counts_real_threads(monkeypatch):
+    """Acima de `PDF_MAX_PENDING` (rodando + na fila) o pedido e recusado sem entrar na fila. A
+    vaga de um pedido cancelado so volta quando a thread dele termina."""
+    release = threading.Event()
+
+    def blocking(data):
+        release.wait(10)
+        return "ok", False
+
+    monkeypatch.setattr(attachments, "extract_pdf_text", blocking)
+    monkeypatch.setattr(attachments, "PDF_MAX_PENDING", 3)
+    tasks = [asyncio.create_task(attachments._extract(b"x")) for _ in range(3)]
+    try:
+        await asyncio.sleep(0.1)  # duas rodando, uma na fila
+        for _ in range(2):
+            with pytest.raises(AttachmentError) as exc:
+                await attachments._extract(b"x")
+            assert exc.value.code == "busy"
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        # A da fila saiu; as duas threads continuam presas: cabe so mais uma.
+        waiting = asyncio.create_task(attachments._extract(b"x"))
+        await asyncio.sleep(0)
+        with pytest.raises(AttachmentError):
+            await attachments._extract(b"x")
+    finally:
+        release.set()
+    assert await waiting == ("ok", False)
+    assert await attachments._extract(b"x") == ("ok", False)
+
+
+async def test_busy_is_503_for_an_attachment_and_not_silent_for_a_material(monkeypatch):
+    owner = await make_user()
+    file_id = await make_file(owner, make_pdf(["ola"]), "application/pdf")
+    monkeypatch.setattr(attachments, "PDF_MAX_PENDING", 0)
+    async with SessionLocal() as s:
+        user, file = await s.get(User, owner), await s.get(File, file_id)
+        with pytest.raises(HTTPException) as exc:
+            await load_attachments(s, get_storage(), user, [file_id], lock=False)
+        assert exc.value.status_code == 503 and int(exc.value.headers["Retry-After"]) >= 1
+        with pytest.raises(AttachmentError):
+            await material_pdf_text(s, get_storage(), file)

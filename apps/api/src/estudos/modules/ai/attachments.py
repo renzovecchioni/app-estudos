@@ -10,7 +10,11 @@ Limites conhecidos da leitura de PDF (o pypdf é Python puro e disputa o GIL):
   recusados em ~2 s), então o total fica em torno de prazo + uma página.
 - Não há isolamento por processo nem `rlimit` de memória, por decisão. Se o app abrir ao público,
   revisitar com a extração em processo isolado.
-- No máximo `PDF_MAX_CONCURRENT` extrações ao mesmo tempo, em threads de um executor dedicado.
+- No máximo `PDF_MAX_CONCURRENT` extrações ao mesmo tempo, em threads de um executor dedicado, e
+  `PDF_MAX_PENDING` contando as que esperam: acima disso o pedido é recusado (`busy`, 503).
+
+Ler e extrair pode levar segundos: quem está em uma rota usa `check_attachments`, encerra a
+transação e só então chama `read_attachments`, para não prender uma conexão do pool.
 """
 
 import asyncio
@@ -58,6 +62,9 @@ MAX_PDF_CHARS = 20_000
 PDF_TIME_BUDGET_SECONDS = 10.0
 # Extracoes simultaneas por processo: PDFs hostis nao ocupam as threads do executor padrao.
 PDF_MAX_CONCURRENT = 2
+# Extracoes rodando + na fila, por processo. Acima disto a nova e recusada em vez de esperar.
+PDF_MAX_PENDING = 8
+BUSY_RETRY_AFTER_SECONDS = 5
 _clock = time.monotonic  # trocavel nos testes
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 PDF_MIME = "application/pdf"
@@ -73,11 +80,13 @@ ATTACHMENT_MESSAGES = {
     "no_text": "O PDF não tem texto selecionável (talvez seja um documento escaneado).",
     "too_many_pages": f"O PDF tem mais de {MAX_PDF_PAGES} páginas.",
     "unreadable": "Não foi possível ler o PDF. O arquivo pode estar corrompido.",
+    "busy": "Há muitos PDFs sendo lidos agora. Tente novamente em alguns instantes.",
 }
 
 
 class AttachmentError(Exception):
-    """PDF que nao serve de anexo; `code` esta em `ATTACHMENT_MESSAGES`."""
+    """PDF que nao serve de anexo, ou fila de leitura cheia (`busy`, passageiro). `code` esta em
+    `ATTACHMENT_MESSAGES`."""
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -183,15 +192,42 @@ def extract_pdf_text(data: bytes) -> tuple[str, bool]:
 _executor = ThreadPoolExecutor(max_workers=PDF_MAX_CONCURRENT, thread_name_prefix="pdf-extract")
 
 
+_pending = 0
+_pending_lock = threading.Lock()
+
+
+def _release_slot(_future: object) -> None:
+    global _pending
+    with _pending_lock:
+        _pending -= 1
+
+
 async def _extract(data: bytes) -> tuple[str, bool]:
-    # Esperar a vez na fila do executor nao e erro.
-    return await asyncio.get_running_loop().run_in_executor(_executor, extract_pdf_text, data)
+    """Extrai em uma thread; `AttachmentError("busy")`, sem enfileirar, se a fila esta cheia.
+
+    A vaga acompanha o trabalho no executor, nao a corrotina: um pedido cancelado so a devolve
+    quando a thread termina (ou na hora, se ainda estava na fila).
+    """
+    global _pending
+    with _pending_lock:
+        if _pending >= PDF_MAX_PENDING:
+            raise AttachmentError("busy")
+        _pending += 1
+    try:
+        future = _executor.submit(extract_pdf_text, data)
+    except BaseException:
+        _release_slot(None)
+        raise
+    future.add_done_callback(_release_slot)
+    return await asyncio.wrap_future(future)
 
 
 async def material_pdf_text(session: AsyncSession, storage: Storage, file: File) -> str | None:
     """Texto de um PDF da biblioteca para o `build_context(pdf_text=...)` (use com
-    `functools.partial(material_pdf_text, session, storage)`). Devolve `None` em QUALQUER falha
-    (cifrado, escaneado, longo demais, corrompido, sem os bytes): o PDF so nao entra no contexto.
+    `functools.partial(material_pdf_text, session, storage)`). Devolve `None` se o PDF nao serve
+    (cifrado, escaneado, longo demais, corrompido, sem os bytes): ele so nao entra no contexto.
+    Fila cheia nao e defeito do PDF: levanta `AttachmentError("busy")` para o chamador tentar
+    depois (`attachment_http` o traduz para 503), em vez de responder sem o material.
     O chamador ja garantiu que o arquivo e do usuario; `session` fica na assinatura para o
     mesmo formato dos demais carregadores."""
     if file.mime != PDF_MIME:
@@ -202,6 +238,8 @@ async def material_pdf_text(session: AsyncSession, storage: Storage, file: File)
             return None
         text, _truncated = await _extract(data)
     except AttachmentError as exc:
+        if exc.code == "busy":
+            raise
         log.info("pdf da biblioteca fora do contexto: file=%s code=%s", file.id, exc.code)
         return None
     except Exception:
@@ -215,8 +253,15 @@ def _unprocessable(detail: str | dict) -> HTTPException:
     return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
 
 
-def _attachment_http(exc: AttachmentError) -> HTTPException:
-    return _unprocessable({"code": exc.code, "message": ATTACHMENT_MESSAGES[exc.code]})
+def attachment_http(exc: AttachmentError) -> HTTPException:
+    detail = {"code": exc.code, "message": ATTACHMENT_MESSAGES[exc.code]}
+    if exc.code == "busy":
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail,
+            headers={"Retry-After": str(BUSY_RETRY_AFTER_SECONDS)},
+        )
+    return _unprocessable(detail)
 
 
 async def _read(storage: Storage, record: File) -> bytes:
@@ -227,16 +272,11 @@ async def _read(storage: Storage, record: File) -> bytes:
         raise HTTPException(status.HTTP_404_NOT_FOUND, FILE_NOT_FOUND) from None
 
 
-async def load_attachments(
-    session: AsyncSession,
-    storage: Storage,
-    user: User,
-    file_ids: Sequence[UUID],
-    *,
-    lock: bool,
-) -> LoadedAttachments:
-    """Valida e le os anexos. 404 (alheio ou inexistente), 409 (ja usado), 422 (tipo, tamanho,
-    quantidade ou PDF invalido).
+async def check_attachments(
+    session: AsyncSession, user: User, file_ids: Sequence[UUID], *, lock: bool
+) -> list[File]:
+    """So as checagens no banco, sem ler os bytes. Devolve os arquivos na ordem recebida. 404
+    (alheio ou inexistente), 409 (ja usado), 422 (tipo, tamanho ou quantidade).
 
     Com `lock=True` cada arquivo e travado (`FOR UPDATE`) ANTES de conferir `in_use`, e a trava
     dura ate o fim da transacao de quem chamou: so assim dois envios simultaneos do mesmo arquivo
@@ -264,9 +304,14 @@ async def load_attachments(
         raise _unprocessable(TOO_MANY)
     if any(f.size_bytes > MAX_IMAGE_BYTES for f in image_files):
         raise _unprocessable(IMAGE_TOO_BIG)
+    return files
 
+
+async def read_attachments(storage: Storage, files: Sequence[File]) -> LoadedAttachments:
+    """Le os bytes e extrai o PDF dos arquivos de `check_attachments`. Nao usa o banco. 404
+    (bytes ausentes), 422 (PDF invalido), 503 (fila de leitura cheia)."""
     images: list[LLMBlock] = []
-    for record in image_files:
+    for record in (f for f in files if f.mime in IMAGE_MIMES):
         data = await _read(storage, record)
         if len(data) > MAX_IMAGE_BYTES:  # o tamanho gravado nao bate com os bytes
             raise _unprocessable(IMAGE_TOO_BIG)
@@ -274,12 +319,27 @@ async def load_attachments(
 
     pdf_text: str | None = None
     pdf_truncated = False
-    for record in pdf_files:
+    for record in (f for f in files if f.mime == PDF_MIME):
         data = await _read(storage, record)
         try:
             if len(data) > MAX_PDF_BYTES:
                 raise AttachmentError("unreadable")
             pdf_text, pdf_truncated = await _extract(data)
         except AttachmentError as exc:
-            raise _attachment_http(exc) from None
-    return LoadedAttachments(images, pdf_text, pdf_truncated, files)
+            raise attachment_http(exc) from None
+    return LoadedAttachments(images, pdf_text, pdf_truncated, list(files))
+
+
+async def load_attachments(
+    session: AsyncSession,
+    storage: Storage,
+    user: User,
+    file_ids: Sequence[UUID],
+    *,
+    lock: bool,
+) -> LoadedAttachments:
+    """`check_attachments` + `read_attachments` na mesma transacao. Segura a conexao (e, com
+    `lock=True`, as travas) durante a leitura: rotas usam as duas etapas em separado."""
+    return await read_attachments(
+        storage, await check_attachments(session, user, file_ids, lock=lock)
+    )

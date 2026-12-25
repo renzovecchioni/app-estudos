@@ -1,6 +1,7 @@
 """Tutor: conversas, modos, dicas, anexos, cota, isolamento e falhas do provedor."""
 
 import asyncio
+import threading
 from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -13,6 +14,7 @@ from estudos.core.config import get_settings
 from estudos.core.db import SessionLocal
 from estudos.core.storage import get_storage
 from estudos.modules.activity.models import ActivityDay
+from estudos.modules.ai import attachments
 from estudos.modules.ai.deps import get_llm
 from estudos.modules.ai.models import AiConversation, AiMessage, AiMessageFile, AiUsage
 from estudos.modules.ai.providers.base import (
@@ -745,6 +747,114 @@ async def test_connection_is_not_held_during_provider_call(client, aluna, gated_
             assert (await call).status_code == 201
     finally:
         await small.dispose()
+
+
+class GatedExtractor:
+    """Extrator de PDF falso, preso (na thread) ate o teste abrir `release`."""
+
+    def __init__(self) -> None:
+        self.started, self.release = threading.Event(), threading.Event()
+
+    def __call__(self, data: bytes) -> tuple[str, bool]:
+        self.started.set()
+        self.release.wait(10)
+        return "TEXTO-DO-PDF", False
+
+    async def wait_started(self) -> None:
+        assert await asyncio.to_thread(self.started.wait, 10)
+
+
+@pytest.fixture
+def gated_pdf(monkeypatch):
+    gate = GatedExtractor()
+    monkeypatch.setattr(attachments, "extract_pdf_text", gate)
+    yield gate
+    gate.release.set()
+
+
+async def _pdf_body(client, tokens, source: str) -> dict:
+    """Corpo com um PDF: anexo da mensagem ou material da biblioteca."""
+    file_id = await _upload(client, tokens, make_pdf(["ola"]))
+    if source == "anexo":
+        return {"file_ids": [file_id]}
+    subject = Subject(id=uuid4(), name="Minha", owner_id=await _user_id())
+    await _add(subject)
+    material = Material(
+        id=uuid4(),
+        user_id=subject.owner_id,
+        subject_id=subject.id,
+        kind="pdf",
+        title="Apostila",
+        file_id=UUID(file_id),
+    )
+    await _add(material)
+    return {"material_ids": [str(material.id)]}
+
+
+@pytest.mark.parametrize("source", ["anexo", "material"])
+async def test_connection_is_not_held_during_pdf_extraction(
+    client, aluna, fake_llm, gated_pdf, monkeypatch, source
+):
+    """Com UMA conexao no pool, outra requisicao completa enquanto o PDF e lido."""
+    fake_llm.script.append("ok")
+    conversation_id = await _conversation(client, aluna)
+    body = await _pdf_body(client, aluna, source)
+    small = create_async_engine(
+        get_settings().database_url, pool_size=1, max_overflow=0, pool_timeout=2
+    )
+    monkeypatch.setattr(db, "SessionLocal", async_sessionmaker(small, expire_on_commit=False))
+    try:
+        async with asyncio.timeout(30):
+            call = asyncio.create_task(_post(client, aluna, conversation_id, **body))
+            try:
+                await gated_pdf.wait_started()
+                assert small.pool.checkedout() == 0
+                assert await _used(client, aluna) == 0  # completa, e nada foi reservado ainda
+                assert not call.done()
+            finally:
+                gated_pdf.release.set()
+                r = await call
+            assert r.status_code == 201
+    finally:
+        await small.dispose()
+    assert "TEXTO-DO-PDF" in _sent_text(fake_llm.requests[0])
+
+
+@pytest.mark.parametrize("source", ["anexo", "material"])
+async def test_full_extraction_queue_is_503_and_reserves_nothing(
+    client, aluna, fake_llm, monkeypatch, source
+):
+    monkeypatch.setattr(attachments, "PDF_MAX_PENDING", 0)
+    conversation_id = await _conversation(client, aluna)
+    r = await _post(client, aluna, conversation_id, **await _pdf_body(client, aluna, source))
+    assert r.status_code == 503 and 1 <= int(r.headers["Retry-After"]) <= 30
+    detail = r.json()["detail"]
+    assert detail["code"] == "busy" and "instantes" in detail["message"]
+    assert fake_llm.calls == 0 and await _usages() == [] and await _count(AiMessage) == 0
+
+
+async def test_state_is_checked_again_after_the_pdf_extraction(client, aluna, fake_llm, gated_pdf):
+    """O que mudou durante a leitura vale: aceite revogado, conversa ou arquivo apagado."""
+
+    async def during(action, expected):
+        gated_pdf.started.clear()
+        gated_pdf.release.clear()
+        conversation_id = await _conversation(client, aluna)
+        body = await _pdf_body(client, aluna, "anexo")
+        call = asyncio.create_task(_post(client, aluna, conversation_id, **body))
+        try:
+            await gated_pdf.wait_started()
+            assert (await action(conversation_id, body["file_ids"][0])).status_code == 204
+        finally:
+            gated_pdf.release.set()
+            r = await call
+        assert r.status_code == expected, r.text
+
+    headers = auth(aluna)
+    await during(lambda c, f: client.delete(f"/ai/conversations/{c}", headers=headers), 404)
+    await during(lambda c, f: client.delete(f"/files/{f}", headers=headers), 404)
+    await during(lambda c, f: client.delete("/ai/consent", headers=headers), 403)
+    assert fake_llm.calls == 0 and await _usages() == []
 
 
 async def test_double_submit_same_message_charges_each_call_once_and_never_negative(
