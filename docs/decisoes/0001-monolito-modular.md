@@ -8,7 +8,7 @@ O app vai de um ciclo de estudo individual a uma plataforma com rede, comunidade
 ## Decisão
 - Um único serviço FastAPI, dividido em módulos (`modules/<contexto>/` com `models`, `schemas`, `service`, `router`) e um núcleo em `core/`.
 - Toda regra de acesso (quem vê o quê) é aplicada no `service`, nunca só na interface. A tela esconde, o backend decide.
-- Limite de requisições em `core/ratelimit.py`: janela deslizante em memória, por IP, aplicada a login, cadastro e refresh e também a rotas de estudo, upload de arquivos e Rede (posts, comentários, denúncia, seguir, busca, resposta de questão e salvar); os baldes e limites de cada rota estão no código (`rate_limit(nome, limite, janela)`) e, para a Rede, no ADR 0008.
+- Limite de requisições em `core/ratelimit.py`: janela deslizante em memória, por IP, aplicada a login, cadastro e refresh e também a rotas de estudo, upload de arquivos e Rede (posts, comentários, denúncia, seguir, busca, resposta de questão e salvar); os baldes e limites de cada rota estão no código (`rate_limit(nome, limite, janela)`) e, para a Rede, no ADR 0008. A Fase 5 acrescentou criar comunidade, entrar, convidar, enviar mensagem e reagir (ADR 0009); o WebSocket `/ws` ainda não tem limite.
 
 ## Consequências
 - Um único deploy e um único banco. Se um contexto precisar escalar sozinho, extrai-se depois.
