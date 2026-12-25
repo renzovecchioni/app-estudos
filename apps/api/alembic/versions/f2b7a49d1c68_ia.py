@@ -51,6 +51,7 @@ def upgrade() -> None:
     sa.PrimaryKeyConstraint('id')
     )
     op.create_index('ix_jobs_claim', 'jobs', ['status', 'run_after'], unique=False)
+    op.create_index('ix_jobs_user_status', 'jobs', ['user_id', 'status'], unique=False)
 
     op.create_table('ai_consents',
     sa.Column('user_id', sa.Uuid(), nullable=False),
@@ -257,5 +258,6 @@ def downgrade() -> None:
     op.drop_table('ai_usage')
     op.drop_table('ai_preferences')
     op.drop_table('ai_consents')
+    op.drop_index('ix_jobs_user_status', table_name='jobs')
     op.drop_index('ix_jobs_claim', table_name='jobs')
     op.drop_table('jobs')

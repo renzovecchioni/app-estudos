@@ -377,6 +377,10 @@ async def test_jobs_claim_index_exists():
     assert (await _indexes("jobs"))["ix_jobs_claim"] == ["status", "run_after"]
 
 
+async def test_jobs_user_status_index_exists():
+    assert (await _indexes("jobs"))["ix_jobs_user_status"] == ["user_id", "status"]
+
+
 async def test_recording_segments_pk_is_recording_and_idx(ana, catalog):
     uid = await _user_id()
     recording = _recording(uid, catalog["subject_id"])
