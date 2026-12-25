@@ -58,6 +58,8 @@ export type Draft = {
   topicId: string | null;
   question: QuestionDraft;
   achievementType: AchievementType;
+  /** Comunidade pública do selo (opcional); a audiência do post não muda. */
+  communityId: string | null;
 };
 
 export const emptyQuestion = (): QuestionDraft => ({
@@ -159,6 +161,7 @@ export function buildPost(draft: Draft, attachments: AttachmentItem[]): PostIn {
   const body = kind === "question" || kind === "achievement" ? undefined : clean(draft.body);
   if (title) post.title = title;
   if (body) post.body = body;
+  if (draft.communityId) post.community_id = draft.communityId;
   if (draft.subjectId) {
     post.subject_id = draft.subjectId;
     if (draft.topicId) post.topic_id = draft.topicId;
@@ -183,9 +186,16 @@ export function buildPost(draft: Draft, attachments: AttachmentItem[]): PostIn {
  * Mensagem para quem tentou publicar. 403 e 429 mostram o texto do servidor (sem acento, como
  * decidido); 422/404/409 são traduzidos aqui, porque o texto cru do servidor não é para a tela.
  */
-export function publishErrorMessage(error: unknown, draft: Pick<Draft, "achievementType">): string {
+export function publishErrorMessage(
+  error: unknown,
+  draft: Pick<Draft, "achievementType"> & { communityId?: string | null },
+): string {
   if (error instanceof ApiError && !error.network) {
     const text = error.message;
+    if (error.status === 404 && draft.communityId) {
+      // Não dá para saber qual dos itens sumiu; a comunidade é o mais provável (saí dela, foi apagada).
+      return "A comunidade não está mais disponível, ou um anexo, a matéria ou o assunto. Escolha “Nenhuma” em “Publicar em uma comunidade” ou confira os itens e tente de novo.";
+    }
     if (error.status === 404) {
       return "Um anexo, a matéria ou o assunto não está mais disponível. Confira e tente de novo.";
     }

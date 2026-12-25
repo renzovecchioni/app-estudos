@@ -15,6 +15,7 @@ import { tokens } from "@/ui/tokens";
 
 import { AchievementPanel } from "./AchievementPanel";
 import { AttachmentsSection } from "./AttachmentsSection";
+import { CommunityPicker, communityGone, usePublishableCommunities } from "./CommunityPicker";
 import { QuestionEditor } from "./QuestionEditor";
 import {
   KINDS,
@@ -106,6 +107,7 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
     topicId: null,
     question: emptyQuestion(),
     achievementType: "streak",
+    communityId: null,
   });
   const [error, setError] = useState<string | null>(null);
   const attachments = useAttachments();
@@ -121,7 +123,11 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
 
   const visibility: PostVisibility = fixedAudience ? "followers" : draft.visibility;
   const effective: Draft = { ...draft, visibility };
+  const communities = usePublishableCommunities();
   const issues = draftIssues(effective, { attachments: attachments.items, achievementIssue: progress.issue });
+  if (communityGone(communities, draft.communityId)) {
+    issues.push("Escolha outra comunidade ou “Nenhuma” para publicar.");
+  }
   const { kind } = draft;
   const bodyLength = length(draft.body);
   const pending = create.isPending;
@@ -185,6 +191,8 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
       ) : null}
 
       <SubjectPicker draft={draft} onChange={update} />
+
+      <CommunityPicker options={communities} value={draft.communityId} onChange={(communityId) => update({ communityId })} />
 
       <AttachmentsSection attachments={attachments} />
 

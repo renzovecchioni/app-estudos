@@ -5,7 +5,12 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-
 import { ApiError } from "@/api/client";
 import { useEnrollments } from "@/api/hooks";
 import { socialErrorMessage, useSearch } from "@/api/social";
-import type { PostOut, QuestionHit, SearchOut, SearchType, SubjectHit, TopicHit, UserHit } from "@/api/types";
+import { useMe } from "@/api/productivity";
+import type { CommunityHit, PostOut, QuestionHit, SearchOut, SearchType, SubjectHit, TopicHit, UserHit } from "@/api/types";
+import { CommunityHitRow } from "@/features/comunidades/CommunityHitRow";
+import { DiscoverRestricted } from "@/features/comunidades/DiscoverRestricted";
+import { communityHref } from "@/features/comunidades/routes";
+import { canDiscover } from "@/lib/participation";
 import { PostCard } from "@/features/rede/PostCard";
 import { postHref, profileHref } from "@/features/rede/routes";
 import type { QueueItem } from "@/session/queue";
@@ -21,7 +26,7 @@ import { subjectColor } from "@/ui/subjectColor";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-type Filter = "all" | "users" | "posts" | "subjects" | "questions";
+type Filter = "all" | "users" | "posts" | "subjects" | "questions" | "communities";
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "Tudo" },
@@ -29,6 +34,7 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "posts", label: "Publicações" },
   { value: "subjects", label: "Matérias" },
   { value: "questions", label: "Questões" },
+  { value: "communities", label: "Comunidades" },
 ];
 
 /** Seções que cada filtro mostra: um resultado antigo de outro filtro não vaza para a lista. */
@@ -38,6 +44,7 @@ const SECTIONS: Record<Filter, (keyof SearchOut)[]> = {
   posts: ["posts"],
   subjects: ["subjects", "topics"],
   questions: ["questions"],
+  communities: ["communities"],
 };
 
 const MIN_CHARS = 2;
@@ -49,7 +56,8 @@ type Row =
   | { key: string; kind: "post"; post: PostOut }
   | { key: string; kind: "subject"; subject: SubjectHit }
   | { key: string; kind: "topic"; topic: TopicHit }
-  | { key: string; kind: "question"; question: QuestionHit };
+  | { key: string; kind: "question"; question: QuestionHit }
+  | { key: string; kind: "community"; community: CommunityHit };
 
 /** A API pode repetir um item entre consultas (Matérias junta duas): fica o primeiro de cada `id`. */
 function uniqueBy<T>(items: T[], id: (item: T) => string): T[] {
@@ -100,6 +108,16 @@ function buildRows(data: SearchOut, filter: Filter): Row[] {
         key: `question:${question.id}`,
         kind: "question" as const,
         question,
+      })),
+    );
+  }
+  if (allowed.has("communities")) {
+    section(
+      "Comunidades",
+      uniqueBy(data.communities ?? [], (c) => c.id).map((community) => ({
+        key: `community:${community.id}`,
+        kind: "community" as const,
+        community,
       })),
     );
   }
@@ -219,6 +237,10 @@ export default function BuscaScreen() {
             onPress={() => openSubject(item.topic.subject_id, item.topic.subject_name)}
           />
         );
+      case "community":
+        return (
+          <CommunityHitRow community={item.community} onOpen={() => router.push(communityHref(item.community.id))} />
+        );
       case "question":
         return (
           <PastelRow
@@ -252,7 +274,12 @@ export default function BuscaScreen() {
   } else if (!merged || (rows.length === 0 && (stale || waiting))) {
     body = loading;
   } else if (rows.length === 0) {
-    body = <Text tone="muted">{`Nada encontrado para “${typed}”`}</Text>;
+    body =
+      filter === "communities" ? (
+        <NoCommunities typed={typed} />
+      ) : (
+        <Text tone="muted">{`Nada encontrado para “${typed}”`}</Text>
+      );
   } else {
     body = (
       <FlatList
@@ -280,6 +307,16 @@ export default function BuscaScreen() {
       {body}
     </Screen>
   );
+}
+
+/**
+ * Lista vazia de comunidades. Para quem não pode descobrir, a API responde vazio sempre: o texto
+ * explica o requisito em vez de dizer que nada existe. O perfil só é pedido neste caso.
+ */
+function NoCommunities({ typed }: { typed: string }) {
+  const me = useMe();
+  if (me.data && !canDiscover(me.data)) return <DiscoverRestricted />;
+  return <Text tone="muted">{`Nada encontrado para “${typed}”`}</Text>;
 }
 
 type PastelRowProps = {

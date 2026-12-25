@@ -12,6 +12,7 @@ import { tokens } from "@/ui/tokens";
 
 import { AttachmentGallery } from "./AttachmentGallery";
 import { AuthorLine, authorName } from "./AuthorLine";
+import { CommunityBadge } from "./CommunityBadge";
 import { QuestionBlock } from "./QuestionBlock";
 
 const KIND_LABEL: Record<PostKind, string> = {
@@ -87,6 +88,7 @@ export function PostCard({ post, onOpen, onOpenAuthor, compact }: Props) {
 
   return (
     <Card style={styles.card}>
+      {post.community ? <CommunityBadge community={post.community} /> : null}
       {openAuthor ? (
         <View style={styles.head}>
           <Pressable
