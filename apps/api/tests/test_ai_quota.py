@@ -168,6 +168,29 @@ async def test_stale_reservation_older_than_15_minutes_counts_zero(user, config,
     await _reserve(user)
 
 
+async def test_open_recording_counts_for_6_hours_and_then_zero(user, config, at):
+    """Transcrever e resumir uma aula longa passa de 15 min; a entrada unica segue contando."""
+    config(ai_monthly_recording_minutes=60)
+    reservation = await _reserve(user, "recording", est_tokens=500, minutes=40)
+    await _settle(reservation, minutes=45, final=False)
+    for age in (timedelta(minutes=16), timedelta(hours=6)):
+        at(NOW + age)
+        assert await _used(user) == (0, 0, 500, 45)
+        assert (await _denied(user, "recording", minutes=16))["used"] == 45
+    at(NOW + timedelta(hours=6, seconds=1))
+    assert await _used(user) == (0, 0, 0, 0)
+    await _reserve(user, "recording", minutes=16)
+
+
+@pytest.mark.parametrize("kind", ["chat", "generation", "repair"])
+async def test_other_kinds_still_expire_after_15_minutes(user, at, kind):
+    await _reserve(user, kind, est_tokens=500)
+    at(NOW + timedelta(minutes=15))
+    assert (await _used(user))[2] == 500
+    at(NOW + timedelta(minutes=15, seconds=1))
+    assert await _used(user) == (0, 0, 0, 0)
+
+
 async def test_late_settle_of_a_stale_or_released_reservation_still_records_real_use(user, at):
     stale, swept = await _reserve(user), await _reserve(user)
     await _release(swept)  # o que a manutencao do worker faz com a vencida

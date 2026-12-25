@@ -4,6 +4,11 @@
 `reserve` faz commit (a conexao fica livre durante a chamada). As outras NAO fazem: o acerto entra
 na mesma transacao do resultado. Quem devolve a cota e depois levanta erro precisa dar
 `await session.commit()` antes, senao o rollback da sessao desfaz a devolucao.
+
+Reserva sem acerto final deixa de contar depois de `RESERVATION_TTL` (15 min) ou, em `recording`,
+de `RECORDING_RESERVATION_TTL` (6 h): a entrada unica da gravacao fica aberta enquanto a aula e
+transcrita e resumida. A manutencao do worker marca as vencidas como `released` e deve usar os
+mesmos prazos.
 """
 
 import json
@@ -35,7 +40,8 @@ from estudos.modules.users.models import User
 
 UsageKind = Literal["chat", "generation", "recording", "repair"]
 
-RESERVATION_TTL = timedelta(minutes=15)  # reserva sem acerto depois disto deixa de contar
+RESERVATION_TTL = timedelta(minutes=15)
+RECORDING_RESERVATION_TTL = timedelta(hours=6)
 IMAGE_TOKEN_ESTIMATE = 1500
 # Teto por contador: entrada + saida ainda cabem em um `integer` do Postgres.
 MAX_COUNT = 1_000_000_000
@@ -91,14 +97,19 @@ def _local_midnight(user: User, day: date) -> datetime:
 async def _meters(session: AsyncSession, user: User, now: datetime) -> dict[str, MeterOut]:
     """O usado no dia e no mes locais.
 
-    Reserva aberta (ate 15 min) vale o maior entre o estimado e o ja acertado; `settled`, o real;
-    `failed`, so os tokens (o aluno nao perde a mensagem); `released` e reserva vencida, nada.
+    Reserva aberta (dentro do prazo do tipo dela) vale o maior entre o estimado e o ja acertado;
+    `settled`, o real; `failed`, so os tokens (o aluno nao perde a mensagem); `released` e reserva
+    vencida, nada.
     """
     today = clock.local_today(user, now)
     month = today.replace(day=1)
     next_month = date(month.year + month.month // 12, month.month % 12 + 1, 1)
 
-    is_open = and_(AiUsage.status == "reserved", AiUsage.created_at >= now - RESERVATION_TTL)
+    oldest_open = case(
+        (AiUsage.kind == "recording", now - RECORDING_RESERVATION_TTL),
+        else_=now - RESERVATION_TTL,
+    )
+    is_open = and_(AiUsage.status == "reserved", AiUsage.created_at >= oldest_open)
     settled = AiUsage.status == "settled"
     tokens = AiUsage.input_tokens + AiUsage.output_tokens
 
