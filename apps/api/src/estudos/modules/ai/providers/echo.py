@@ -94,7 +94,12 @@ class EchoTranscriber:
     name = "echo"
     is_test = True
 
-    async def transcribe(self, audio: bytes, *, language: str) -> TranscriptResult:
+    async def probe_duration_ms(self, audio: bytes) -> int | None:
+        return 1000
+
+    async def transcribe(
+        self, audio: bytes, *, language: str, limit_ms: int | None = None
+    ) -> TranscriptResult:
         segment = TranscriptSegment(
             start_ms=0,
             end_ms=1000,

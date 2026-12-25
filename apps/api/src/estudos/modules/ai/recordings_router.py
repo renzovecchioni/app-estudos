@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, Response, UploadFile, status
 
 from estudos.core.deps import SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import recordings
+from estudos.modules.ai import recordings, transcription
 from estudos.modules.ai.consent import ConsentedUser
 from estudos.modules.ai.deps import StorageDep, TranscriberDep
 from estudos.modules.ai.schemas import (
@@ -17,6 +17,7 @@ from estudos.modules.ai.schemas import (
     RecordingNotesIn,
     RecordingPage,
     RecordingPatch,
+    TranscriptPage,
 )
 
 router = APIRouter(prefix="/recordings", tags=["recordings"])
@@ -81,6 +82,14 @@ async def upload_audio(
 ):
     """Envia o áudio, uma vez só, e põe a transcrição na fila. Até 40 MiB e 120 minutos."""
     return await recordings.upload_audio(session, storage, user, recording_id, file, duration_ms)
+
+
+@router.get("/{recording_id}/transcript", response_model=TranscriptPage)
+async def get_transcript(
+    recording_id: UUID, user: ConsentedUser, session: SessionDep, cursor: str | None = None
+):
+    """Os trechos transcritos, em ordem. 409 enquanto a transcrição não começou."""
+    return await transcription.get_transcript(session, user, recording_id, cursor)
 
 
 @router.delete(

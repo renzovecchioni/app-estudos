@@ -502,7 +502,10 @@ async def test_semaphore_limits_concurrent_calls():
 
 # --- registro ------------------------------------------------------------------------------
 @pytest.mark.parametrize("key", [None, "", "  "])
-async def test_missing_key_raises_provider_unavailable_and_route_dependency_answers_503(key):
+async def test_missing_key_raises_provider_unavailable_and_route_dependency_answers_503(
+    key, monkeypatch
+):
+    monkeypatch.setattr(registry, "find_spec", lambda name: None)  # sem o pacote, em qualquer lugar
     settings = make_settings(anthropic_api_key=key)
     with pytest.raises(ProviderUnavailable):
         registry.get_llm_provider(settings)
@@ -534,7 +537,8 @@ def test_registry_shares_one_provider_per_configuration():
     assert registry.get_llm_provider(make_settings()) is not first
 
 
-def test_echo_only_when_ai_provider_is_echo():
+def test_echo_only_when_ai_provider_is_echo(monkeypatch):
+    monkeypatch.setattr(registry, "find_spec", lambda name: None)
     echo = make_settings(ai_provider="echo", anthropic_api_key=None)
     assert isinstance(registry.get_llm_provider(echo), EchoProvider)
     assert isinstance(registry.get_transcriber_provider(echo), EchoTranscriber)

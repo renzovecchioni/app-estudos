@@ -393,3 +393,21 @@ class RecordingDetail(RecordingOut):
 class RecordingPage(BaseModel):
     items: list[RecordingOut]
     next_cursor: str | None
+
+
+class SegmentOut(BaseModel):
+    """Trecho transcrito, em texto puro. `low_confidence` pede conferência no áudio."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    idx: int
+    start_ms: int
+    end_ms: int
+    text: str
+    confidence: float | None
+    low_confidence: bool
+
+
+class TranscriptPage(BaseModel):
+    items: list[SegmentOut]
+    next_cursor: str | None

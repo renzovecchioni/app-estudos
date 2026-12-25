@@ -1,4 +1,5 @@
-"""Cursor de paginacao por (data, id): base64url de `iso|uuid`, sem estado no servidor."""
+"""Cursores de paginacao, sem estado no servidor: por (data, id), base64url de `iso|uuid`, e por
+posicao em uma lista numerada, base64url do numero."""
 
 import base64
 import binascii
@@ -29,4 +30,23 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         # conversao e, sem isso, so falhariam no banco, como erro 500.
         return parsed.astimezone(UTC), UUID(id_)
     except (ValueError, OverflowError, binascii.Error, UnicodeError) as exc:
+        raise HTTPException(status_code=422, detail="Cursor invalido") from exc
+
+
+MAX_POSITION = 2**31 - 1  # `integer` do Postgres
+
+
+def encode_position(position: int) -> str:
+    return base64.urlsafe_b64encode(str(position).encode()).decode().rstrip("=")
+
+
+def decode_position(cursor: str) -> int:
+    """Cursor adulterado ou de outro formato vira 422, nunca 500."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("ascii")).decode("ascii")
+        if not raw.isdigit() or len(raw) > 10 or int(raw) > MAX_POSITION:
+            raise ValueError("posicao invalida")
+        return int(raw)
+    except (ValueError, binascii.Error) as exc:  # `UnicodeError` e um `ValueError`
         raise HTTPException(status_code=422, detail="Cursor invalido") from exc

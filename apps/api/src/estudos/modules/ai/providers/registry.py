@@ -6,7 +6,7 @@ from estudos.core.config import Settings
 from estudos.modules.ai.providers.anthropic import AnthropicProvider
 from estudos.modules.ai.providers.base import LLMProvider, ProviderUnavailable, Transcriber
 from estudos.modules.ai.providers.echo import EchoProvider, EchoTranscriber
-from estudos.modules.ai.providers.whisper import FasterWhisperTranscriber
+from estudos.modules.ai.providers.whisper import FasterWhisperTranscriber, reset_models
 
 # O limite de chamadas simultaneas vive na instancia: criar outra por requisicao o anularia.
 _llm_cache: dict[tuple, LLMProvider] = {}
@@ -47,3 +47,4 @@ def get_transcriber_provider(settings: Settings) -> Transcriber:
 def reset_providers() -> None:
     """Esquece as instancias guardadas (testes)."""
     _llm_cache.clear()
+    reset_models()

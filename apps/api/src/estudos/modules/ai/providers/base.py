@@ -96,7 +96,19 @@ class Transcriber(Protocol):
     name: str
     is_test: bool
 
-    async def transcribe(self, audio: bytes, *, language: str) -> TranscriptResult: ...
+    async def probe_duration_ms(self, audio: bytes) -> int | None:
+        """Duracao segundo o container, sem decodificar o audio; `None` se desconhecida."""
+        ...
+
+    async def transcribe(
+        self, audio: bytes, *, language: str, limit_ms: int | None = None
+    ) -> TranscriptResult:
+        """`AudioTooLong` assim que o audio passar de `limit_ms`."""
+        ...
+
+
+class AudioTooLong(Exception):
+    """O audio real passa do limite pedido; a transcricao parou."""
 
 
 class _ProviderFailure(Exception):

@@ -3,8 +3,14 @@
 import json
 from copy import deepcopy
 from dataclasses import asdict
+from types import EllipsisType
 
-from estudos.modules.ai.providers.base import LLMRequest, LLMResult, TranscriptResult
+from estudos.modules.ai.providers.base import (
+    AudioTooLong,
+    LLMRequest,
+    LLMResult,
+    TranscriptResult,
+)
 
 
 class FakeLLM:
@@ -39,19 +45,40 @@ class FakeLLM:
 
 
 class FakeTranscriber:
-    """Devolve sempre `result`, ou o lanca se for excecao."""
+    """Devolve sempre `result`, ou o lanca se for excecao; `requests` guarda `(audio, idioma)`.
+
+    `probe` e a duracao lida do container: por padrao a do proprio resultado, `None` se
+    desconhecida. O limite vale como no adaptador real: para no primeiro trecho que o passa.
+    """
 
     name = "fake"
     is_test = False
 
     def __init__(self, result: TranscriptResult | Exception) -> None:
         self.result = result
-        self.calls = 0
+        self.probe: int | None | EllipsisType = ...
+        self.requests: list[tuple[bytes, str]] = []
+        self.limits: list[int | None] = []
 
-    async def transcribe(self, audio: bytes, *, language: str) -> TranscriptResult:
-        self.calls += 1
+    @property
+    def calls(self) -> int:
+        return len(self.requests)
+
+    async def probe_duration_ms(self, audio: bytes) -> int | None:
+        if self.probe is not ...:
+            return self.probe
+        return self.result.duration_ms if isinstance(self.result, TranscriptResult) else None
+
+    async def transcribe(
+        self, audio: bytes, *, language: str, limit_ms: int | None = None
+    ) -> TranscriptResult:
+        self.requests.append((audio, language))
+        self.limits.append(limit_ms)
         if isinstance(self.result, Exception):
             raise self.result
+        for segment in self.result.segments:
+            if limit_ms is not None and segment.end_ms > limit_ms:
+                raise AudioTooLong
         return self.result
 
 

@@ -109,6 +109,7 @@ AI_ROUTES: list[AiRoute] = [
     ),
     # Multipart (`file` e `duration_ms`), nao JSON: quem percorre a matriz monta o formulario.
     AiRoute("POST", "/recordings/{recording_id}/audio", actor="owner", needs_consent=True),
+    AiRoute("GET", "/recordings/{recording_id}/transcript", actor="owner", needs_consent=True),
 ]
 
 

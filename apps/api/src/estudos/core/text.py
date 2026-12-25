@@ -20,6 +20,11 @@ def no_nul(value: str) -> str:
     return value
 
 
+def strip_unstorable(value: str) -> str:
+    """Para texto que nao veio do usuario (transcricao): remove o que `no_nul` recusaria."""
+    return _UNSTORABLE.sub("", value)
+
+
 def no_control_chars(value: str) -> str:
     """Texto puro, gravado sem nenhuma mudanca; caractere de controle (fora \\n e \\t) e 422.
 

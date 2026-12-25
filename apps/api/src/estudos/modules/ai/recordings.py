@@ -15,7 +15,7 @@ from math import ceil
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import and_, delete, func, select, tuple_, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.config import get_settings
@@ -257,6 +257,30 @@ async def upload_audio(
 # --- apagar --------------------------------------------------------------------------------
 
 
+async def find_reservation(session: AsyncSession, row: Recording) -> AiUsage | None:
+    """A reserva da gravação. `usage_id` é gravado depois do commit que libera o trabalho, então o
+    vínculo inverso (`ref_id`) também vale; entre várias, a que está aberta e é a mais nova."""
+    linked = and_(AiUsage.ref_type == USAGE_REF, AiUsage.ref_id == row.id)
+    return await session.scalar(
+        select(AiUsage)
+        .where(AiUsage.user_id == row.user_id, or_(AiUsage.id == row.usage_id, linked))
+        .order_by((AiUsage.status == "reserved").desc(), AiUsage.created_at.desc())
+        .limit(1)
+    )
+
+
+async def close_reservation(session: AsyncSession, usage: AiUsage) -> None:
+    """Fecha a reserva que ninguém mais vai acertar: o que já foi gasto conta, o resto volta."""
+    reservation = quota.Reservation(usage.id, usage.kind, usage.tier)
+    if usage.minutes or usage.input_tokens or usage.output_tokens:
+        # A transcrição já foi feita: os minutos gastos continuam contando.
+        await quota.settle(
+            session, reservation, model=usage.model or "", input_tokens=0, output_tokens=0
+        )
+    else:
+        await quota.release(session, reservation)
+
+
 async def _close_usage(session: AsyncSession, user: User, recording_id: UUID) -> None:
     """Cancela o que está na fila e fecha a reserva da gravação que vai sumir.
 
@@ -281,16 +305,8 @@ async def _close_usage(session: AsyncSession, user: User, recording_id: UUID) ->
     )
     for usage in entries:
         usage.ref_id = None  # o uso fica (só números), sem apontar para a gravação apagada
-        if running:
-            continue
-        reservation = quota.Reservation(usage.id, usage.kind, usage.tier)
-        if usage.minutes or usage.input_tokens or usage.output_tokens:
-            # A transcrição já foi feita: os minutos gastos continuam contando.
-            await quota.settle(
-                session, reservation, model=usage.model or "", input_tokens=0, output_tokens=0
-            )
-        else:
-            await quota.release(session, reservation)
+        if not running:
+            await close_reservation(session, usage)
     await session.flush()
 
 

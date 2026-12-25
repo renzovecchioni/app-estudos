@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from estudos.core.config import get_settings
 from estudos.core.jobs import Job, register
 from estudos.core.storage import Storage, get_storage
-from estudos.modules.ai import generation
-from estudos.modules.ai.providers.base import LLMProvider
-from estudos.modules.ai.providers.registry import get_llm_provider
+from estudos.modules.ai import generation, recordings, transcription
+from estudos.modules.ai.providers.base import LLMProvider, Transcriber
+from estudos.modules.ai.providers.registry import get_llm_provider, get_transcriber_provider
 
 logger = logging.getLogger(__name__)
 
@@ -63,3 +63,18 @@ async def handle_generation(session: AsyncSession, job: Job) -> None:
 # A ordem importa: a geracao perdida primeiro vira `failed`, e so entao pode vencer.
 register_maintenance(generation.close_lost)
 register_maintenance(generation.purge_expired)
+
+
+# --- transcricao de aula -------------------------------------------------------------------
+
+
+def transcription_provider() -> Transcriber:
+    return get_transcriber_provider(get_settings())
+
+
+@register(recordings.JOB_KIND)
+async def handle_transcription(session: AsyncSession, job: Job) -> None:
+    await transcription.run_job(session, job, transcription_provider, get_storage())
+
+
+register_maintenance(transcription.close_lost)
