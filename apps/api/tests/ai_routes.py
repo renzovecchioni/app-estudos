@@ -32,6 +32,17 @@ AI_ROUTES: list[AiRoute] = [
         "PUT", "/ai/preferences", actor="user", needs_consent=False, body={"styles": ["concise"]}
     ),
     AiRoute("DELETE", "/ai/preferences", actor="user", needs_consent=False),
+    AiRoute("POST", "/ai/conversations", actor="user", needs_consent=True, body={}),
+    AiRoute("GET", "/ai/conversations", actor="user", needs_consent=True),
+    AiRoute("GET", "/ai/conversations/{conversation_id}", actor="owner", needs_consent=True),
+    AiRoute("DELETE", "/ai/conversations/{conversation_id}", actor="owner", needs_consent=True),
+    AiRoute(
+        "POST",
+        "/ai/conversations/{conversation_id}/messages",
+        actor="owner",
+        needs_consent=True,
+        body={"text": "Oi", "mode": "free"},
+    ),
 ]
 
 

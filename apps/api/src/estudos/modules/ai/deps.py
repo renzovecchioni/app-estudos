@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, status
 
 from estudos.core.config import Settings, get_settings
+from estudos.core.storage import Storage, get_storage
 from estudos.modules.ai.providers.base import (
     LLMProvider,
     ProviderError,
@@ -17,6 +18,7 @@ from estudos.modules.ai.providers.base import (
 from estudos.modules.ai.providers.registry import get_llm_provider, get_transcriber_provider
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+StorageDep = Annotated[Storage, Depends(get_storage)]
 
 
 @asynccontextmanager

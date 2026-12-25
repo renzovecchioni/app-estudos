@@ -1,13 +1,23 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import consent, policy, preferences, quota
+from estudos.modules.ai import consent, policy, preferences, quota, tutor
+from estudos.modules.ai.consent import ConsentedUser
+from estudos.modules.ai.deps import LLMDep, StorageDep
 from estudos.modules.ai.schemas import (
     ConsentIn,
     ConsentOut,
+    ConversationDetail,
+    ConversationIn,
+    ConversationOut,
+    ConversationPage,
+    MessageIn,
     PreferencesIn,
     PreferencesOut,
+    SentMessageOut,
     UsageOut,
 )
 
@@ -17,6 +27,8 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 # `/ai/consent`, `/ai/usage` e `/ai/preferences` funcionam sem aceite (Definicoes da Fase 6).
 _consent_write = Depends(rate_limit("ai_consent", 20, 60))
 _preferences_write = Depends(rate_limit("ai_preferences", 30, 60))
+_conversation_write = Depends(rate_limit("ai_conversations", 30, 60))
+_chat_limit = Depends(rate_limit("ai_chat", 30, 60))
 
 
 @router.get(
@@ -78,3 +90,58 @@ async def put_preferences(body: PreferencesIn, user: CurrentUser, session: Sessi
 async def delete_preferences(user: CurrentUser, session: SessionDep):
     await preferences.reset(session, user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- tutor ---------------------------------------------------------------------------------
+
+
+@router.post(
+    "/conversations",
+    response_model=ConversationOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[_conversation_write],
+)
+async def create_conversation(body: ConversationIn, user: ConsentedUser, session: SessionDep):
+    """Abre uma conversa, opcionalmente sobre uma matéria ou questão. Não chama o modelo."""
+    return await tutor.create_conversation(session, user, body)
+
+
+@router.get("/conversations", response_model=ConversationPage)
+async def list_conversations(user: ConsentedUser, session: SessionDep, cursor: str | None = None):
+    return await tutor.list_conversations(session, user, cursor)
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
+async def get_conversation(conversation_id: UUID, user: ConsentedUser, session: SessionDep):
+    return await tutor.get_detail(session, user, conversation_id)
+
+
+@router.delete(
+    "/conversations/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[_conversation_write],
+)
+async def delete_conversation(
+    conversation_id: UUID, user: ConsentedUser, session: SessionDep, storage: StorageDep
+):
+    """Apaga a conversa, as mensagens e os arquivos anexados."""
+    await tutor.delete_conversation(session, storage, user, conversation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages",
+    response_model=SentMessageOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[_chat_limit],
+)
+async def send_message(
+    conversation_id: UUID,
+    body: MessageIn,
+    user: ConsentedUser,
+    session: SessionDep,
+    storage: StorageDep,
+    llm: LLMDep,
+):
+    """Envia a mensagem e devolve a resposta inteira da IA (sem streaming)."""
+    return await tutor.send_message(session, storage, llm, user, conversation_id, body)

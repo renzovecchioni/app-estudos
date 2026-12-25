@@ -1,9 +1,18 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
+from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
-from estudos.core.text import no_control_chars, no_nul
+from estudos.core.text import PlainText, no_control_chars, no_nul
+from estudos.modules.ai.prompts import neutralize
 
 
 class MeterOut(BaseModel):
@@ -91,3 +100,94 @@ class PreferencesOut(BaseModel):
     styles: list[LearningStyle] = []
     education_level: EducationLevel | None = None
     notes: str | None = None
+
+
+# --- tutor ---------------------------------------------------------------------------------
+
+TutorMode = Literal["free", "explain", "steps", "hint", "similar", "topic", "check"]
+MESSAGE_MAX = 4000
+# Folga para ids repetidos (valem uma vez); os tetos reais estão em `attachments` e `context`.
+_IdList = Annotated[list[UUID], Field(max_length=20)]
+
+
+class ConversationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID | None = None
+    question_id: UUID | None = None
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    subject_id: UUID | None
+    question_id: UUID | None
+    title: str
+    message_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationPage(BaseModel):
+    items: list[ConversationOut]
+    next_cursor: str | None
+
+
+class MessageIn(BaseModel):
+    """`hint_level` é obrigatório no modo `hint` e proibido nos outros. Sem texto, só com anexo."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: Annotated[PlainText, Field(max_length=MESSAGE_MAX)] = ""
+    mode: TutorMode = "free"
+    hint_level: Annotated[int, Field(ge=1, le=3)] | None = None
+    file_ids: _IdList = []
+    material_ids: _IdList = []
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if (self.mode == "hint") != (self.hint_level is not None):
+            raise ValueError("hint_level vale somente, e sempre, no modo hint")
+        # `neutralize` tira os caracteres invisíveis: texto só com eles também é vazio.
+        if not self.file_ids and not neutralize(self.text).strip():
+            raise ValueError("escreva uma mensagem ou envie um anexo")
+        return self
+
+
+class MessageFileOut(BaseModel):
+    id: UUID
+    mime: str
+
+
+class MessageOut(BaseModel):
+    """`content` é sempre texto puro: o app não interpreta HTML nem Markdown."""
+
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    mode: TutorMode | None
+    hint_level: int | None
+    ai_generated: bool  # verdadeiro nas mensagens do assistente
+    model: str | None
+    files: list[MessageFileOut]
+    created_at: datetime
+
+
+class ConversationDetail(ConversationOut):
+    messages: list[MessageOut]  # da mais antiga à mais nova
+
+
+class ChatUsageOut(BaseModel):
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+class SentMessageOut(BaseModel):
+    user_message: MessageOut
+    assistant_message: MessageOut
+    sources_used: list[str]
+    usage: ChatUsageOut
+    truncated: bool  # a resposta parou no limite de tamanho
+    pdf_truncated: bool  # só o começo do PDF anexado foi lido
