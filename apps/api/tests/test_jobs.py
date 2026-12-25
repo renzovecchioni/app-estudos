@@ -550,6 +550,57 @@ async def test_takeover_while_handler_raises_does_not_overwrite_the_new_owner(ha
     assert (row.status, row.attempts, row.last_error) == ("running", 2, None)
 
 
+async def _wait_until_a_session_waits_for_a_lock() -> None:
+    query = text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+    for _ in range(500):
+        async with SessionLocal() as probe:
+            if await probe.scalar(query):
+                return
+        await asyncio.sleep(0.01)
+    raise AssertionError("nenhuma sessao ficou esperando a trava da linha")
+
+
+def _complete(session, job):
+    return complete(session, job, now=T0)
+
+
+def _fail_with_retry(session, job):
+    return fail(session, job, "falhou", retry=True, now=T0)
+
+
+@pytest.mark.parametrize("finish", [_complete, _fail_with_retry], ids=["complete", "fail_retry"])
+@pytest.mark.parametrize("change", ["cancelled", "taken_over"])
+async def test_third_transaction_never_overwrites_a_change_committed_in_the_window(
+    user_id, finish, change
+):
+    """Outra sessao segura a linha: o resultado do worker espera e, se a posse mudou, nao grava."""
+    job = await _enqueue(user_id)
+    await _claim(["demo"], worker_id="w1")  # attempts = 1
+    async with SessionLocal() as other:
+        locked = await _lock_job_for_test(other, job.id)
+        finisher = asyncio.create_task(
+            worker._finish_running(SessionLocal, job.id, "w1", 1, finish)
+        )
+        await _wait_until_a_session_waits_for_a_lock()
+        assert not finisher.done()
+        if change == "cancelled":
+            locked.status = "cancelled"
+        else:
+            locked.locked_by, locked.attempts = "w2", 2
+        await other.commit()
+    await asyncio.wait_for(finisher, timeout=10)
+    row = await _get(job.id)
+    if change == "cancelled":
+        assert (row.status, row.finished_at, row.last_error) == ("cancelled", None, None)
+    else:
+        assert (row.status, row.locked_by, row.attempts) == ("running", "w2", 2)
+        assert (row.finished_at, row.last_error) == (None, None)
+
+
+async def _lock_job_for_test(session, job_id):
+    return await worker._lock_job(session, job_id)
+
+
 async def test_run_once_logs_only_ids_and_class_names(handlers, user_id, caplog):
     @register("demo")
     async def handle(session, job):

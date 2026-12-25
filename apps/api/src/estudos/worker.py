@@ -61,15 +61,19 @@ def _owns(job: Job | None, worker_id: str, attempts: int) -> bool:
     )
 
 
+async def _lock_job(session: AsyncSession, job_id: UUID) -> Job | None:
+    """Le a linha com `FOR UPDATE`, sempre do banco (nunca da copia do identity map)."""
+    query = select(Job).where(Job.id == job_id).with_for_update()
+    return await session.scalar(query.execution_options(populate_existing=True))
+
+
 async def _assert_owner(session: AsyncSession, job_id: UUID, worker_id: str, attempts: int) -> None:
     """Na transacao do handler, logo antes do commit: trava a linha e confere a posse.
 
     `recover_stale` pode devolver a fila um trabalho cujo handler ainda roda; sem esta checagem os
     dois workers gravariam os efeitos. Se a posse mudou, quem chama desfaz tudo (rollback).
     """
-    query = select(Job).where(Job.id == job_id).with_for_update()
-    job = await session.scalar(query.execution_options(populate_existing=True))
-    if not _owns(job, worker_id, attempts):
+    if not _owns(await _lock_job(session, job_id), worker_id, attempts):
         raise _LostJob
 
 
@@ -100,9 +104,13 @@ async def _finish_running(
     attempts: int,
     finish: Callable[[AsyncSession, Job], object],
 ) -> None:
-    """Terceira transacao: so mexe no trabalho se ele ainda e desta execucao e segue `running`."""
+    """Terceira transacao: so mexe no trabalho se ele ainda e desta execucao e segue `running`.
+
+    A conferencia e a escrita acontecem sob `FOR UPDATE`: nenhum cancelamento ou retomada por outro
+    worker pode se confirmar entre as duas, e se a posse mudou nada e gravado.
+    """
     async with session_factory() as session:
-        job = await session.get(Job, job_id)
+        job = await _lock_job(session, job_id)
         if not _owns(job, worker_id, attempts):
             logger.warning("trabalho %s perdido; resultado descartado", job_id)
             return
