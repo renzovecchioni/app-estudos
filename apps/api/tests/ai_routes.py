@@ -24,6 +24,14 @@ class AiRoute:
 
 AI_ROUTES: list[AiRoute] = [
     AiRoute("GET", "/ai/usage", actor="user", needs_consent=False),
+    AiRoute("GET", "/ai/consent", actor="user", needs_consent=False),
+    AiRoute("PUT", "/ai/consent", actor="user", needs_consent=False, body={"accept": True}),
+    AiRoute("DELETE", "/ai/consent", actor="user", needs_consent=False),
+    AiRoute("GET", "/ai/preferences", actor="user", needs_consent=False),
+    AiRoute(
+        "PUT", "/ai/preferences", actor="user", needs_consent=False, body={"styles": ["concise"]}
+    ),
+    AiRoute("DELETE", "/ai/preferences", actor="user", needs_consent=False),
 ]
 
 
