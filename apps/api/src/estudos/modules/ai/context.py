@@ -22,7 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.ai import policy
 from estudos.modules.ai.models import AiPreference
-from estudos.modules.ai.prompts import wrap_material
+from estudos.modules.ai.prompts import (
+    LABEL_HISTORY,
+    LABEL_PREFERENCES,
+    LABEL_SUBJECT,
+    wrap_material,
+)
 from estudos.modules.files.models import File
 from estudos.modules.learn.service import build_overview
 from estudos.modules.materials.models import Material
@@ -158,7 +163,7 @@ async def _history_block(session: AsyncSession, user: User, subject: Subject) ->
         parts.append("Erros recentes:\n" + "\n".join(lines))
     if not parts:
         return None
-    return wrap_material("histórico do aluno", "\n\n".join(parts))
+    return wrap_material(LABEL_HISTORY, "\n\n".join(parts))
 
 
 async def build_context(
@@ -177,7 +182,8 @@ async def build_context(
     """Monta o contexto autorizado. So leitura; nenhum texto vai para log.
 
     - Materia, assunto, questao ou material que o usuario nao ve (ou que nao existe): 404 igual.
-      O assunto precisa ser da materia informada; a questao so precisa ser visivel.
+      O assunto e a questao precisam ser da materia informada (senao, o mesmo 404); sem
+      `subject_id`, materia e assunto vem da questao.
     - `material_ids` repetidos contam uma vez (vale a 1a ocorrencia); mais de
       `MAX_MATERIALS` distintos e 422 (nada e cortado em silencio).
     - Historico so entra com `use_history` E `can_use_history(user)` (nao se confia no chamador).
@@ -196,6 +202,10 @@ async def build_context(
         question, question_topic, question_subject = await _visible_question(
             session, user, question_id
         )
+        # Materia e questao precisam concordar: do contrario o pacote juntaria o nome de uma
+        # materia com o assunto (e o historico) de outra. Mesma resposta de qualquer 404.
+        if subject is not None and question_subject.id != subject.id:
+            raise _not_found()
     topic = topic or question_topic
     if subject is None:
         subject = (
@@ -211,7 +221,7 @@ async def build_context(
         if topic is not None:
             lines.append(f"Assunto: {topic.name}")
             sources.append("assunto")
-        blocks.append(wrap_material("matéria e assunto", "\n".join(lines)))
+        blocks.append(wrap_material(LABEL_SUBJECT, "\n".join(lines)))
 
     if question is not None:
         q_blocks, q_sources = _question_blocks(question, reveal_official_solution)
@@ -233,6 +243,6 @@ async def build_context(
     ):
         sources.append("preferências")
         if preferences.notes:
-            blocks.append(wrap_material("preferências do aluno", preferences.notes))
+            blocks.append(wrap_material(LABEL_PREFERENCES, preferences.notes))
 
     return ContextBundle(text="\n\n".join(blocks), sources_used=sources)

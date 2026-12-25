@@ -11,12 +11,19 @@ Regras que este modulo garante:
 """
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from typing import Protocol
 
 PROMPT_VERSION = "2026-12-a"
 MAX_LABEL_CHARS = 80
 HINT_LEVELS = (1, 2, 3)
+
+# Rotulos dos blocos de METADADOS que `context.py` monta. O `system` de geracao os cita pelo
+# nome para o modelo nao tomar o nome da materia por "conteudo de estudo".
+LABEL_SUBJECT = "matéria e assunto"
+LABEL_HISTORY = "histórico do aluno"
+LABEL_PREFERENCES = "preferências do aluno"
 
 
 class _Preferences(Protocol):
@@ -32,10 +39,33 @@ class _Preferences(Protocol):
 # atributos) vira `&lt;`: o bloco nao pode ser fechado nem reaberto de dentro do texto.
 _MATERIAL_TAG = re.compile(r"<(?=\s*/?\s*material)", re.IGNORECASE)
 _LABEL_FORBIDDEN = re.compile(r"[\"'<>`\x00-\x1f\x7f]+")
+# Variantes de largura total do `<` e da `/`: parecem a tag verdadeira e viram ASCII antes da
+# checagem (e entao sao neutralizadas como qualquer outra).
+_ASCII_TAG_CHARS = str.maketrans({"\uff1c": "<", "\uff0f": "/"})
+
+
+def _strip_invisible(text: str) -> str:
+    """Tira controles (menos nova linha e tab) e caracteres de formato Unicode (`Cf`).
+
+    Largura zero, juntadores e marcas de direcao poderiam esconder uma tag no meio do nome
+    (`</mate` + U+200B + `rial>`) sem mudar o que o leitor ve. Custo aceito: perde-se, por
+    exemplo, o ZWJ de emojis compostos.
+    """
+    return "".join(
+        ch for ch in text if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf")
+    )
 
 
 def neutralize(text: str) -> str:
-    return _MATERIAL_TAG.sub("&lt;", text)
+    """Faz o texto do usuario incapaz de abrir ou fechar um bloco `<material>`.
+
+    Ordem: remove invisiveis, troca `<` e `/` de largura total por ASCII, e entao troca por
+    `&lt;` todo `<` que comece uma tag `material`. Nao trata homoglifos de outras letras
+    (por exemplo `ｍａｔｅｒｉａｌ` de largura total ou cirilico): sao visivelmente diferentes
+    e nao formam a tag que o `system` descreve.
+    """
+    cleaned = _strip_invisible(text).translate(_ASCII_TAG_CHARS)
+    return _MATERIAL_TAG.sub("&lt;", cleaned)
 
 
 def _label(label: str) -> str:
@@ -220,9 +250,29 @@ def tutor_system(mode: str, hint_level: int | None, preferences: _Preferences | 
 # --- geracao de material -------------------------------------------------------------------
 
 _GENERATION_ROLE = (
-    "Você cria material de estudo para um aplicativo de estudos brasileiro. O material do aluno "
-    "chega em blocos <material>: baseie-se somente nele. Se não houver nenhum bloco de "
-    "material, use o assunto indicado e conhecimento geral confiável."
+    "Você cria material de estudo para um aplicativo de estudos brasileiro. O que o aluno "
+    "enviou chega em blocos <material>."
+)
+
+_GENERATION_SOURCES = (
+    f'Os blocos com rótulo "{LABEL_SUBJECT}", "{LABEL_HISTORY}" e "{LABEL_PREFERENCES}" são '
+    "metadados: dizem sobre qual matéria e assunto criar e para quem, e NÃO são conteúdo de "
+    "estudo. Todos os demais blocos (materiais, textos, PDFs, transcrições) são o conteúdo de "
+    "estudo. Quando houver conteúdo de estudo, baseie-se somente nele e não acrescente fatos que "
+    "não estejam nele; se ele não cobrir algo, não preencha com suposições. Quando NÃO houver "
+    "nenhum bloco de conteúdo de estudo, crie o material sobre a matéria e o assunto indicados "
+    "usando apenas conhecimento geral consolidado e confiável, sem inventar fatos, fontes nem "
+    "citações."
+)
+
+_GENERAL_KNOWLEDGE_NOTE = (
+    "Quando criar sem conteúdo de estudo, comece o text da primeira seção com a frase: Baseado "
+    "em conhecimento geral, não em material enviado por você."
+)
+
+_GENERATION_HONESTY = (
+    "Não invente fatos, fontes, citações nem resultados. Você pode errar: quando houver conta "
+    "ou dado importante, deixe o material fácil de conferir."
 )
 
 _JSON_ONLY = (
@@ -307,7 +357,9 @@ def generation_system(kind: str, preferences: _Preferences | None, count: int | 
         _head(),
         _GENERATION_ROLE,
         _SECURITY,
-        _HONESTY,
+        _GENERATION_SOURCES,
+        _GENERAL_KNOWLEDGE_NOTE if "sections" in schema else "",
+        _GENERATION_HONESTY,
         _JSON_ONLY,
         task,
         f"Esquema do JSON:\n{schema}",
