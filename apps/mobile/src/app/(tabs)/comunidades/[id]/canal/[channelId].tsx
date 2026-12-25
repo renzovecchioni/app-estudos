@@ -191,9 +191,14 @@ export default function CanalScreen() {
   // O detalhe em cache pode ser de antes de o canal existir: relê uma vez antes de negar.
   const [rechecked, setRechecked] = useState(false);
   const missing = !!community.data && !channel;
+  // `refetch` resolve mesmo quando falha: só uma releitura que deu certo permite negar o canal.
+  const recheck = useCallback(async () => {
+    const { isSuccess } = await refetch();
+    if (isSuccess) setRechecked(true);
+  }, [refetch]);
   useEffect(() => {
-    if (missing && !rechecked) void refetch().finally(() => setRechecked(true));
-  }, [missing, rechecked, refetch]);
+    if (missing && !rechecked) void recheck();
+  }, [missing, rechecked, recheck]);
 
   const lost = is404(community.error);
   useEffect(() => {
@@ -208,7 +213,7 @@ export default function CanalScreen() {
   } else if (community.isError) {
     body = (
       <Center>
-        <ErrorState message={listErrorMessage(community.error)} onRetry={() => community.refetch()} />
+        <ErrorState message={listErrorMessage(community.error)} onRetry={() => void recheck()} />
       </Center>
     );
   } else {

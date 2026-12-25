@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
+import { AppState } from "react-native";
 
 import { communitiesHref } from "@/features/comunidades/routes";
 
@@ -15,6 +16,10 @@ export type LiveStatus = "live" | "reconnecting" | "polling";
 
 const DEBOUNCE_MS = 300;
 const POLL_MS = 10_000;
+/** Ao vivo, confere a lista mesmo sem evento: uma conexão meio aberta fica muda e nunca avisa que caiu. */
+const LIVE_READ_MS = 45_000;
+/** O `fetch` não tem prazo: sem este, uma leitura pendurada impediria todas as seguintes. */
+const READ_TIMEOUT_MS = 10_000;
 const RETRY_FIRST_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 /** Do início da conexão até a assinatura confirmada; depois disso conta como falha. */
@@ -34,6 +39,34 @@ function parseFrame(data: unknown): { type?: unknown } | null {
   }
 }
 
+/** Roda `read` com prazo: ao estourar, cancela o pedido e conta como falta de rede. */
+async function withTimeout(attempt: AbortController, read: (signal: AbortSignal) => Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ApiError(0, "Sem resposta do servidor", true));
+      attempt.abort();
+    }, READ_TIMEOUT_MS);
+  });
+  try {
+    await Promise.race([read(attempt.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Na web, avisos do navegador de que a rede caiu ou voltou. No celular não existem. */
+function onNetworkChange(listeners: { online: () => void; offline: () => void }): () => void {
+  const target = globalThis as Partial<Pick<Window, "addEventListener" | "removeEventListener">>;
+  if (typeof target.addEventListener !== "function") return () => {};
+  target.addEventListener("online", listeners.online);
+  target.addEventListener("offline", listeners.offline);
+  return () => {
+    target.removeEventListener?.("online", listeners.online);
+    target.removeEventListener?.("offline", listeners.offline);
+  };
+}
+
 type Options = {
   channelId: string;
   client: QueryClient;
@@ -49,16 +82,18 @@ type Options = {
  */
 function followChannel({ channelId, client, onStatus, onLost }: Options): () => void {
   type Timer = ReturnType<typeof setTimeout> | undefined;
-  const abort = new AbortController();
+  let attempt: AbortController | undefined; // a leitura em curso
   let stopped = false;
+  let gaveUp = false; // o WebSocket não serve aqui: só polling
   let status: LiveStatus | undefined;
   let socket: WebSocket | null = null;
   let subscribed = false;
-  let failures = 0; // tentativas seguidas sem chegar a assinar
+  let generation = 0; // muda quando a conexão é solta: o que esperava por ela desiste
+  let failures = 0; // tentativas seguidas sem assinar e ler
   let renewed = false; // já renovou o token desde a última assinatura
   let connectTimer: Timer;
   let retryTimer: Timer;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let readTimer: ReturnType<typeof setInterval> | undefined;
   let debounceTimer: Timer;
   let rereadTimer: Timer;
   let reading = false;
@@ -68,8 +103,9 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
     if (next === status) return;
     status = next;
     onStatus(next);
-    clearInterval(pollTimer);
-    if (next === "polling") pollTimer = setInterval(() => void read(), POLL_MS);
+    clearInterval(readTimer);
+    if (next === "reconnecting") return;
+    readTimer = setInterval(() => void read(), next === "live" ? LIVE_READ_MS : POLL_MS);
   }
 
   // --- releitura ---
@@ -90,13 +126,22 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
     clearTimeout(rereadTimer);
     while (readAgain && !stopped) {
       readAgain = false;
+      const during = socket;
+      attempt = new AbortController();
       try {
-        await refreshMessages(client, channelId, abort.signal);
+        await withTimeout(attempt, (signal) => refreshMessages(client, channelId, signal));
+        // Só aqui: assinar com a API fora do ar não pode zerar a espera e virar um laço.
+        if (subscribed) failures = 0;
       } catch (error) {
         if (stopped) return;
         if (error instanceof ApiError && error.status === 404) return lose();
-        // Ao vivo, o próximo evento pode demorar: a mudança anunciada não pode se perder.
-        if (status !== "polling") rereadTimer = setTimeout(() => void read(), POLL_MS);
+        if (status === "live" && socket === during && error instanceof ApiError && error.network) {
+          drop(); // sem rede para ler, a conexão também não vale: a releitura vem ao assinar de novo
+        } else if (status !== "polling") {
+          // Ao vivo, o próximo evento pode demorar: a mudança anunciada não pode se perder.
+          clearTimeout(rereadTimer);
+          rereadTimer = setTimeout(() => void read(), POLL_MS);
+        }
       }
     }
     reading = false;
@@ -107,6 +152,7 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
   /** Solta a conexão atual; o que ela ainda mandar é ignorado. */
   function release() {
     clearTimeout(connectTimer);
+    generation += 1;
     subscribed = false;
     if (!socket) return;
     const old = socket;
@@ -116,14 +162,15 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
   }
 
   async function connect() {
+    const mine = generation;
     let token: string | null;
     try {
       token = await getAccessToken();
     } catch {
-      if (!stopped) retry(false);
+      if (!stopped && mine === generation) retry(false);
       return;
     }
-    if (stopped || token === null) return; // sem sessão: o app já está indo para o login
+    if (stopped || mine !== generation || token === null) return; // sem sessão: o app já está indo para o login
     const used = token;
     let ws: WebSocket;
     try {
@@ -149,7 +196,6 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
       case "subscribed":
         clearTimeout(connectTimer);
         subscribed = true;
-        failures = 0;
         renewed = false;
         setStatus("live");
         scheduleRead(); // o que mudou antes da assinatura não gera evento
@@ -171,6 +217,7 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
   async function closed(code: number, used: string) {
     const wasLive = subscribed;
     release();
+    const mine = generation;
     if (code === CLOSE_BAD_FRAME) return giveUp(); // repetir os mesmos quadros daria no mesmo
     if (wasLive) setStatus("reconnecting");
     if (code === CLOSE_UNAUTHENTICATED) {
@@ -178,11 +225,11 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
       renewed = true;
       try {
         const token = await renewAccessToken(used);
-        if (stopped || token === null) return;
+        if (stopped || mine !== generation || token === null) return;
         // Recusado de novo logo após renovar: espera, para não virar um laço de renovações.
         if (token !== used && !again) return void connect();
       } catch {
-        if (stopped) return;
+        if (stopped || mine !== generation) return;
       }
     }
     retry(wasLive);
@@ -192,11 +239,30 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
     setStatus(wasLive ? "reconnecting" : "polling");
     const wait = Math.min(RETRY_FIRST_MS * 2 ** failures, RETRY_MAX_MS);
     failures += 1;
+    clearTimeout(retryTimer);
     retryTimer = setTimeout(() => void connect(), wait);
+  }
+
+  /** A conexão parece viva mas não é: solta e tenta de novo. */
+  function drop() {
+    release();
+    retry(true);
+  }
+
+  /** O app voltou ao primeiro plano ou a rede voltou: a conexão antiga pode estar morta sem avisar. */
+  function wake() {
+    void read();
+    if (gaveUp) return;
+    release();
+    clearTimeout(retryTimer);
+    failures = 0;
+    if (status === "live") setStatus("reconnecting");
+    void connect();
   }
 
   /** Desiste do WebSocket enquanto a tela estiver em foco; o polling continua. */
   function giveUp() {
+    gaveUp = true;
     release();
     setStatus("polling");
   }
@@ -208,14 +274,25 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
 
   function stop() {
     stopped = true;
-    abort.abort();
+    attempt?.abort();
     release();
+    appState.remove();
+    unlisten();
     clearTimeout(retryTimer);
     clearTimeout(debounceTimer);
     clearTimeout(rereadTimer);
-    clearInterval(pollTimer);
+    clearInterval(readTimer);
   }
 
+  const appState = AppState.addEventListener("change", (next) => {
+    if (next === "active") wake();
+  });
+  const unlisten = onNetworkChange({
+    online: wake,
+    offline: () => {
+      if (status === "live") drop();
+    },
+  });
   if (typeof WebSocket === "undefined") giveUp();
   else {
     setStatus("reconnecting");

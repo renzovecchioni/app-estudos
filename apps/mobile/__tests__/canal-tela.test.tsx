@@ -1,12 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, renderHook, screen, within } from "@testing-library/react-native";
 import { cloneElement, isValidElement, type ReactElement } from "react";
-import { FlatList, StyleSheet, type FlatListProps } from "react-native";
+import { FlatList, StyleSheet, Text, type FlatListProps } from "react-native";
 
 import CanalScreen from "@/app/(tabs)/comunidades/[id]/canal/[channelId]";
 import { ApiError, api, getAccessToken } from "@/api/client";
 import { communityKeys, useReaction } from "@/api/communities";
 import type { CommunityDetail, Me, MessageIn, MessageOut, ReactionCode } from "@/api/types";
+import { ThemeProvider } from "@/ui/theme";
 
 import { FakeWebSocket, installFakeWebSocket } from "../__mocks__/fakeWebSocket";
 import { renderScreen } from "./helpers/render";
@@ -385,6 +386,53 @@ describe("canal não encontrado", () => {
     await tick(1);
     expect(screen.getByText("Canal não encontrado")).toBeTruthy();
     expect(calls("GET", "/communities/k1")).toHaveLength(2);
+  });
+
+  test("canal novo com a releitura do detalhe falhando: oferece tentar de novo, não diz que não existe", async () => {
+    serve({ detail: LOST });
+    const { client } = await renderScreen(<Text>nada</Text>);
+    client.setQueryData(communityKeys.community("k1"), community({ channels: [] }));
+    await screen.rerender(
+      <QueryClientProvider client={client}>
+        <ThemeProvider scheme="light">
+          <CanalScreen />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    await tick(1);
+    await tick(2000); // a leitura é repetida uma vez antes de falhar
+    await tick(1);
+    expect(screen.queryByText("Canal não encontrado")).toBeNull();
+
+    // Ainda sem rede: tentar de novo falha e continua sem negar o canal.
+    await press("Tentar de novo");
+    await tick(2000);
+    await tick(1);
+    expect(screen.queryByText("Canal não encontrado")).toBeNull();
+
+    world.detail = community();
+    await press("Tentar de novo");
+    await tick(1);
+    await tick(1);
+    expect(screen.getByRole("header", { name: "# geral" })).toBeTruthy();
+  });
+
+  test("depois de uma releitura que falhou, a que dá certo sem o canal diz que ele não existe", async () => {
+    serve({ detail: community({ channels: [] }) });
+    let failures = 2; // a segunda leitura (a conferência) e a repetição dela
+    const answer = apiMock.getMockImplementation()!;
+    let reads = 0;
+    apiMock.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (path === "/communities/k1" && (reads += 1) > 1 && failures-- > 0) throw LOST;
+      return answer(path, init);
+    });
+    await show();
+    await tick(2000);
+    await tick(1);
+    expect(screen.queryByText("Canal não encontrado")).toBeNull();
+    await press("Tentar de novo");
+    await tick(1);
+    expect(screen.getByText("Canal não encontrado")).toBeTruthy();
   });
 });
 

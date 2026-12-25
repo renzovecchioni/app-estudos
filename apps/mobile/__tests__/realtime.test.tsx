@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, type InfiniteData } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { AppState } from "react-native";
 
 import { ApiError, api, getAccessToken, renewAccessToken } from "@/api/client";
 import { communityKeys, useMessages } from "@/api/communities";
@@ -63,8 +64,21 @@ const page = (ids: string[], next_cursor: string | null = null): MessagePage => 
 const clients: QueryClient[] = [];
 let uninstall: () => void;
 let consoleError: jest.SpyInstance;
+// O sistema visto pelo app: `AppState` e, na web, os eventos `online` e `offline` da janela.
+let appState: Set<(state: string) => void>;
+let network: Record<string, Set<() => void>>;
+const target = globalThis as unknown as Record<string, unknown>;
+const realTarget = { add: target.addEventListener, remove: target.removeEventListener };
 
 beforeEach(() => {
+  appState = new Set();
+  jest.spyOn(AppState, "addEventListener").mockImplementation(((_: string, listener: (s: string) => void) => {
+    appState.add(listener);
+    return { remove: () => void appState.delete(listener) };
+  }) as never);
+  network = { online: new Set(), offline: new Set() };
+  target.addEventListener = (name: string, listener: () => void) => void network[name]?.add(listener);
+  target.removeEventListener = (name: string, listener: () => void) => void network[name]?.delete(listener);
   jest.useFakeTimers();
   process.env.EXPO_PUBLIC_API_URL = "http://api.test";
   uninstall = installFakeWebSocket();
@@ -78,6 +92,9 @@ beforeEach(() => {
 afterEach(() => {
   expect(consoleError).not.toHaveBeenCalled();
   consoleError.mockRestore();
+  (AppState.addEventListener as jest.Mock).mockRestore();
+  target.addEventListener = realTarget.add;
+  target.removeEventListener = realTarget.remove;
   clients.splice(0).forEach((c) => c.clear());
   uninstall();
   jest.useRealTimers();
@@ -360,6 +377,148 @@ test("conexão que nunca responde conta como falha em 10 s", async () => {
   expect(result.current.status).toBe("polling");
   await tick(1000);
   expect(sockets()).toBe(2);
+});
+
+// --- conexão meio aberta: o fechamento nunca chega ---------------------------------------------------
+
+const foreground = () => act(async () => appState.forEach((listener) => listener("active")));
+const goes = (name: "online" | "offline") => act(async () => network[name].forEach((listener) => listener()));
+const LOST = new ApiError(0, "Sem conexão com o servidor", true);
+
+test("ao vivo e em silêncio, confere a primeira página a cada 45 s e continua ao vivo", async () => {
+  const { result } = await mount();
+  await goLive();
+  apiMock.mockClear();
+  await tick(44_000);
+  expect(reads()).toBe(0);
+  await tick(1000);
+  expect(reads()).toBe(1);
+  await tick(45_000);
+  expect(reads()).toBe(2);
+  expect(sockets()).toBe(1);
+  expect(result.current.status).toBe("live");
+});
+
+test("socket mudo com a rede caída deixa de estar ao vivo, vira polling e segue tentando", async () => {
+  const { result } = await mount();
+  await goLive();
+  const dead = ws();
+  apiMock.mockRejectedValue(LOST);
+  await tick(45_000);
+  expect(result.current.status).toBe("reconnecting");
+  expect(dead.closedByApp).toBe(true);
+  await tick(1000);
+  expect(sockets()).toBe(2);
+  await tick(10_000); // a nova conexão também não responde
+  expect(result.current.status).toBe("polling");
+  apiMock.mockReset().mockResolvedValue(page(["m1"]));
+  await tick(10_000);
+  expect(reads()).toBeGreaterThanOrEqual(1);
+});
+
+test("leitura pendurada conta como falha em 10 s e não bloqueia as próximas", async () => {
+  const { result } = await mount();
+  await goLive();
+  const signals: AbortSignal[] = [];
+  apiMock.mockReset().mockImplementation((_: string, init: { signal: AbortSignal }) => {
+    signals.push(init.signal);
+    return new Promise(() => {}); // nunca responde, nem ao cancelamento
+  });
+  await tick(45_000);
+  expect(reads()).toBe(1);
+  expect(result.current.status).toBe("live");
+  await tick(10_000);
+  expect(signals[0].aborted).toBe(true);
+  expect(result.current.status).toBe("reconnecting");
+
+  apiMock.mockReset().mockResolvedValue(page(["m1"]));
+  await tick(1000);
+  await goLive();
+  expect(reads()).toBe(1);
+  expect(result.current.status).toBe("live");
+});
+
+test("rede que só falha na leitura não vira um laço de reconexões", async () => {
+  await mount();
+  await goLive();
+  apiMock.mockRejectedValue(LOST);
+  await tick(44_700); // `goLive` já andou 300 ms
+  for (const wait of [1, 2, 4]) {
+    const before = sockets();
+    await tick(wait * 1000 - 1);
+    expect(sockets()).toBe(before);
+    await tick(1);
+    expect(sockets()).toBe(before + 1);
+    await goLive(); // assina, mas a leitura que segue falha
+  }
+});
+
+test("offline sai de Ao vivo; online reconecta e reconcilia sem duplicar", async () => {
+  apiMock.mockImplementation(async () => page(["m2", "m1"]));
+  const { result } = await both();
+  await goLive();
+  await tick(10);
+  expect(result.current.live.status).toBe("live");
+
+  apiMock.mockRejectedValue(LOST);
+  await goes("offline");
+  expect(result.current.live.status).not.toBe("live");
+  await tick(20_000);
+  expect(result.current.live.status).toBe("polling");
+
+  apiMock.mockReset().mockImplementation(async () => page(["m3", "m2", "m1"]));
+  const before = sockets();
+  await goes("online");
+  await tick();
+  expect(sockets()).toBe(before + 1); // na hora, sem esperar a próxima tentativa
+  await goLive();
+  await tick(10);
+  expect(result.current.live.status).toBe("live");
+  expect(ids(result.current.list.data)).toEqual(["m3", "m2", "m1"]);
+  await tick(40_000);
+  expect(sockets()).toBe(before + 1); // a tentativa que estava marcada foi cancelada
+});
+
+test("voltar ao primeiro plano relê na hora e troca a conexão", async () => {
+  const { result } = await mount();
+  await goLive();
+  const old = ws();
+  apiMock.mockClear();
+  await act(async () => appState.forEach((listener) => listener("background")));
+  expect(old.closedByApp).toBe(false);
+  await foreground();
+  await tick();
+  expect(reads()).toBe(1);
+  expect(old.closedByApp).toBe(true);
+  expect(sockets()).toBe(2);
+  expect(result.current.status).toBe("reconnecting");
+  await goLive();
+  expect(result.current.status).toBe("live");
+});
+
+test("voltar ao primeiro plano enquanto o token não chega não abre duas conexões", async () => {
+  let give!: (t: string) => void;
+  tokenMock.mockReturnValueOnce(new Promise((r) => (give = r)));
+  await mount();
+  await foreground();
+  await tick();
+  await act(async () => give("tok-1"));
+  await tick();
+  expect(sockets()).toBe(1);
+});
+
+test("quem desistiu do WebSocket só relê ao voltar; sem foco não ouve nada", async () => {
+  const { result, unmount } = await mount();
+  await goLive();
+  await drop(4400);
+  apiMock.mockClear();
+  await foreground();
+  await tick();
+  expect(reads()).toBe(1);
+  expect(sockets()).toBe(1);
+  expect(result.current.status).toBe("polling");
+  await act(async () => unmount());
+  expect([appState.size, network.online.size, network.offline.size]).toEqual([0, 0, 0]);
 });
 
 // --- sem WebSocket e ciclo de vida -------------------------------------------------------------------
