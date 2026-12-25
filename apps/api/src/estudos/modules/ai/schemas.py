@@ -191,3 +191,23 @@ class SentMessageOut(BaseModel):
     usage: ChatUsageOut
     truncated: bool  # a resposta parou no limite de tamanho
     pdf_truncated: bool  # só o começo do PDF anexado foi lido
+
+
+# --- compartilhar ----------------------------------------------------------------------------
+
+
+class SaveToSubjectIn(BaseModel):
+    """Matéria (do catálogo ou do usuário) que recebe a resposta como nota. O título é opcional:
+    sem ele, vale a primeira linha da resposta."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject_id: UUID
+    title: (
+        Annotated[
+            str,
+            StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+            AfterValidator(no_nul),
+        ]
+        | None
+    ) = None

@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.text import normalize_search
+from estudos.modules.ai.sharing import get_own_assistant_message
 from estudos.modules.communities.models import Community
 from estudos.modules.communities.visibility import (
     COMMUNITY_NOT_FOUND,
@@ -113,6 +114,18 @@ async def _check_community(session: AsyncSession, user: User, community_id: UUID
         raise HTTPException(status.HTTP_404_NOT_FOUND, COMMUNITY_NOT_FOUND)
 
 
+async def _check_ai_message(session: AsyncSession, user: User, ai_message_id: UUID | None) -> bool:
+    """Resposta do Tutor que originou o post: so a do PROPRIO autor e do assistente.
+
+    404 igual ao de um id que nao existe (nao revela mensagem alheia). E a unica origem do
+    selo de IA do post; o texto continua livre (o autor pode mudar tudo).
+    """
+    if ai_message_id is None:
+        return False
+    await get_own_assistant_message(session, user, ai_message_id)
+    return True
+
+
 def _search_text(*parts: str | None) -> str:
     return normalize_search(" ".join(p for p in parts if p))[:SEARCH_TEXT_MAX]
 
@@ -127,6 +140,7 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
             "Seu perfil e so para seguidores: o post tambem precisa ser so para seguidores",
         )
 
+    ai_generated = await _check_ai_message(session, user, data.ai_message_id)
     await _check_community(session, user, data.community_id)
     subject_id, topic_id = await _resolve_scope(session, user, data.subject_id, data.topic_id)
     files = await _lock_attachments(session, user, data.attachment_file_ids)
@@ -169,6 +183,7 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
         community_id=data.community_id,
         question=question,
         achievement=achievement,
+        ai_generated=ai_generated,
         search_text=_search_text(data.title, body, question["statement"] if question else None),
     )
     session.add(post)
@@ -343,6 +358,7 @@ async def build_post_outs(
                 supported_by_me=row.supported_by_me,
                 saved_by_me=row.saved_by_me,
                 status="em_analise" if post.hidden_at is not None else "visible",
+                ai_generated=post.ai_generated,
                 created_at=post.created_at,
             )
         )

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.ratelimit import rate_limit
-from estudos.modules.ai import consent, policy, preferences, quota, tutor
+from estudos.modules.ai import consent, policy, preferences, quota, sharing, tutor
 from estudos.modules.ai.consent import ConsentedUser
 from estudos.modules.ai.deps import LLMDep, StorageDep
 from estudos.modules.ai.schemas import (
@@ -17,9 +17,11 @@ from estudos.modules.ai.schemas import (
     MessageIn,
     PreferencesIn,
     PreferencesOut,
+    SaveToSubjectIn,
     SentMessageOut,
     UsageOut,
 )
+from estudos.modules.materials.schemas import MaterialOut
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -29,6 +31,7 @@ _consent_write = Depends(rate_limit("ai_consent", 20, 60))
 _preferences_write = Depends(rate_limit("ai_preferences", 30, 60))
 _conversation_write = Depends(rate_limit("ai_conversations", 30, 60))
 _chat_limit = Depends(rate_limit("ai_chat", 30, 60))
+_save_limit = Depends(rate_limit("ai_save", 30, 60))
 
 
 @router.get(
@@ -145,3 +148,19 @@ async def send_message(
 ):
     """Envia a mensagem e devolve a resposta inteira da IA (sem streaming)."""
     return await tutor.send_message(session, storage, llm, user, conversation_id, body)
+
+
+# --- compartilhar --------------------------------------------------------------------------
+
+
+@router.post(
+    "/messages/{ai_message_id}/save-to-subject",
+    response_model=MaterialOut,
+    dependencies=[_save_limit],
+)
+async def save_message_to_subject(
+    ai_message_id: UUID, body: SaveToSubjectIn, user: ConsentedUser, session: SessionDep
+):
+    """Salva a resposta do assistente como nota da matéria, com o selo de IA. Uma vez por matéria
+    (409). Não chama o modelo e não conta como estudo."""
+    return await sharing.save_to_subject(session, user, ai_message_id, body.subject_id, body.title)

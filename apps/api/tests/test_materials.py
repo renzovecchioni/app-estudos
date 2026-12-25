@@ -38,7 +38,7 @@ async def test_create_note_link_pdf_image(client, ana, catalog):
     assert link.json()["url"] == "https://exemplo.com/a?b=1"
     assert pdf.json()["file_id"] and img.json()["file_id"]
     keys = {"id", "subject_id", "kind", "title", "body", "url", "file_id", "created_at"}
-    assert keys | {"origin", "source_label"} == set(note.json())
+    assert keys | {"origin", "source_label", "ai_generated"} == set(note.json())
     # Material criado pelo proprio usuario e sempre "own", sem rotulo de origem.
     assert (note.json()["origin"], note.json()["source_label"]) == ("own", None)
 
@@ -207,7 +207,7 @@ async def test_flashcard_create_list_search_delete(client, ana, catalog):
     sid = catalog["subject_id"]
     r = await _card(client, ana, sid)
     assert r.status_code == 201, r.text
-    assert set(r.json()) == {"id", "subject_id", "front", "back", "created_at"}
+    assert set(r.json()) == {"id", "subject_id", "front", "back", "ai_generated", "created_at"}
     await _card(client, ana, sid, "Independência", "P(A∩B)=P(A)P(B)")
     h = auth(ana)
     assert len((await client.get("/flashcards", params={"subject_id": sid}, headers=h)).json()) == 2

@@ -42,6 +42,7 @@ POST_OUT_KEYS = {
     "supported_by_me",
     "saved_by_me",
     "status",
+    "ai_generated",
     "created_at",
 }
 

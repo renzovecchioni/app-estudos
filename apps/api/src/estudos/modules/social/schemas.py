@@ -73,6 +73,16 @@ class PostIn(BaseModel):
     attachment_file_ids: list[UUID] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
     question: QuestionIn | None = None
     achievement_type: AchievementType | None = None
+    # Resposta do Tutor (do proprio autor) que originou o post: e a UNICA forma de marcar o post
+    # como gerado por IA. A flag `ai_generated` mandada no corpo e descartada em `_drop_flag`.
+    ai_message_id: UUID | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_flag(cls, data):
+        if isinstance(data, dict) and "ai_generated" in data:
+            data = {k: v for k, v in data.items() if k != "ai_generated"}
+        return data
 
     @field_validator("attachment_file_ids")
     @classmethod
@@ -194,6 +204,7 @@ class PostOut(BaseModel):
     supported_by_me: bool
     saved_by_me: bool
     status: PostStatus
+    ai_generated: bool  # publicado a partir de uma resposta da IA: o app mostra o aviso
     created_at: datetime
 
 

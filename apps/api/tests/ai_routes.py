@@ -43,6 +43,13 @@ AI_ROUTES: list[AiRoute] = [
         needs_consent=True,
         body={"text": "Oi", "mode": "free"},
     ),
+    AiRoute(
+        "POST",
+        "/ai/messages/{ai_message_id}/save-to-subject",
+        actor="owner",
+        needs_consent=True,
+        body={"subject_id": "00000000-0000-4000-8000-000000000001"},
+    ),
 ]
 
 

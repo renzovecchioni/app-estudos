@@ -5,8 +5,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-Kind = Literal["note", "link", "pdf", "image"]
-Origin = Literal["own", "post", "message"]
+# O que o cliente pode criar (`MaterialIn`): nunca mapa mental, exercicios nem origem de IA.
+InputKind = Literal["note", "link", "pdf", "image"]
+# So nas SAIDAS e no filtro de listagem: os tipos e origens gerados pelo servidor (Fase 6).
+Kind = Literal["note", "link", "pdf", "image", "mindmap", "exercises"]
+Origin = Literal["own", "post", "message", "ai", "recording"]
 
 
 def _clean_url(url: str) -> str:
@@ -29,7 +32,7 @@ class MaterialIn(BaseModel):
     `source_*`) mandados pelo cliente sao ignorados; so `save-to-subject` os grava."""
 
     subject_id: UUID
-    kind: Kind
+    kind: InputKind
     title: str = Field(min_length=1, max_length=200)
     body: str | None = Field(default=None, max_length=20000)
     url: str | None = Field(default=None, max_length=2000)
@@ -77,6 +80,7 @@ class MaterialOut(BaseModel):
     file_id: UUID | None
     origin: Origin
     source_label: str | None
+    ai_generated: bool  # so saida: o cliente nunca a envia (o app mostra "Gerado por IA")
     created_at: datetime
 
 
@@ -100,4 +104,5 @@ class FlashcardOut(BaseModel):
     subject_id: UUID
     front: str
     back: str
+    ai_generated: bool  # so saida
     created_at: datetime

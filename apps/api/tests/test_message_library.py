@@ -55,6 +55,7 @@ ALREADY_SAVED = {"detail": "Esta mensagem ja esta nesta materia"}
 SUBJECT_NOT_FOUND = {"detail": "Disciplina nao encontrada"}
 OUT_FIELDS = {
     "id", "subject_id", "kind", "title", "body", "url", "file_id", "origin", "source_label",
+    "ai_generated",
     "created_at",
 }  # fmt: skip
 
