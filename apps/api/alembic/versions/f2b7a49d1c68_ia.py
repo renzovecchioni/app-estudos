@@ -211,6 +211,11 @@ def upgrade() -> None:
     op.add_column('materials', sa.Column('ai_generated', sa.Boolean(), server_default='false', nullable=False))
     op.add_column('flashcards', sa.Column('ai_generated', sa.Boolean(), server_default='false', nullable=False))
     op.add_column('posts', sa.Column('ai_generated', sa.Boolean(), server_default='false', nullable=False))
+    # Nota salva de uma resposta do Tutor: um material por (mensagem, materia). Apagar a conversa
+    # solta o vinculo (o material salvo continua).
+    op.add_column('materials', sa.Column('source_ai_message_id', sa.Uuid(), nullable=True))
+    op.create_foreign_key('fk_materials_source_ai_message', 'materials', 'ai_messages', ['source_ai_message_id'], ['id'], ondelete='SET NULL')
+    op.create_index('uq_materials_ai_message_per_subject', 'materials', ['source_ai_message_id', 'subject_id'], unique=True, postgresql_where=sa.text('source_ai_message_id IS NOT NULL'))
     op.drop_constraint('ck_materials_kind', 'materials', type_='check')
     op.create_check_constraint('ck_materials_kind', 'materials', "kind IN ('note','link','pdf','image','mindmap','exercises')")
     op.drop_constraint('ck_materials_origin', 'materials', type_='check')
@@ -239,6 +244,9 @@ def downgrade() -> None:
     op.drop_constraint('ck_materials_kind', 'materials', type_='check')
     op.execute("UPDATE materials SET kind = 'note' WHERE kind IN ('mindmap','exercises')")
     op.create_check_constraint('ck_materials_kind', 'materials', "kind IN ('note','link','pdf','image')")
+    op.drop_index('uq_materials_ai_message_per_subject', table_name='materials')
+    op.drop_constraint('fk_materials_source_ai_message', 'materials', type_='foreignkey')
+    op.drop_column('materials', 'source_ai_message_id')
     op.drop_column('posts', 'ai_generated')
     op.drop_column('flashcards', 'ai_generated')
     op.drop_column('materials', 'ai_generated')

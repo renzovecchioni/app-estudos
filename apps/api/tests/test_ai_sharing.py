@@ -88,6 +88,7 @@ async def test_save_assistant_message_creates_ai_note_in_subject(client, fake_ll
     [row] = await _materials(ana["id"])
     assert (row.kind, row.origin, row.ai_generated) == ("note", "ai", True)
     assert row.body == ANSWER and row.source_post_id is None and row.source_message_id is None
+    assert str(row.source_ai_message_id) == message["id"]
     # Aparece na biblioteca como qualquer material, com o selo.
     r = await client.get(f"/materials?subject_id={subject_id}", headers=auth(ana))
     assert [m["id"] for m in r.json()] == [body["id"]] and r.json()[0]["ai_generated"] is True
@@ -128,6 +129,49 @@ async def test_two_saves_at_once_create_one_material(client, fake_llm):
 
     assert sorted(r.status_code for r in results) == [200, 409, 409, 409]
     assert len(await _materials(ana["id"])) == 1
+
+
+async def test_two_messages_with_identical_text_can_both_be_saved_in_one_subject(client, fake_llm):
+    ana = await _consented(client)
+    first = await _answer(client, fake_llm, ana, "Resposta idêntica")
+    second = await _answer(client, fake_llm, ana, "Resposta idêntica")
+    assert first["id"] != second["id"]
+    subject_id = await _own_subject(client, ana)
+
+    assert (await _save(client, ana, first["id"], subject_id)).status_code == 200
+    assert (await _save(client, ana, second["id"], subject_id)).status_code == 200
+    assert (await _save(client, ana, second["id"], subject_id)).status_code == 409
+    assert len(await _materials(ana["id"])) == 2
+
+
+async def test_editing_the_saved_note_does_not_allow_saving_the_same_message_again(
+    client, fake_llm
+):
+    ana = await _consented(client)
+    message = await _answer(client, fake_llm, ana)
+    subject_id = await _own_subject(client, ana)
+    assert (await _save(client, ana, message["id"], subject_id)).status_code == 200
+    # Não há rota de edição de material: muda o corpo (e o título) por update direto.
+    async with SessionLocal() as s:
+        row = await s.scalar(select(Material).where(Material.user_id == UUID(ana["id"])))
+        row.body, row.title = "Texto que o aluno reescreveu", "Meu título"
+        await s.commit()
+
+    assert (await _save(client, ana, message["id"], subject_id)).status_code == 409
+    assert len(await _materials(ana["id"])) == 1
+
+
+async def test_deleting_the_conversation_keeps_the_note_and_frees_the_link(client, fake_llm):
+    ana = await _consented(client)
+    message = await _answer(client, fake_llm, ana)
+    subject_id = await _own_subject(client, ana)
+    assert (await _save(client, ana, message["id"], subject_id)).status_code == 200
+    async with SessionLocal() as s:
+        conversation_id = (await s.get(AiMessage, UUID(message["id"]))).conversation_id
+    r = await client.delete(f"/ai/conversations/{conversation_id}", headers=auth(ana))
+    assert r.status_code == 204
+    [row] = await _materials(ana["id"])
+    assert row.source_ai_message_id is None and row.body == ANSWER
 
 
 async def test_cannot_save_user_message_or_foreign_message(client, fake_llm):

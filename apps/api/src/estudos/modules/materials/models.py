@@ -56,6 +56,14 @@ class Material(IdMixin, CreatedAtMixin, Base):
             "source_message_id IS NULL OR source_position IS NOT NULL",
             name="ck_materials_message_position",
         ),
+        # Nota salva de uma resposta do Tutor: um material por (mensagem, materia).
+        Index(
+            "uq_materials_ai_message_per_subject",
+            "source_ai_message_id",
+            "subject_id",
+            unique=True,
+            postgresql_where=text("source_ai_message_id IS NOT NULL"),
+        ),
         # A copia vem de um post ou de uma mensagem, nunca dos dois.
         CheckConstraint(
             "source_post_id IS NULL OR source_message_id IS NULL",
@@ -80,6 +88,10 @@ class Material(IdMixin, CreatedAtMixin, Base):
     source_label: Mapped[str | None] = mapped_column(String(100))
     # Posicao do anexo no post ou na mensagem (0 a 3); a nota de um post sem anexo usa 0.
     source_position: Mapped[int | None] = mapped_column(SmallInteger)
+    # Resposta do Tutor de onde a nota veio; apagar a conversa solta o vinculo, a nota fica.
+    source_ai_message_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("ai_messages.id", ondelete="SET NULL", name="fk_materials_source_ai_message")
+    )
     # Gerado pela IA (Fase 6): o app mostra o selo "Gerado por IA".
     ai_generated: Mapped[bool] = mapped_column(Boolean, server_default="false")
 

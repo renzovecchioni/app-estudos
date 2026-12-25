@@ -9,7 +9,8 @@ A resposta so sai do chat por ato do proprio dono, e sempre com a marca de IA:
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.ai.models import AiMessage
@@ -51,26 +52,18 @@ async def save_to_subject(
 ) -> Material:
     """Grava a resposta como nota da materia. Mensagem primeiro, materia depois (404 igual).
 
-    Uma vez por (mensagem, materia): o esquema nao tem coluna que ligue o material a mensagem
-    de IA, entao a repeticao e detectada por uma consulta TRAVADA (advisory lock por usuario e
-    materia, mantida ate o commit) pelo texto da propria resposta numa nota de IA da mesma
-    materia. Salvar duas respostas de texto identico na mesma materia conta como a mesma.
+    Uma vez por (mensagem, materia), garantido pelo indice unico parcial
+    `uq_materials_ai_message_per_subject` (a pre-checagem so devolve o 409 limpo; a corrida cai no
+    `IntegrityError`, que vira o mesmo 409). Mensagens diferentes de texto igual nao colidem e
+    editar o corpo da nota salva nao abre brecha.
     """
-    owner_id = user.id  # o commit expira `user`
+    owner_id = user.id  # o commit e o rollback expiram `user`
     message = await get_own_assistant_message(session, user, message_id)
     await get_visible_subject(session, user, subject_id)
-    await session.execute(
-        select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"ai_save:{owner_id}:{subject_id}", 0))
-        )
-    )
+    # Pre-checagem so para o 409 limpo; a garantia e o indice unico (mensagem, materia).
     already = await session.scalar(
         select(Material.id).where(
-            Material.user_id == owner_id,
-            Material.subject_id == subject_id,
-            Material.origin == "ai",
-            Material.kind == "note",
-            Material.body == message.content,
+            Material.source_ai_message_id == message.id, Material.subject_id == subject_id
         )
     )
     if already is not None:
@@ -82,10 +75,16 @@ async def save_to_subject(
         title=(title or default_title(message.content))[:TITLE_MAX],
         body=message.content,
         origin="ai",
+        source_ai_message_id=message.id,
         source_label=AI_LABEL,
         ai_generated=True,
     )
     session.add(material)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Outra requisicao salvou a mesma resposta nesta materia ao mesmo tempo.
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
     await session.refresh(material)
     return material
