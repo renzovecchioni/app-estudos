@@ -341,7 +341,7 @@ async def test_handler_exception_is_recorded_truncated_and_never_crashes_the_loo
     async def handle(session, job):
         session.add(Job(kind="efeito", user_id=job.user_id, payload={}))
         await session.flush()
-        raise RuntimeError("segredo-do-prompt " + "x" * 2000)
+        raise RuntimeError("USER-SECRET-TEXT " + "x" * 2000)
 
     job = await _enqueue(user_id)
     assert await worker.run_once(SessionLocal, "w1", now=T0) is True
@@ -349,11 +349,33 @@ async def test_handler_exception_is_recorded_truncated_and_never_crashes_the_loo
     assert (row.status, row.attempts) == ("queued", 1)
     assert row.run_after == T0 + timedelta(seconds=30)
     assert len(row.last_error) <= 500
-    assert row.last_error.startswith("RuntimeError: segredo-do-prompt")
-    assert "x" * 201 not in row.last_error
+    # Excecao comum: so a classe, nunca a mensagem (pode citar texto do usuario).
+    assert row.last_error == "RuntimeError"
     # O trabalho do handler que falhou foi desfeito (outra transacao).
     async with SessionLocal() as s:
         assert await s.scalar(select(Job.id).where(Job.kind == "efeito")) is None
+
+
+async def test_last_error_keeps_message_only_for_fixed_text_errors(handlers, user_id):
+    from estudos.modules.ai.providers.base import ProviderRefused, ProviderTimeout
+
+    errors = iter(
+        [NonRetryable("mensagem fixa " + "y" * 400), ProviderRefused(), ProviderTimeout()]
+    )
+
+    @register("demo")
+    async def handle(session, job):
+        raise next(errors)
+
+    seen = []
+    for _ in range(3):
+        job = await _enqueue(user_id)
+        await worker.run_once(SessionLocal, "w", now=T0)
+        seen.append((await _get(job.id)).last_error)
+    assert seen[0] == "NonRetryable: mensagem fixa " + "y" * (200 - len("mensagem fixa "))
+    assert seen[1] == f"ProviderRefused: {ProviderRefused.message}"
+    assert seen[2] == f"ProviderTimeout: {ProviderTimeout.message}"
+    assert all(len(e) <= 500 for e in seen)
 
 
 async def test_failed_job_retries_with_backoff_then_fails_after_max_attempts(handlers, user_id):

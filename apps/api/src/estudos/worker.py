@@ -21,6 +21,7 @@ from estudos.core.db import SessionLocal
 from estudos.core.jobs import JOB_HANDLERS, Job, NonRetryable, claim, complete, fail, recover_stale
 from estudos.core.storage import Storage, get_storage
 from estudos.modules.ai import handlers as ai_handlers  # noqa: F401  (registra os handlers)
+from estudos.modules.ai.providers.base import _ProviderFailure
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +33,16 @@ SessionFactory = Callable[[], AsyncSession]
 
 
 def _describe(exc: BaseException) -> str:
-    """Classe e mensagem curta: nunca o conteudo (prompt, chave, arquivo) que o erro possa citar."""
-    return f"{type(exc).__name__}: {str(exc)[:ERROR_MESSAGE_CHARS]}"
+    """O que vai para `last_error`: a classe sempre; a mensagem so de erro com texto fixo.
+
+    `NonRetryable` e os erros do provedor (`_ProviderFailure` e subclasses, que nao aceitam texto
+    livre) trazem mensagem escrita por nos. Qualquer outra excecao (SQL, asyncpg, ValueError...)
+    pode citar parametros e texto do usuario na mensagem, entao so a classe e gravada.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, NonRetryable | _ProviderFailure):
+        return f"{name}: {str(exc)[:ERROR_MESSAGE_CHARS]}"
+    return name
 
 
 async def _finish_running(
