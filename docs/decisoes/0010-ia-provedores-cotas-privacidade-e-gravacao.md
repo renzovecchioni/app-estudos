@@ -16,7 +16,8 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 - Recusa, resposta vazia e `max_tokens` não são sucesso nos trabalhos do worker (`refused`, `provider_error`, `output_too_long`). No Tutor, resposta cortada é entregue com `truncated=true`.
 
 ### Consentimento e idade
-- `ai_consents` (versão `"2026-12"`). Sem aceite ativo, 403 `consent_required` em toda rota de IA e de gravação, exceto `GET/PUT/DELETE /ai/consent`, `GET /ai/usage`, `GET/PUT/DELETE /ai/preferences` e `DELETE /ai/data`. Revogar bloqueia novos usos e não apaga conteúdo.
+- `ai_consents` (versão `"2026-12-26"`). Aceite ativo = não revogado **e da versão atual do texto** (`consent.is_active`, a única definição): mudar o texto pede versão nova e todos aceitam de novo antes do próximo uso (o app avisa que os termos mudaram). Sem aceite ativo, 403 `consent_required` em toda rota de IA e de gravação, exceto `GET/PUT/DELETE /ai/consent`, `GET /ai/usage`, `GET/PUT/DELETE /ai/preferences` e `DELETE /ai/data`. Revogar bloqueia novos usos e não apaga conteúdo.
+- `PATCH /ai/consent {use_history}` muda só o histórico de um aceite ativo e nunca reativa um revogado (403 `consent_required`); é o que o botão de histórico do app usa. `PUT` é só o aceite.
 - Menor restrito (ADR 0005) usa Tutor, Criar materiais e Gravar aula; **o histórico de erros nunca entra no contexto dele** (403 ao tentar ligar; a regra é reconferida na leitura). Regra única em `ai/policy.py` (`can_use_history`, `can_record_lesson`, hoje sempre `True`).
 
 ### Cotas (`ai/quota.py`)
@@ -28,7 +29,8 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 
 ### Contexto (`ai/context.py`) e privacidade
 - Entra só: matéria e assunto, questão escolhida, materiais escolhidos (notas e texto de PDF, até 3 e 8.000 caracteres), histórico (opt-in, adulto) e preferências **declaradas**. O servidor nunca acrescenta por conta própria nome, `username`, e-mail, nascimento, bio, posts, mensagens ou dados de outros.
-- **Exceção: o que o aluno escolhe enviar pode ter conteúdo de terceiros.** Em um post de questão da Rede, "Perguntar ao Tutor" preenche o campo com o enunciado e as alternativas escritos por outro usuário (`questionDraft`), que vão ao provedor externo quando o aluno toca em enviar. O mesmo vale para o que ele colar e para o que copiar para a própria biblioteca (posts e mensagens salvos) e depois escolher como material. O texto do aceite ("o app não envia […] posts, mensagens nem dados de outras pessoas") não menciona essa exceção e precisa ser ajustado antes de usuários reais.
+- **Exceção: o que o aluno escolhe enviar pode ter conteúdo de terceiros.** Em um post de questão da Rede, "Perguntar ao Tutor" preenche o campo com o enunciado e as alternativas escritos por outro usuário (`questionDraft`), que vão ao provedor externo quando o aluno toca em enviar. O mesmo vale para o que ele colar e para o que copiar para a própria biblioteca (posts e mensagens salvos) e depois escolher como material. O texto do aceite e o cartão do app dizem isso: o app não **acrescenta por conta própria** posts, mensagens nem dados de outros, mas o que o aluno escolhe enviar vai como está e pode ter conteúdo de outras pessoas.
+- O teto de tamanho nunca corta em silêncio: `sources_used` diz "2 materiais (só a parte inicial)" (também quando um material ficou inteiro de fora) e "gravação (parte inicial)".
 - Texto de usuário, material, PDF e transcrição vai delimitado e é tratado como dado. Saída de IA é texto puro no app, com o selo "Gerado por IA".
 - Nenhum prompt, resposta, transcrição ou nome de arquivo vai para log; o engine usa `hide_parameters` e um `handle_error` que corta a mensagem do banco.
 - O que é de outro usuário responde 404.
@@ -37,7 +39,7 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 - Modos `free`, `explain`, `steps`, `hint` (nível 1 a 3, só o próximo passo), `similar`, `topic`, `check`. Gabarito e solução oficial só em `explain` e `steps`, e só para questão do catálogo. Conversar não cria tentativa nem conta como estudo.
 - Texto até 4.000 caracteres; até 3 imagens (5 MiB cada) e 1 PDF (30 páginas, 20.000 caracteres). Histórico de 12 mensagens, 100 por conversa, 200 conversas.
 - PDF: extração em até 2 threads por processo, fila de 8 (acima: 503 `busy`), prazo de 10 s, sem conexão do banco presa.
-- A resposta só sai do chat por ato do dono: salvar como nota na matéria ou publicar na Rede (`ai_message_id`, que marca `posts.ai_generated`).
+- A resposta só sai do chat por ato do dono: salvar como nota na matéria ou publicar na Rede (`ai_message_id`, que marca `posts.ai_generated`). O selo acompanha a cópia do post para a biblioteca.
 
 ### Geração de material
 - Tipos `summary`, `flashcards` (até 40), `mindmap` (profundidade 4, 60 nós), `exercises` (20), `simulado` (30), `guide`, `exam_review`. Fontes: até 3 materiais, texto de 6.000 caracteres, gravação pronta (transcrição até 60.000 caracteres) ou só o assunto.
@@ -50,7 +52,7 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 - Antes de transcrever, a duração é medida pelos pacotes: desconhecida → `duration_unknown` (cota devolvida); acima de `declarado × 1,1 + 1 min` ou de 121 min → `duration_mismatch` (cobra os declarados).
 - Trechos com baixa confiança são marcados com `[?]`; o resumo cita `refs` e itens só apoiados neles saem com `needs_review`. Resumo até 120.000 caracteres de transcrição (`truncated`).
 - Retenção 7, 30 (padrão) ou 90 dias a partir do envio; o worker apaga áudio, trechos, resumo e linha. Cadastro sem áudio vence em 7 dias. O que foi salvo fica.
-- Salvar vale uma vez por (gravação, matéria).
+- Salvar vale uma vez por (gravação, matéria). Da gravação que **falhou** e tem transcrição dá para salvar só a transcrição (`parts=["transcript"]`); ela vence no mesmo prazo de guarda. Quem a salva e depois tem sucesso ao tentar de novo só consegue salvar o resumo em outra matéria.
 
 ### Trabalhos
 `jobs` no Postgres, `FOR UPDATE SKIP LOCKED`, 3 tentativas com espera de 30 s × 2ⁿ, batimento de 60 s, posse reconferida antes do commit, `running` há mais de 15 min volta à fila. Handlers são idempotentes. Manutenção a cada 5 min.
@@ -68,7 +70,6 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Um só usuário pode ocupar as 8 vagas de extração de PDF e causar 503 nos anexos dos outros.
 - Envio concorrente pode passar um pouco das 100 mensagens por conversa. Sem deduplicação por conteúdo.
 - `DELETE /ai/data` devolve a reserva de um chat em andamento, o que permite exceder a cota em paralelo (limitado pelo rate limit).
-- Aceitar os termos de novo por uma tela desatualizada: o botão de histórico usa `PUT /ai/consent` com `accept=true` e reativa um aceite revogado em outro aparelho.
 - Gerações **salvas nunca expiram** (o texto colado é limpo, o resultado fica).
 
 ### Desempenho e operação
@@ -81,7 +82,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Orçamento de tokens da geração menor que os tetos do esquema: pedido grande pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês).
 - Bytes órfãos se o storage falhar depois do commit (sem varredura). S3 continua pendente.
 - Um trabalho na fila há mais de 15 min (worker parado) deixa de contar na cota até rodar. Linhas de `jobs` não são apagadas.
-- Gravação cujo resumo falha com `output_too_long` mantém transcrição legível, mas não dá para salvá-la nem usá-la como fonte (`save` exige `ready`).
+- Gravação cujo resumo falha com `output_too_long` mantém a transcrição legível e salvável, mas não serve de fonte para gerar material (a nota salva serve).
 
 ### App
 - Sem chave de idempotência nos POSTs. Após falha de rede incerta o app relê o servidor antes de reenviar; a janela de 130 s do Tutor é **heurística**, e uma geração idêntica recente pode ser confundida com a nova.
@@ -89,8 +90,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - O acompanhamento (polling) para ao sair da tela, mas **não** ao ir para segundo plano (não há `focusManager` ligado ao `AppState`).
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
 - Envio de áudio lento (acima de ~15 min, a validade do token) recebe 401 no fim e falha sempre: o app só renova depois do 401, e reenvia tudo uma vez.
-- **Risco no nativo:** o `fetch` do Expo (SDK 58) recusa parte de `FormData` no formato `{uri, name, type}`, usado por `lib/upload.ts` (biblioteca, anexos do Tutor, Rede e Comunidades). Visto na leitura do código do Expo, não em aparelho; só a web foi verificada. O áudio usa `XMLHttpRequest` e não passa por esse caminho.
-- Copiar para a biblioteca um post marcado como IA **perde o selo** (`ai_generated=false` na cópia).
+- Envio de arquivo no nativo: o `fetch` do Expo (SDK 58) recusa a parte `{uri, name, type}` do `FormData`, então **todo** upload (`useUploadFile` e o áudio) passa por `uploadWithProgress` (`XMLHttpRequest`). Verificado por teste e na leitura do código do Expo, **não em aparelho**.
 - Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20.
 - Câmera, microfone e `expo-file-system` exigem **novo development build**.
 
