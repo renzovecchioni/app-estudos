@@ -108,5 +108,8 @@ export function useAttachments(
     if (list.length) update((current) => [...list, ...current]);
   }
 
-  return { items, pickError, add, retry, remove, discardAll, release, restore, full: items.length >= MAX_ATTACHMENTS };
+  /** A lista de agora, sem esperar a próxima renderização (quem sai da tela lê aqui, não o último `items`). */
+  const getItems = () => ref.current;
+
+  return { items, getItems, pickError, add, retry, remove, discardAll, release, restore, full: items.length >= MAX_ATTACHMENTS };
 }

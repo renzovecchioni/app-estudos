@@ -116,6 +116,9 @@ export default function TutorChatScreen() {
   const deleteFile = useDeleteFile();
   const deleteRef = useRef(deleteFile.mutate);
   deleteRef.current = deleteFile.mutate;
+  // Arquivos que o "Voltar" mandou apagar: o cleanup de desmontar nunca os guarda como rascunho, tenha o
+  // `DELETE` dado certo ou não (409: a mensagem foi gravada tarde e o arquivo está em uso, não é rascunho).
+  const discardedIds = useRef(new Set<string>());
   useEffect(() => {
     dropDraftFiles(id); // a bandeja desta tela está viva (o que ficou guardado já foi lido ao montar)
     markMounted(id);
@@ -123,7 +126,10 @@ export default function TutorChatScreen() {
     return () => {
       markUnmounted(id);
       const failed = pendingRef.current?.state === "failed" ? pendingRef.current.attachments : [];
-      keepDraftFiles(id, [...trayRef.current.items, ...failed]);
+      keepDraftFiles(
+        id,
+        [...trayRef.current.getItems(), ...failed].filter((a) => !a.fileId || !discardedIds.current.has(a.fileId)),
+      );
     };
   }, [id]);
 
@@ -136,6 +142,7 @@ export default function TutorChatScreen() {
     // ficam contando no teto de arquivos sem uso. Em uso (mensagem que chegou mesmo assim), o servidor recusa
     // a exclusão (409) e nada se perde.
     if (chat.pending?.state === "failed") attachments.restore(chat.pending.attachments);
+    attachments.getItems().forEach((a) => a.fileId && discardedIds.current.add(a.fileId));
     attachments.discardAll();
     if (router.canGoBack()) router.back();
     else router.replace(tutorHref());
