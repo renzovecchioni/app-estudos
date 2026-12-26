@@ -7,7 +7,9 @@ import { ApiError, api, uploadWithProgress } from "@/api/client";
 import * as TabsLayout from "@/app/(tabs)/_layout";
 import * as IaLayout from "@/app/(tabs)/ia/_layout";
 import RecordingNowScreen from "@/app/(tabs)/ia/gravar/gravando";
+import RecordingScreen from "@/app/(tabs)/ia/gravar/[id]";
 import RecordScreen from "@/app/(tabs)/ia/gravar/index";
+import RecordingsScreen from "@/app/(tabs)/ia/gravar/lista";
 import { clearHandoff } from "@/features/ia/recordingHandoff";
 import { ThemeProvider } from "@/ui/theme";
 
@@ -52,6 +54,8 @@ beforeEach(() => {
     if (path === "/learn/subjects") return [{ subject_id: "s1", name: "Probabilidade" }];
     if (path === "/recordings" && method === "POST") return recording();
     if (path === "/recordings/r1/notes") return recording();
+    if (path === "/recordings/r1" && method === "GET") return recording({ status: "queued", duration_ms: 90_000 });
+    if (path === "/recordings") return { items: [recording({ status: "queued" })], next_cursor: null };
     if (path === "/recordings/r1" && method === "DELETE") return void deleted++;
     throw new ApiError(500, `rota inesperada ${method} ${path}`);
   });
@@ -72,6 +76,8 @@ const routes = {
   "(tabs)/ia/index": Empty,
   "(tabs)/ia/gravar/index": RecordScreen,
   "(tabs)/ia/gravar/gravando": RecordingNowScreen,
+  "(tabs)/ia/gravar/lista": RecordingsScreen,
+  "(tabs)/ia/gravar/[id]": RecordingScreen,
   "(tabs)/rede/index": Empty,
   "(tabs)/comunidades/index": Empty,
   "(tabs)/aprender/index": Empty,
@@ -108,4 +114,25 @@ test("depois do envio a saída é livre e leva ao hub", async () => {
   await press("Voltar para a IA");
   await waitFor(() => expect(view.getPathname()).toBe("/ia"));
   expect(deleted).toBe(0);
+});
+
+test("depois do envio, acompanhar abre a gravação no lugar da tela de gravar; Voltar vai ao preparo e a lista abre a mesma gravação", async () => {
+  await startLesson();
+  await press("Parar e enviar");
+  await screen.findByText("Aula enviada");
+  await press("Acompanhar o processamento");
+  await waitFor(() => expect(view.getPathname()).toBe("/ia/gravar/r1"));
+  expect(await screen.findByLabelText("Na fila: etapa atual")).toBeTruthy();
+
+  await press("Minhas gravações");
+  await waitFor(() => expect(view.getPathname()).toBe("/ia/gravar/lista"));
+  await press(/Abrir a gravação/);
+  await waitFor(() => expect(view.getPathname()).toBe("/ia/gravar/r1"));
+});
+
+test("a lista de gravações abre a partir do preparo", async () => {
+  view = await renderRouter(routes, { initialUrl: "/ia/gravar" });
+  await press("Minhas gravações");
+  await waitFor(() => expect(view.getPathname()).toBe("/ia/gravar/lista"));
+  expect(await screen.findByText("Aula de 26/12/2026")).toBeTruthy();
 });

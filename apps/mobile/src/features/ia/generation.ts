@@ -44,7 +44,7 @@ export const clampCount = (kind: GenerationKind, count: number): number => {
 
 // --- o pedido ----------------------------------------------------------------------------------
 
-export type SourceType = "material" | "text" | "topic";
+export type SourceType = "material" | "text" | "topic" | "recording";
 
 export type CreateForm = {
   kind: GenerationKind | null;
@@ -54,6 +54,8 @@ export type CreateForm = {
   materialIds: string[];
   text: string;
   topicId: string | null;
+  /** A aula gravada que serve de fonte; só vem preenchida quando a tela abre a partir de uma gravação. */
+  recordingId: string | null;
   count: number;
 };
 
@@ -64,6 +66,7 @@ export const EMPTY_FORM: CreateForm = {
   materialIds: [],
   text: "",
   topicId: null,
+  recordingId: null,
   count: DEFAULT_COUNT,
 };
 
@@ -83,6 +86,8 @@ export function buildRequest(form: CreateForm): { request: GenerationIn } | { is
     base.free_text = form.text.trim();
   } else if (form.source === "topic" && form.topicId !== null) {
     base.topic_id = form.topicId;
+  } else if (form.source === "recording" && form.recordingId !== null) {
+    base.recording_id = form.recordingId;
   } else {
     return { issue: "Escolha uma fonte: um material da matéria, um texto colado ou um assunto." };
   }

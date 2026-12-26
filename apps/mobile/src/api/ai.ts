@@ -32,11 +32,16 @@ import type {
   GenerationPage,
   GenerationOut,
   GenerationSaved,
+  LessonOutput,
   RecordingDetail,
   RecordingIn,
   RecordingNote,
   RecordingOut,
   RecordingPage,
+  RecordingPatch,
+  RecordingSaveIn,
+  TranscriptPage,
+  TranscriptSegment,
   SentTutorMessage,
   TutorMessageIn,
 } from "./types";
@@ -62,6 +67,8 @@ export const aiKeys = {
   recordings: ["ai", "recordings"] as const,
   /** Uma gravação com as notas e o resumo. */
   recording: (id: string) => ["ai", "recording", id] as const,
+  /** Os trechos transcritos de uma gravação (todas as páginas). */
+  transcript: (id: string) => ["ai", "transcript", id] as const,
 };
 
 const SETTINGS_KEYS = new Set<unknown>(["usage", "consent", "preferences"]);
@@ -429,6 +436,18 @@ export function useCreateGeneration() {
   });
 }
 
+/** A tela está em foco? A releitura periódica só roda com ela à vista. */
+function useIsFocused(): boolean {
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+  return focused;
+}
+
 /**
  * Uma geração. Enquanto está `queued` ou `running` relê a cada 3 s; em qualquer estado final, ou sem
  * foco na tela, ou com o app em segundo plano, ou desmontada, não relê. Sair da tela NÃO cancela o
@@ -437,13 +456,7 @@ export function useCreateGeneration() {
  * `useRefetchOnFocus` da tela lê na hora e o intervalo recomeça. O 404 vence o cache.
  */
 export function useGeneration(id: string) {
-  const [focused, setFocused] = useState(true);
-  useFocusEffect(
-    useCallback(() => {
-      setFocused(true);
-      return () => setFocused(false);
-    }, []),
-  );
+  const focused = useIsFocused();
   return useQuery({
     queryKey: aiKeys.generation(id),
     queryFn: ({ client, queryKey }) => readItem<GenerationDetail>(client, queryKey, `/ai/generations/${enc(id)}`),
@@ -662,8 +675,126 @@ export function useDeleteRecording() {
     },
     onSuccess: (_void, id) => {
       queryClient.removeQueries({ queryKey: aiKeys.recording(id) });
+      queryClient.removeQueries({ queryKey: aiKeys.transcript(id) });
       void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+    },
+  });
+}
+
+/** Intervalo da releitura de uma gravação em processamento: o mesmo das gerações. */
+export const RECORDING_POLL_MS = GENERATION_POLL_MS;
+
+/** O servidor ainda trabalha nela (fila, transcrição ou resumo): a tela a relê a cada poucos segundos. */
+export const isRecordingActive = (status: string | undefined) =>
+  status === "queued" || status === "transcribing" || status === "summarizing";
+
+/** Gravações, da mais nova à mais antiga, de página em página. */
+export const useRecordings = () =>
+  useInfiniteQuery({
+    queryKey: aiKeys.recordings,
+    queryFn: ({ pageParam, signal }) =>
+      api<RecordingPage>(`/recordings${pageParam ? `?cursor=${enc(pageParam)}` : ""}`, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    retry: retryTransient,
+  });
+
+export const flattenRecordings = (data: InfiniteData<RecordingPage> | undefined): RecordingOut[] =>
+  data?.pages.flatMap((page) => page.items) ?? [];
+
+/**
+ * Uma gravação com as notas e o resumo. Enquanto está `queued`, `transcribing` ou `summarizing` relê a cada
+ * 3 s; em qualquer outro estado, sem foco na tela ou desmontada, não relê. Um erro 4xx na releitura também
+ * para o intervalo (a tela decide o que mostrar). Sair da tela NÃO cancela o trabalho no servidor. O 404
+ * vence o cache.
+ */
+export function useRecording(id: string) {
+  const focused = useIsFocused();
+  return useQuery({
+    queryKey: aiKeys.recording(id),
+    queryFn: ({ client, queryKey }) => readItem<RecordingDetail>(client, queryKey, `/recordings/${enc(id)}`),
+    enabled: id !== "",
+    retry: retryTransient,
+    refetchInterval: focused
+      ? (query) =>
+          isRecordingActive(query.state.data?.status) && !isClientError(query.state.error) ? RECORDING_POLL_MS : false
+      : false,
+  });
+}
+
+/**
+ * Os trechos transcritos, em ordem, de página em página. `enabled` é falso antes de a transcrição existir
+ * (até `queued` o servidor responde 409). Os trechos entram todos de uma vez, ao fim da transcrição.
+ */
+export const useTranscript = (id: string, enabled: boolean) =>
+  useInfiniteQuery({
+    queryKey: aiKeys.transcript(id),
+    queryFn: ({ pageParam, signal }) =>
+      api<TranscriptPage>(`/recordings/${enc(id)}/transcript${pageParam ? `?cursor=${enc(pageParam)}` : ""}`, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    enabled: enabled && id !== "",
+    retry: retryTransient,
+  });
+
+export const flattenTranscript = (data: InfiniteData<TranscriptPage> | undefined): TranscriptSegment[] =>
+  data?.pages.flatMap((page) => page.items) ?? [];
+
+/** Troca o resumo inteiro da gravação pronta; o servidor guarda o `needs_review` que o aluno deixou. */
+export function useEditOutput(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (output: LessonOutput) =>
+      api<RecordingDetail>(`/recordings/${enc(id)}/output`, { method: "PATCH", body: { output } }),
+    onSuccess: (updated) => queryClient.setQueryData(aiKeys.recording(id), updated),
+  });
+}
+
+type SaveRecordingVars = { recordingId: string } & RecordingSaveIn;
+
+/**
+ * Leva as partes escolhidas para a biblioteca da matéria, uma vez só por matéria (409 ao repetir). As notas
+ * só aparecem na matéria depois que a lista de materiais é relida.
+ */
+export function useSaveRecording() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ recordingId, subject_id, parts }: SaveRecordingVars) =>
+      api<GenerationSaved>(`/recordings/${enc(recordingId)}/save`, { method: "POST", body: { subject_id, parts } }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["materials"] });
+      void queryClient.invalidateQueries({ queryKey: ["flashcards"] });
+    },
+  });
+}
+
+/**
+ * Tenta de novo o que falhou. Gasta cota outra vez (a transcrição pronta é reaproveitada e não cobra
+ * minutos). A resposta já traz o novo estado, e o `useRecording` volta a reler sozinho.
+ */
+export function useRetryRecording() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<RecordingDetail>(`/recordings/${enc(id)}/retry`, { method: "POST" }),
+    onSuccess: (updated, id) => {
+      queryClient.setQueryData(aiKeys.recording(id), updated);
+      queryClient.removeQueries({ queryKey: aiKeys.transcript(id) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+    },
+  });
+}
+
+/** Muda o título ou a retenção. O prazo de exclusão continua contado a partir do envio do áudio. */
+export function useUpdateRecording(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: RecordingPatch) =>
+      api<RecordingDetail>(`/recordings/${enc(id)}`, { method: "PATCH", body: patch }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(aiKeys.recording(id), updated);
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
     },
   });
 }

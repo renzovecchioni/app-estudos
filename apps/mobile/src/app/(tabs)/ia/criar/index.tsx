@@ -1,8 +1,8 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
-import { aiErrorMessage, flattenGenerations, useAiUsage, useCreateGeneration, useGenerations } from "@/api/ai";
+import { aiErrorMessage, flattenGenerations, useAiUsage, useCreateGeneration, useGenerations, useRecording } from "@/api/ai";
 import { useSubjectCards } from "@/api/learn";
 import { useMe } from "@/api/productivity";
 import { KindCard } from "@/features/ia/KindCard";
@@ -47,7 +47,15 @@ export default function CreateScreen() {
   const gate = useConsentGate();
   // O formulário mora aqui e a tela do acompanhamento é EMPILHADA sobre ela: Voltar (ou "Ajustar o
   // pedido") encontra tudo como estava.
-  const [form, setForm] = useState<CreateForm>(EMPTY_FORM);
+  // Vindo de uma aula gravada (`recording_id`), a aula já é a fonte e a matéria dela é a escolhida.
+  const { recording_id: fromRecording } = useLocalSearchParams<{ recording_id?: string }>();
+  const [form, setForm] = useState<CreateForm>(() =>
+    fromRecording ? { ...EMPTY_FORM, recordingId: fromRecording, source: "recording" } : EMPTY_FORM,
+  );
+  const recordingSubject = useRecording(fromRecording ?? "").data?.subject_id;
+  useEffect(() => {
+    if (recordingSubject) setForm((f) => (f.subjectId === null ? { ...f, subjectId: recordingSubject } : f));
+  }, [recordingSubject]);
   useRefetchOnFocus(usage.refetch);
   useRefetchOnFocus(drafts.refetch);
 
@@ -137,7 +145,7 @@ export default function CreateScreen() {
         ))}
       </View>
 
-      {form.subjectId ? (
+      {form.subjectId || form.recordingId ? (
         <>
           <Text variant="heading">3. De onde vem</Text>
           <SourcePicker form={form} onChange={patch} />

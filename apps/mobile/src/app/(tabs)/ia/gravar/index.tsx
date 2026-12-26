@@ -14,7 +14,7 @@ import { isProviderUnavailable, ProviderBanner } from "@/features/ia/ProviderBan
 import { MAX_MINUTES } from "@/features/ia/recording";
 import { handOffRecording } from "@/features/ia/recordingHandoff";
 import { DEFAULT_RETENTION, RetentionPicker } from "@/features/ia/RetentionPicker";
-import { hubHref, recordingNowHref } from "@/features/ia/routes";
+import { hubHref, recordingNowHref, recordingsHref } from "@/features/ia/routes";
 import { useConsentGate } from "@/features/ia/useConsentGate";
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
@@ -127,6 +127,7 @@ export default function RecordScreen() {
     <Screen scroll>
       <View style={styles.top}>
         <Button label="Voltar" variant="ghost" onPress={goBack} />
+        <Button label="Minhas gravações" variant="ghost" onPress={() => router.push(recordingsHref())} />
       </View>
       <Text variant="title" accessibilityRole="header">
         Gravar aula
@@ -241,7 +242,7 @@ function PermissionDenied({ canAskAgain }: { canAskAgain: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  top: { alignItems: "flex-start" },
+  top: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
   box: { gap: tokens.space.sm },
   check: { flexDirection: "row", gap: tokens.space.sm, minHeight: tokens.touch.min, alignItems: "flex-start" },

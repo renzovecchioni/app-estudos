@@ -1,5 +1,7 @@
 import { StyleSheet, View } from "react-native";
 
+import { useRecording } from "@/api/ai";
+import { ApiError } from "@/api/client";
 import { useMaterials } from "@/api/materials";
 import { useTopics } from "@/api/hooks";
 import { formatInt } from "@/lib/format";
@@ -17,6 +19,7 @@ const SOURCES: { type: SourceType; label: string }[] = [
   { type: "text", label: "Texto colado" },
   { type: "topic", label: "Assunto" },
 ];
+const RECORDING_SOURCE = { type: "recording", label: "Aula gravada" } as const;
 
 type Props = { form: CreateForm; onChange: (patch: Partial<CreateForm>) => void };
 
@@ -29,7 +32,7 @@ export function SourcePicker({ form, onChange }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.chips}>
-        {SOURCES.map((s) => (
+        {(form.recordingId === null ? SOURCES : [RECORDING_SOURCE, ...SOURCES]).map((s) => (
           <Chip key={s.type} label={s.label} active={form.source === s.type} onPress={() => onChange({ source: s.type })} />
         ))}
       </View>
@@ -37,6 +40,7 @@ export function SourcePicker({ form, onChange }: Props) {
         <MaterialChoice subjectId={subjectId} selected={form.materialIds} onChange={(materialIds) => onChange({ materialIds })} />
       ) : null}
       {form.source === "text" ? <TextChoice text={form.text} onChange={(text) => onChange({ text })} /> : null}
+      {form.source === "recording" && form.recordingId ? <RecordingChoice recordingId={form.recordingId} /> : null}
       {form.source === "topic" ? (
         <TopicChoice subjectId={subjectId} selected={form.topicId} onChange={(topicId) => onChange({ topicId })} />
       ) : null}
@@ -67,6 +71,17 @@ function MaterialChoice({ subjectId, selected, onChange }: { subjectId: string; 
       <Text variant="caption">{`${selected.length} de ${MAX_SOURCE_MATERIALS} materiais`}</Text>
     </View>
   );
+}
+
+function RecordingChoice({ recordingId }: { recordingId: string }) {
+  const recording = useRecording(recordingId);
+  if (recording.isError && recording.error instanceof ApiError && recording.error.status === 404)
+    return <Text variant="caption">Esta gravação não está mais disponível. Escolha outra fonte.</Text>;
+  if (recording.isError) return <ErrorState onRetry={() => recording.refetch()} />;
+  if (!recording.data) return <Text variant="caption">Carregando a aula…</Text>;
+  if (recording.data.status !== "ready")
+    return <Text variant="caption">Esta aula ainda não está pronta. Volte quando o resumo estiver pronto.</Text>;
+  return <Text variant="caption">{`Usa a transcrição da aula “${recording.data.title}”.`}</Text>;
 }
 
 function TextChoice({ text, onChange }: { text: string; onChange: (text: string) => void }) {

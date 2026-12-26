@@ -659,6 +659,17 @@ describe("gravando", () => {
     expect(mockRouter.dismissTo).toHaveBeenCalledWith("/ia");
   });
 
+  test("depois do envio, acompanhar o processamento abre a tela da gravação", async () => {
+    await startRecording();
+    await stopAndSend();
+    await act(async () => uploads[0].accept());
+    expect(await screen.findByText("Aula enviada")).toBeTruthy();
+    await press("Acompanhar o processamento");
+    // Troca a tela de gravar pela da gravação: Voltar não leva de volta ao microfone.
+    expect(mockRouter.replace).toHaveBeenCalledWith("/ia/gravar/r1");
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+  });
+
   test("resposta do envio perdida: confere no servidor e não envia de novo", async () => {
     await startRecording();
     await stopAndSend();

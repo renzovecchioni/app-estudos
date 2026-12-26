@@ -8,10 +8,10 @@ import { tokens } from "@/ui/tokens";
 export const RETENTION_CHOICES: RetentionDays[] = [7, 30, 90];
 export const DEFAULT_RETENTION: RetentionDays = 30;
 
-type Props = { value: RetentionDays; onChange: (days: RetentionDays) => void };
+type Props = { value: RetentionDays; onChange: (days: RetentionDays) => void; disabled?: boolean };
 
 /** Por quanto tempo o servidor guarda áudio, transcrição e resumo, a contar do envio. */
-export function RetentionPicker({ value, onChange }: Props) {
+export function RetentionPicker({ value, onChange, disabled }: Props) {
   return (
     <View style={styles.wrap}>
       <View style={styles.chips}>
@@ -21,6 +21,7 @@ export function RetentionPicker({ value, onChange }: Props) {
             label={`${days} dias`}
             accessibilityLabel={`Guardar por ${days} dias`}
             active={days === value}
+            disabled={disabled}
             onPress={() => onChange(days)}
           />
         ))}

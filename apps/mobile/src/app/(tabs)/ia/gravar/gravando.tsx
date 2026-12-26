@@ -11,7 +11,7 @@ import { ProcessingSteps } from "@/features/ia/ProcessingSteps";
 import { formatElapsed, MAX_MINUTES, shouldWarnLimit, type RecorderState } from "@/features/ia/recording";
 import { clearHandoff, peekHandoff, type RecordingHandoff } from "@/features/ia/recordingHandoff";
 import { LEFTOVER_TEXT, RecorderControls } from "@/features/ia/RecorderControls";
-import { hubHref, recordHref } from "@/features/ia/routes";
+import { hubHref, recordHref, recordingHref } from "@/features/ia/routes";
 import { useLessonRecorder } from "@/features/ia/useLessonRecorder";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -103,7 +103,8 @@ function Recording({ lesson }: { lesson: RecordingHandoff }) {
         {r.leftover ? <Text>{LEFTOVER_TEXT}</Text> : null}
         <Text tone="muted">O servidor cuida do resto, mesmo com o app fechado. Estas são as etapas:</Text>
         <ProcessingSteps status="queued" />
-        <Button label="Voltar para a IA" onPress={() => router.dismissTo(hubHref())} />
+        <Button label="Acompanhar o processamento" onPress={() => router.replace(recordingHref(lesson.id))} />
+        <Button label="Voltar para a IA" variant="ghost" onPress={() => router.dismissTo(hubHref())} />
       </Screen>
     );
   }
