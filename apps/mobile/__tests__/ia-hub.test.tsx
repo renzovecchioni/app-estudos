@@ -234,12 +234,24 @@ test("o Tutor IA é um botão habilitado que leva à lista de conversas", async 
   expect(router.push).toHaveBeenCalledWith("/ia/tutor");
 });
 
+test("Criar materiais é um botão habilitado que leva ao formulário", async () => {
+  const criar = HUB_CARDS.find((c) => c.key === "criar")!;
+  expect(criar.href).toBe("/ia/criar");
+  expect(routeExists("/ia/criar")).toBe(true);
+  await renderScreen(<IaScreen />);
+  const open = await screen.findByRole("button", { name: /Criar materiais/ });
+  expect(open.props.accessibilityState?.disabled).toBeFalsy();
+  expect(within(screen.getByTestId("hub-card-criar")).queryByText("Em breve nesta fase")).toBeNull();
+  await fireEvent.press(open);
+  expect(router.push).toHaveBeenCalledWith("/ia/criar");
+});
+
 test("o cartão fechado diz o motivo no rótulo de acessibilidade", async () => {
   await renderScreen(<IaScreen />);
-  await screen.findByText("Criar materiais");
-  const closed = screen.getByTestId("hub-card-criar");
+  await screen.findByText("Gravar aula");
+  const closed = screen.getByTestId("hub-card-gravar");
   expect(closed.props.accessible).toBe(true);
-  expect(closed.props.accessibilityLabel).toMatch(/^Criar materiais\..*Em breve nesta fase\.$/);
+  expect(closed.props.accessibilityLabel).toMatch(/^Gravar aula\..*Em breve nesta fase\.$/);
 });
 
 describe.each([

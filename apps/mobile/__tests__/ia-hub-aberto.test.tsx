@@ -7,8 +7,8 @@ import { HUB_CARDS } from "@/features/ia/hubCards";
 import { consent, me, usage } from "./helpers/ai";
 import { renderScreen, router } from "./helpers/render";
 
-// O Tutor já tem rota real (`/ia/tutor`): o hub usa o `HUB_CARDS` verdadeiro. Criar materiais e Gravar
-// aula seguem sem rota (Tasks 18 e 19) e continuam fechados; este arquivo prova o ramo "cartão aberto".
+// O Tutor já tem rota real (`/ia/tutor`): o hub usa o `HUB_CARDS` verdadeiro. Criar materiais também
+// (`/ia/criar`). Gravar aula segue sem rota (Task 19) e continua fechado; este arquivo prova o ramo "cartão aberto".
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
   useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
@@ -59,8 +59,16 @@ test("cartão com href é botão habilitado que abre uma rota existente; os sem 
   expect(router.push).toHaveBeenCalledTimes(1);
   expect(router.push).toHaveBeenCalledWith("/ia/tutor");
 
-  for (const key of ["criar", "gravar"]) {
+  // Criar materiais tem rota real e abre, também sem `withAnchor` (é dentro da aba IA).
+  const criar = HUB_CARDS.find((c) => c.key === "criar")!;
+  expect(routeExists(criar.href as string)).toBe(true);
+  await fireEvent.press(screen.getByRole("button", { name: /Criar materiais/ }));
+  expect(router.push).toHaveBeenLastCalledWith("/ia/criar");
+
+  // O que não tem href segue fechado: sem botão, com o estado de desabilitado.
+  for (const key of ["gravar"]) {
     const card = HUB_CARDS.find((c) => c.key === key)!;
+    expect(card.href).toBeNull();
     expect(screen.queryByRole("button", { name: new RegExp(card.title) })).toBeNull();
     expect(screen.getByTestId(`hub-card-${key}`).props.accessibilityState).toEqual({ disabled: true });
   }

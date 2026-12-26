@@ -30,7 +30,7 @@ export const HUB_CARDS: HubCard[] = [
     key: "criar",
     title: "Criar materiais",
     description: "Resumos, flashcards, mapas mentais, exercícios e simulados a partir do seu material.",
-    href: null,
+    href: "/ia/criar",
     Icon: FileText,
     color: "mint",
   },

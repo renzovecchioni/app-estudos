@@ -7,6 +7,9 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
+
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
@@ -22,6 +25,12 @@ import type {
   ConversationIn,
   ConversationOut,
   ConversationPage,
+  GenerationCreated,
+  GenerationDetail,
+  GenerationIn,
+  GenerationPage,
+  GenerationOut,
+  GenerationSaved,
   SentTutorMessage,
   TutorMessageIn,
 } from "./types";
@@ -39,6 +48,10 @@ export const aiKeys = {
   conversations: ["ai", "conversations"] as const,
   /** Uma conversa com as mensagens. Chave à parte: invalidar a lista não relê todas as conversas. */
   conversation: (id: string) => ["ai", "conversation", id] as const,
+  /** Rascunhos de material gerado (todas as páginas). */
+  generations: ["ai", "generations"] as const,
+  /** Uma geração com o resultado. */
+  generation: (id: string) => ["ai", "generation", id] as const,
 };
 
 const SETTINGS_KEYS = new Set<unknown>(["usage", "consent", "preferences"]);
@@ -79,6 +92,7 @@ const CODE_TEXT: Record<string, string> = {
   source_missing: "O material de origem não existe mais.",
   source_unreadable: "Não foi possível ler o material de origem.",
   internal_error: GENERIC,
+  invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 
 /** Texto de um `error_code` guardado em geração ou gravação que falhou. */
@@ -284,6 +298,116 @@ export function useDeleteConversation() {
     onSuccess: (_void, id) => {
       queryClient.removeQueries({ queryKey: aiKeys.conversation(id) });
       void queryClient.invalidateQueries({ queryKey: aiKeys.conversations });
+    },
+  });
+}
+
+// --- Criar materiais ---------------------------------------------------------------------------
+
+/** Intervalo da releitura de uma geração em andamento. */
+export const GENERATION_POLL_MS = 3000;
+
+/** Rascunhos (não inclui os cancelados), do mais novo ao mais antigo, de página em página. */
+export const useGenerations = () =>
+  useInfiniteQuery({
+    queryKey: aiKeys.generations,
+    queryFn: ({ pageParam, signal }) =>
+      api<GenerationPage>(`/ai/generations${pageParam ? `?cursor=${enc(pageParam)}` : ""}`, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    retry: retryTransient,
+  });
+
+export const flattenGenerations = (data: InfiniteData<GenerationPage> | undefined): GenerationOut[] =>
+  data?.pages.flatMap((page) => page.items) ?? [];
+
+/**
+ * Pede um material à IA. A resposta é `queued`: o trabalho roda no servidor e a tela o acompanha com
+ * `useGeneration`. Reserva a cota (o uso é relido) e acrescenta o rascunho à lista.
+ */
+export function useCreateGeneration() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: GenerationIn) => api<GenerationCreated>("/ai/generations", { method: "POST", body }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.generations });
+    },
+  });
+}
+
+/**
+ * Uma geração. Enquanto está `queued` ou `running` relê a cada 3 s; em qualquer estado final, ou sem
+ * foco na tela, ou com o app em segundo plano, ou desmontada, não relê. Sair da tela NÃO cancela o
+ * trabalho no servidor: só `useDeleteGeneration` (cancelar ou apagar) faz isso. Ao voltar ao foco o
+ * `useRefetchOnFocus` da tela lê na hora e o intervalo recomeça. O 404 vence o cache.
+ */
+export function useGeneration(id: string) {
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+  return useQuery({
+    queryKey: aiKeys.generation(id),
+    queryFn: ({ client, queryKey }) => readItem<GenerationDetail>(client, queryKey, `/ai/generations/${enc(id)}`),
+    enabled: id !== "",
+    retry: retryTransient,
+    refetchInterval: focused ? (query) => (isGenerationActive(query.state.data?.status) ? GENERATION_POLL_MS : false) : false,
+  });
+}
+
+/** Sem estado final: o servidor ainda trabalha nela, então a tela a relê a cada poucos segundos. */
+export const isGenerationActive = (status: string | undefined) => status === "queued" || status === "running";
+
+/** Troca o resultado inteiro do rascunho pronto (o servidor valida o mesmo esquema da resposta do modelo). */
+export function useEditGeneration(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (result: Record<string, unknown>) =>
+      api<GenerationDetail>(`/ai/generations/${enc(id)}`, { method: "PATCH", body: { result } }),
+    onSuccess: (updated) => queryClient.setQueryData(aiKeys.generation(id), updated),
+  });
+}
+
+type SaveGenerationVars = { generationId: string; subjectId: string; title?: string | null };
+
+/**
+ * Salva o rascunho na biblioteca da matéria, uma vez só (409 ao repetir): nota, mapa ou exercícios viram
+ * material com o selo de IA; cartões viram flashcards. A nota só aparece na matéria depois que a lista de
+ * materiais é relida.
+ */
+export function useSaveGeneration() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ generationId, subjectId, title }: SaveGenerationVars) =>
+      api<GenerationSaved>(`/ai/generations/${enc(generationId)}/save`, {
+        method: "POST",
+        body: { subject_id: subjectId, ...(title ? { title } : {}) },
+      }),
+    onSuccess: (_saved, { generationId }) => {
+      void queryClient.invalidateQueries({ queryKey: ["materials"] });
+      void queryClient.invalidateQueries({ queryKey: ["flashcards"] });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.generation(generationId) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.generations });
+    },
+  });
+}
+
+/**
+ * Apaga o rascunho; em `queued` ou `running` é o cancelamento (o servidor devolve a reserva ou
+ * descarta o resultado). O que já foi salvo na biblioteca fica.
+ */
+export function useDeleteGeneration() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/ai/generations/${enc(id)}`, { method: "DELETE" }),
+    onSuccess: (_void, id) => {
+      queryClient.removeQueries({ queryKey: aiKeys.generation(id) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.generations });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
     },
   });
 }

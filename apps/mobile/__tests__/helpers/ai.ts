@@ -1,4 +1,4 @@
-import type { AiConsent, AiPreferences, AiUsage, ConversationOut, Me, TutorMessageOut } from "@/api/types";
+import type { AiConsent, AiPreferences, AiUsage, ConversationOut, GenerationKind, GenerationOut, Me, TutorMessageOut } from "@/api/types";
 
 const day = "2026-12-26T03:00:00Z"; // meia-noite em São Paulo
 const month = "2027-01-01T03:00:00Z";
@@ -75,3 +75,66 @@ export const tutorMessage = (over: Partial<TutorMessageOut> = {}): TutorMessageO
   created_at: "2026-12-26T10:00:00Z",
   ...over,
 });
+
+// --- Criar materiais -------------------------------------------------------------------------
+
+export const generation = (over: Partial<GenerationOut> = {}): GenerationOut => ({
+  id: "g1",
+  kind: "summary",
+  status: "ready",
+  subject_id: "s1",
+  topic_id: null,
+  count: null,
+  error_code: null,
+  sources_used: [],
+  saved_material_ids: [],
+  ai_generated: true,
+  created_at: "2026-12-26T10:00:00Z",
+  finished_at: "2026-12-26T10:01:00Z",
+  expires_at: "2027-01-25T10:00:00Z",
+  ...over,
+});
+
+/** Texto hostil de propósito: tem de aparecer literal (sem HTML, Markdown nem link). */
+export const HOSTILE = "<script>alert(1)</script> **negrito** [link](https://evil.example)";
+
+/** Um resultado válido por tipo, com texto hostil em cada campo de texto. */
+export const RESULTS: Record<GenerationKind, unknown> = {
+  summary: { title: `Resumo ${HOSTILE}`, sections: [{ heading: "Ideia central", text: `Texto ${HOSTILE}` }] },
+  guide: { title: "Guia de estudo", sections: [{ heading: "Passo 1", text: "Leia o capítulo." }] },
+  exam_review: {
+    title: "Revisão da prova",
+    sections: [{ heading: "Pontos", text: "Revise os limites." }],
+    checklist: ["Refazer a lista 3", `Conferir ${HOSTILE}`],
+  },
+  flashcards: {
+    cards: [
+      { front: `Frente ${HOSTILE}`, back: "Verso um" },
+      { front: "Frente dois", back: "Verso dois" },
+    ],
+  },
+  mindmap: {
+    root: {
+      label: `Probabilidade ${HOSTILE}`,
+      children: [
+        { label: "Eventos", children: [{ label: "Independentes", children: [] }] },
+        { label: "Condicional", children: [{ label: "Bayes", children: [] }] },
+      ],
+    },
+  },
+  exercises: {
+    items: [
+      {
+        statement: `Quanto é P(A|B)? ${HOSTILE}`,
+        choices: ["Um", "Dois", "Três"],
+        answer_index: 1,
+        explanation: `Porque sim ${HOSTILE}`,
+      },
+    ],
+  },
+  simulado: {
+    items: [
+      { statement: "Questão do simulado", choices: ["a", "b"], answer_index: 0, explanation: "Explicação do simulado" },
+    ],
+  },
+};

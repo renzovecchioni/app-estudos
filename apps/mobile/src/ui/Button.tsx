@@ -10,16 +10,18 @@ type Props = {
   variant?: "primary" | "ghost";
   /** Só quando o rótulo visível não basta para distinguir botões iguais numa lista. */
   accessibilityLabel?: string;
+  /** Botão que abre e fecha algo (resposta, seção): o estado vai ao leitor de tela, além do texto. */
+  expanded?: boolean;
 };
 
-export function Button({ label, onPress, disabled, variant = "primary", accessibilityLabel }: Props) {
+export function Button({ label, onPress, disabled, variant = "primary", accessibilityLabel, expanded }: Props) {
   const styles = useThemedStyles(makeStyles);
   const primary = variant === "primary";
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
-      accessibilityState={{ disabled: !!disabled }}
+      accessibilityState={expanded === undefined ? { disabled: !!disabled } : { disabled: !!disabled, expanded }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [

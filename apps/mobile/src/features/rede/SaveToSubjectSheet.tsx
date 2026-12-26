@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useSubjectCards } from "@/api/learn";
-import { aiErrorMessage } from "@/api/ai";
+import { aiErrorMessage, useSaveGeneration } from "@/api/ai";
 import { socialErrorMessage, useSaveToSubject } from "@/api/social";
 import { ApiError } from "@/api/client";
 import { Button } from "@/ui/Button";
@@ -11,25 +11,35 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-/** `ai`: resposta do Tutor (aba IA); a nota salva leva o selo "Gerado por IA". */
-type Source = { type: "post" | "message" | "ai"; id: string };
+/**
+ * `ai`: resposta do Tutor (aba IA); a nota salva leva o selo "Gerado por IA". `generation`: rascunho de
+ * "Criar materiais" (nota, mapa e exercícios viram material com o selo; cartões viram flashcards).
+ */
+type Source = { type: "post" | "message" | "ai" | "generation"; id: string };
 /** `postId` é o atalho da Rede para `source: { type: "post" }`. */
 type Props = { visible: boolean; onClose: () => void } & ({ postId: string } | { source: Source });
 
 /** Folha para copiar um post, uma mensagem de canal ou uma resposta do Tutor para a biblioteca de uma matéria. */
 export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
   const source: Source = "source" in from ? from.source : { type: "post", id: from.postId };
-  const target =
-    source.type === "post"
-      ? { postId: source.id }
-      : source.type === "ai"
-        ? { aiMessageId: source.id }
-        : { messageId: source.id };
   const noun = source.type === "post" ? "publicação" : source.type === "ai" ? "resposta" : "mensagem";
   const { colors } = useTheme();
   const cards = useSubjectCards();
-  const save = useSaveToSubject();
+  const copy = useSaveToSubject();
+  const saveGeneration = useSaveGeneration();
+  // Os dois têm a mesma forma para esta folha; só o corpo da chamada muda.
+  const save = source.type === "generation" ? saveGeneration : copy;
   const { reset } = save;
+  const saveIn = (subjectId: string) => {
+    if (source.type === "generation") return saveGeneration.mutate({ generationId: source.id, subjectId });
+    const target =
+      source.type === "post"
+        ? { postId: source.id }
+        : source.type === "ai"
+          ? { aiMessageId: source.id }
+          : { messageId: source.id };
+    copy.mutate({ ...target, subjectId });
+  };
 
   // Ao fechar, a confirmação ou o erro da última tentativa não deve reaparecer na próxima abertura.
   useEffect(() => {
@@ -49,7 +59,9 @@ export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
           <Text variant="caption">
             {source.type === "ai"
               ? "Salva esta resposta como nota na biblioteca da matéria que você escolher, com o selo de IA."
-              : `Copia esta ${noun} para a biblioteca da matéria que você escolher.`}
+              : source.type === "generation"
+                ? "Salva este material na biblioteca da matéria que você escolher, com o selo de IA."
+                : `Copia esta ${noun} para a biblioteca da matéria que você escolher.`}
           </Text>
           <ScrollView contentContainerStyle={styles.list}>
             {cards.isError ? <ErrorState onRetry={() => cards.refetch()} /> : null}
@@ -63,7 +75,7 @@ export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
                 variant="ghost"
                 accessibilityLabel={`Salvar em ${c.name}`}
                 disabled={save.isPending}
-                onPress={() => save.mutate({ ...target, subjectId: c.subject_id })}
+                onPress={() => saveIn(c.subject_id)}
               />
             ))}
           </ScrollView>
@@ -82,7 +94,8 @@ export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
 
 /** "Já salvo" (409) é igual nos dois; o resto da IA tem os textos próprios (termos, cota, IA fora do ar). */
 function errorText(type: Source["type"], error: unknown): string {
-  if (type === "ai" && !(error instanceof ApiError && error.status === 409)) return aiErrorMessage(error).text;
+  if (type === "generation" && error instanceof ApiError && error.status === 409) return "Este material já foi salvo.";
+  if ((type === "ai" || type === "generation") && !(error instanceof ApiError && error.status === 409)) return aiErrorMessage(error).text;
   return socialErrorMessage(error, "save-to-subject");
 }
 

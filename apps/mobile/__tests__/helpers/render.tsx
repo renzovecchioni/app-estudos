@@ -27,24 +27,36 @@ export async function renderScreen(ui: ReactElement, opts: { scheme?: "light" | 
 
 // --- foco da tela -----------------------------------------------------------------------------
 // O `useFocusEffect` do expo-router roda o efeito ao montar e toda vez que a tela volta a ficar em
-// foco. Aqui `focusScreen()` simula esse retorno ao foco (trocar de aba, voltar de outra tela).
-const focusListeners = new Set<() => void>();
+// foco, e roda a limpeza dele quando a tela perde o foco. Aqui `focusScreen()` simula o retorno ao foco
+// (trocar de aba, voltar de outra tela) e `blurScreen()` a saída (outra tela por cima, outra aba).
+const focusListeners = new Set<(blurred: boolean) => void>();
 
 /** Troca real do `useFocusEffect` do expo-router nos testes (use no `jest.mock("expo-router")`). */
 export function useFocusEffect(effect: EffectCallback) {
   const [tick, setTick] = useState(0);
+  const [blurred, setBlurred] = useState(false);
   useEffect(() => {
-    const listener = () => setTick((t) => t + 1);
+    const listener = (nextBlurred: boolean) => {
+      setBlurred(nextBlurred);
+      if (!nextBlurred) setTick((t) => t + 1);
+    };
     focusListeners.add(listener);
     return () => void focusListeners.delete(listener);
   }, []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(effect, [tick]);
+  useEffect(() => (blurred ? undefined : effect()), [tick, blurred]);
 }
 
 /** A tela já montada volta ao foco: os efeitos de `useFocusEffect` rodam de novo. */
 export async function focusScreen() {
   await act(async () => {
-    focusListeners.forEach((listener) => listener());
+    focusListeners.forEach((listener) => listener(false));
+  });
+}
+
+/** A tela perde o foco sem desmontar (outra tela por cima): as limpezas de `useFocusEffect` rodam. */
+export async function blurScreen() {
+  await act(async () => {
+    focusListeners.forEach((listener) => listener(true));
   });
 }
