@@ -20,7 +20,7 @@ import { ProviderBanner } from "@/features/ia/ProviderBanner";
 import { SourcesUsed } from "@/features/ia/SourcesUsed";
 import { TwoTapButton } from "@/features/ia/TwoTapButton";
 import { failureText, isReadable, kindTitle, readCards } from "@/features/ia/generation";
-import { forgetRequest, recallRequest, rememberRequest } from "@/features/ia/generationRequests";
+import { forgetRequest, recallRequest } from "@/api/generationRequests";
 import { createHref, generationHref, hubHref } from "@/features/ia/routes";
 import { useConsentGate } from "@/features/ia/useConsentGate";
 import { SaveToSubjectSheet } from "@/features/rede/SaveToSubjectSheet";
@@ -61,11 +61,15 @@ export default function GenerationScreen() {
   const [saving, setSaving] = useState(false);
 
   const g = query.data;
-  const loadError = query.isError && !g ? aiErrorMessage(query.error, { timezone }) : null;
+  // Erro da leitura, com ou sem a geração em cache: o 403 de consentimento no meio do polling também
+  // leva ao aceite no hub, e os outros 4xx (a releitura para) viram um aviso com "tentar atualizar".
+  const readError = query.isError ? aiErrorMessage(query.error, { timezone }) : null;
+  const loadError = readError && !g ? readError : null;
   const retryError = create.isError ? aiErrorMessage(create.error, { timezone }) : null;
+  const editError = edit.isError ? aiErrorMessage(edit.error, { timezone }) : null;
   useEffect(() => {
-    if (loadError?.code === "consent_required" || retryError?.code === "consent_required") gate();
-  }, [loadError?.code, retryError?.code, gate]);
+    if ([readError, retryError, editError].some((e) => e?.code === "consent_required")) gate();
+  }, [readError?.code, retryError?.code, editError?.code, gate]);
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(hubHref()));
   // O formulário fica embaixo desta tela na pilha (ela é empilhada sobre ele) com as entradas intactas.
@@ -89,18 +93,16 @@ export default function GenerationScreen() {
   const retry = () => {
     if (!request || retrying.current) return;
     retrying.current = true;
-    create.mutate(request, {
-      onSettled: () => {
-        retrying.current = false;
+    // O hook guarda o pedido para a nova geração e apaga a falha antiga (mesmo se a tela desmontar).
+    create.mutate(
+      { request, replaces: id },
+      {
+        onSettled: () => {
+          retrying.current = false;
+        },
+        onSuccess: (created) => router.replace(generationHref(created.id)),
       },
-      onSuccess: (created) => {
-        // O mesmo pedido vale para a nova geração (se ela também falhar). A velha, que falhou, sai da lista.
-        rememberRequest(created.id, request);
-        remove.mutate(id);
-        forgetRequest(id);
-        router.replace(generationHref(created.id));
-      },
-    });
+    );
   };
 
   let body;
@@ -167,7 +169,7 @@ export default function GenerationScreen() {
         g={g}
         editing={editing}
         editPending={edit.isPending}
-        editError={edit.isError ? aiErrorMessage(edit.error, { timezone }).text : null}
+        editError={editError && editError.code !== "consent_required" ? editError.text : null}
         removePending={remove.isPending}
         removeError={removeError}
         onEdit={() => {
@@ -197,6 +199,12 @@ export default function GenerationScreen() {
         {g ? kindTitle(g.kind) : "Material"}
       </Text>
       <ProviderBanner usage={usage.data} error={usage.error} />
+      {g && readError && readError.code !== "consent_required" ? (
+        <View style={styles.block}>
+          <ErrorText>{`Não foi possível atualizar. ${readError.text}`}</ErrorText>
+          <Button label="Tentar atualizar" variant="ghost" onPress={() => void refetch()} />
+        </View>
+      ) : null}
       {body}
       <SaveToSubjectSheet visible={saving} onClose={() => setSaving(false)} source={{ type: "generation", id }} />
     </Screen>

@@ -14,6 +14,7 @@ import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
 import { ApiError, api } from "./client";
+import { forgetRequest, rememberRequest } from "./generationRequests";
 import { readItem, retryTransient } from "./social";
 import type {
   AiConsent,
@@ -92,6 +93,8 @@ const CODE_TEXT: Record<string, string> = {
   source_missing: "O material de origem não existe mais.",
   source_unreadable: "Não foi possível ler o material de origem.",
   internal_error: GENERIC,
+  maybe_created:
+    "Não deu para confirmar se o pedido chegou. Ele pode ter sido criado: confira em Seus rascunhos antes de tentar de novo.",
   invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 
@@ -135,6 +138,7 @@ function quotaText(detail: Record<string, unknown>, timezone?: string): string {
  */
 export function aiErrorMessage(error: unknown, opts: { timezone?: string } = {}): AiError {
   if (!(error instanceof ApiError)) return { code: "unknown", text: GENERIC };
+  if (asRecord(error.detail)?.code === "maybe_created") return { code: "maybe_created", text: CODE_TEXT.maybe_created };
   if (error.network) return { code: "network", text: "Sem conexão com a internet. Verifique e tente de novo." };
   const detail = asRecord(error.detail);
   const code = typeof detail?.code === "string" ? detail.code : null;
@@ -321,25 +325,101 @@ export const useGenerations = () =>
 export const flattenGenerations = (data: InfiniteData<GenerationPage> | undefined): GenerationOut[] =>
   data?.pages.flatMap((page) => page.items) ?? [];
 
+/** Esperas da conferência depois de um erro incerto: o servidor grava e reserva a cota ANTES de responder. */
+export const VERIFY_WAIT_MS = 1500;
+/** Tolerância entre o relógio do aparelho e o do servidor ao comparar `created_at` com o toque. */
+const CLOCK_SKEW_MS = 60_000;
+
+/**
+ * Erro em que o POST pode ter chegado ao servidor: sem rede, 504, ou 502/503 de proxy (sem o corpo da
+ * nossa API, que traz mensagem própria).
+ */
+const isUncertain = (error: unknown) =>
+  error instanceof ApiError &&
+  (error.network || error.status === 504 || ([502, 503].includes(error.status) && /^Erro \d+$/.test(error.message)));
+
+const sameRequest = (g: GenerationOut, req: GenerationIn) =>
+  g.kind === req.kind &&
+  g.subject_id === req.subject_id &&
+  (g.topic_id ?? null) === (req.topic_id ?? null) &&
+  (g.count ?? null) === (req.count ?? null);
+
+/**
+ * Procura na lista a geração do pedido que pode ter sido criado: mesmo tipo, matéria, assunto e
+ * quantidade, criada depois do toque e que não estava na lista de antes. Duas leituras, com espera entre
+ * elas (o pedido pode ainda estar chegando). Falha de leitura conta como "não achei". Texto colado e
+ * materiais NÃO voltam na lista, então não entram na comparação.
+ */
+async function findCreated(req: GenerationIn, since: number, known: Set<string>): Promise<GenerationOut | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, VERIFY_WAIT_MS));
+    try {
+      const page = await api<GenerationPage>("/ai/generations");
+      const found = page.items.find(
+        (g) => !known.has(g.id) && sameRequest(g, req) && Date.parse(g.created_at) >= since - CLOCK_SKEW_MS,
+      );
+      if (found) return found;
+    } catch {
+      // sem conferir: segue para a próxima leitura
+    }
+  }
+  return null;
+}
+
+export type CreateGenerationVars = {
+  request: GenerationIn;
+  /** Geração que falhou e que esta nova tentativa substitui: sai da lista quando a nova é criada. */
+  replaces?: string;
+};
+
 /**
  * Pede um material à IA. A resposta é `queued`: o trabalho roda no servidor e a tela o acompanha com
- * `useGeneration`. Reserva a cota (o uso é relido) e acrescenta o rascunho à lista.
+ * `useGeneration`. O POST grava a geração e reserva a cota na hora, e NÃO tem chave de idempotência: se a
+ * resposta se perde (rede, 504), refazer o pedido cobraria duas vezes. Por isso, depois de um erro
+ * incerto o hook confere a lista e, se a geração está lá, devolve-a como sucesso; se não achar, falha
+ * com `maybe_created` (a tela avisa que o pedido pode ter sido criado). O pedido guardado para "Tentar
+ * de novo" e a limpeza da falha antiga ficam aqui, no `onSuccess` do hook, que roda mesmo se a tela
+ * desmontar no meio do POST.
  */
 export function useCreateGeneration() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: GenerationIn) => api<GenerationCreated>("/ai/generations", { method: "POST", body }),
-    onSuccess: () => {
+    mutationFn: async ({ request }: CreateGenerationVars): Promise<GenerationCreated> => {
+      const since = Date.now();
+      const cached = queryClient.getQueryData<InfiniteData<GenerationPage>>(aiKeys.generations);
+      const known = new Set(flattenGenerations(cached).map((g) => g.id));
+      try {
+        return await api<GenerationCreated>("/ai/generations", { method: "POST", body: request });
+      } catch (error) {
+        if (!isUncertain(error)) throw error;
+        const found = await findCreated(request, since, known);
+        if (found) return { id: found.id, status: found.status };
+        throw new ApiError(0, "Não deu para confirmar o pedido", true, { code: "maybe_created" });
+      }
+    },
+    onSuccess: (created, { request, replaces }) => {
+      rememberRequest(created.id, request);
+      if (replaces && replaces !== created.id) {
+        forgetRequest(replaces);
+        queryClient.removeQueries({ queryKey: aiKeys.generation(replaces) });
+        // Limpeza em segundo plano: se falhar, a falha antiga só continua na lista de rascunhos.
+        void api<void>(`/ai/generations/${enc(replaces)}`, { method: "DELETE" })
+          .catch(() => undefined)
+          .finally(() => queryClient.invalidateQueries({ queryKey: aiKeys.generations }));
+      }
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
       void queryClient.invalidateQueries({ queryKey: aiKeys.generations });
     },
+    // Pedido que pode ter sido criado: a lista de rascunhos precisa refletir o servidor.
+    onError: () => void queryClient.invalidateQueries({ queryKey: aiKeys.generations }),
   });
 }
 
 /**
  * Uma geração. Enquanto está `queued` ou `running` relê a cada 3 s; em qualquer estado final, ou sem
  * foco na tela, ou com o app em segundo plano, ou desmontada, não relê. Sair da tela NÃO cancela o
- * trabalho no servidor: só `useDeleteGeneration` (cancelar ou apagar) faz isso. Ao voltar ao foco o
+ * trabalho no servidor: só `useDeleteGeneration` (cancelar ou apagar) faz isso. Um erro 4xx na releitura
+ * também para o intervalo (a tela decide: aceite no hub ou aviso com "tentar atualizar"). Ao voltar ao foco o
  * `useRefetchOnFocus` da tela lê na hora e o intervalo recomeça. O 404 vence o cache.
  */
 export function useGeneration(id: string) {
@@ -355,12 +435,18 @@ export function useGeneration(id: string) {
     queryFn: ({ client, queryKey }) => readItem<GenerationDetail>(client, queryKey, `/ai/generations/${enc(id)}`),
     enabled: id !== "",
     retry: retryTransient,
-    refetchInterval: focused ? (query) => (isGenerationActive(query.state.data?.status) ? GENERATION_POLL_MS : false) : false,
+    // Erro 4xx (consentimento retirado, sessão, 404) não passa sozinho: repetir só gasta o limite de uso.
+    refetchInterval: focused
+      ? (query) =>
+          isGenerationActive(query.state.data?.status) && !isClientError(query.state.error) ? GENERATION_POLL_MS : false
+      : false,
   });
 }
 
 /** Sem estado final: o servidor ainda trabalha nela, então a tela a relê a cada poucos segundos. */
 export const isGenerationActive = (status: string | undefined) => status === "queued" || status === "running";
+
+const isClientError = (error: unknown) => error instanceof ApiError && error.status >= 400 && error.status < 500;
 
 /** Troca o resultado inteiro do rascunho pronto (o servidor valida o mesmo esquema da resposta do modelo). */
 export function useEditGeneration(id: string) {

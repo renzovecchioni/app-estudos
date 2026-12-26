@@ -19,7 +19,6 @@ import {
   statusLabel,
   type CreateForm,
 } from "@/features/ia/generation";
-import { rememberRequest } from "@/features/ia/generationRequests";
 import { generationHref, hubHref } from "@/features/ia/routes";
 import { useConsentGate } from "@/features/ia/useConsentGate";
 import { formatDateTimeIn, relativeTime } from "@/lib/date";
@@ -80,15 +79,16 @@ export default function CreateScreen() {
     if (!("request" in built) || inFlight.current || unavailable || exhausted) return;
     const { request } = built;
     inFlight.current = true;
-    create.mutate(request, {
-      onSettled: () => {
-        inFlight.current = false;
+    // O pedido guardado para "Tentar de novo" é gravado pelo hook (sobrevive à tela); aqui só se navega.
+    create.mutate(
+      { request },
+      {
+        onSettled: () => {
+          inFlight.current = false;
+        },
+        onSuccess: (created) => router.push(generationHref(created.id)),
       },
-      onSuccess: (created) => {
-        rememberRequest(created.id, request);
-        router.push(generationHref(created.id));
-      },
-    });
+    );
   };
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(hubHref()));

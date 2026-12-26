@@ -12,6 +12,7 @@ import type {
 } from "@/api/types";
 import GenerationScreen from "@/app/(tabs)/ia/criar/[id]";
 import CreateScreen from "@/app/(tabs)/ia/criar/index";
+import { recallRequest } from "@/api/generationRequests";
 import { MaterialsSection } from "@/features/aprender/MaterialsSection";
 import { GenerationPreview } from "@/features/ia/GenerationPreview";
 import { darkColors, lightColors } from "@/ui/theme";
@@ -69,6 +70,9 @@ let patchError: ApiError | null;
 let saveError: ApiError | null;
 let saved: { subject_id: string; title?: string }[];
 let flashcardsSaved: number;
+let lostResponse: "created" | "not_created" | null; // o POST some na rede: com ou sem a geração criada
+let listFails: boolean;
+let getFailure: ApiError | null; // o GET de uma geração passa a falhar (consentimento retirado, sessão...)
 let createGate: Promise<void> | null; // segura a resposta do POST (envio ainda em andamento)
 
 const detail = (over: Partial<GenerationDetail> = {}): GenerationDetail => ({
@@ -91,6 +95,9 @@ beforeEach(() => {
   saved = [];
   flashcardsSaved = 0;
   createGate = null;
+  lostResponse = null;
+  listFails = false;
+  getFailure = null;
   createError = patchError = saveError = null;
   apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
     const method = init?.method ?? "GET";
@@ -107,9 +114,22 @@ beforeEach(() => {
       if (createError) throw createError;
       if (createGate) await createGate;
       creates.push(body as unknown as GenerationIn);
-      return { id: `n${creates.length}`, status: "queued" };
+      const id = `n${creates.length}`;
+      if (lostResponse) {
+        // O servidor gravou e reservou a cota (ou nem recebeu), mas a resposta nunca chega ao aparelho.
+        if (lostResponse === "created") {
+          const req = body as unknown as GenerationIn;
+          stored[id] = detail({
+            id, kind: req.kind, subject_id: req.subject_id, topic_id: req.topic_id ?? null, count: req.count ?? null,
+            status: "queued", result: null, created_at: new Date().toISOString(),
+          });
+        }
+        throw new ApiError(0, "Sem conexão com o servidor", true);
+      }
+      return { id, status: "queued" };
     }
     if (path.startsWith("/ai/generations?") || path === "/ai/generations") {
+      if (listFails) throw new ApiError(0, "Sem conexão com o servidor", true);
       return { items: Object.values(stored).map(({ result: _result, ...out }) => out), next_cursor: null };
     }
     const match = path.match(/^\/ai\/generations\/([^/]+)(\/save)?$/);
@@ -134,6 +154,7 @@ beforeEach(() => {
         delete stored[id];
         return undefined;
       }
+      if (getFailure) throw getFailure;
       const status = script.length > 1 ? script.shift()! : (script[0] ?? current.status);
       return { ...current, status };
     }
@@ -913,5 +934,228 @@ describe.each([
       expect(contrast(colors.onPastel, pastel)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(colors.onPastelMuted, pastel)).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+// --- correção: pedido perdido na rede e erro 4xx durante o polling -----------------------------
+
+describe("resposta do POST perdida na rede", () => {
+  const NETWORK = "Sem conexão com a internet";
+  const tick = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+  const sourceText = async () => {
+    await press("Texto colado");
+    await fireEvent.changeText(screen.getByLabelText("Texto para a IA"), "Bayes");
+  };
+  /** Cria pelo formulário (que guarda o pedido) com uma resposta normal e devolve o acompanhamento da falha. */
+  async function failedFromForm() {
+    const form = await openForm();
+    await press("Resumo");
+    await press("Matéria Probabilidade");
+    await sourceText();
+    await press("Criar material");
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    await form.unmount();
+    mockParams.id = "n1";
+    stored = { n1: detail({ id: "n1", status: "failed", error_code: "timeout", result: null }) };
+  }
+
+  test("o servidor criou mas a resposta se perdeu: abre a geração achada e NÃO reenvia (nem cobra a cota duas vezes)", async () => {
+    lostResponse = "created";
+    await openForm();
+    await fill("Resumo");
+    await press("Criar material");
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/ia/criar/n1"));
+    expect(posts()).toHaveLength(1);
+    expect(screen.queryByText(new RegExp(NETWORK))).toBeNull();
+  });
+
+  test("geração igual criada ANTES do toque (ou já listada) não é confundida com a do pedido", async () => {
+    lostResponse = "not_created";
+    jest.useFakeTimers();
+    try {
+      stored = { g1: detail({ id: "g1", kind: "summary", topic_id: "t1", status: "ready", created_at: new Date().toISOString() }) };
+      await openForm();
+      await fill("Resumo"); // mesmo tipo, matéria e assunto de g1, que já existia
+      await press("Criar material");
+      await tick(2000);
+      expect(await screen.findByText(/pode ter sido criado/)).toBeTruthy();
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("nada achado nem na segunda leitura: diz que o pedido pode ter sido criado e só então libera o reenvio", async () => {
+    lostResponse = "not_created";
+    jest.useFakeTimers();
+    try {
+      await openForm();
+      await fill("Resumo");
+      await press("Criar material");
+      await tick(2000);
+      expect(await screen.findByText(/pode ter sido criado.*Seus rascunhos/)).toBeTruthy();
+      expect(posts()).toHaveLength(1);
+      expect(isDisabled(button("Criar material"))).toBe(false);
+      lostResponse = null;
+      await press("Criar material");
+      await waitFor(() => expect(posts()).toHaveLength(2));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("a leitura de conferência também falha: não reenvia sozinho e avisa", async () => {
+    lostResponse = "created";
+    listFails = true;
+    jest.useFakeTimers();
+    try {
+      await openForm();
+    } catch {
+      // a lista de rascunhos falha junto: a tela segue abrindo
+    }
+    try {
+      await press("Resumo");
+      await press("Matéria Probabilidade");
+      await press("Assunto");
+      await press("Assunto Probabilidade condicional");
+      await press("Criar material");
+      await tick(2000);
+      expect(await screen.findByText(/pode ter sido criado/)).toBeTruthy();
+      expect(posts()).toHaveLength(1);
+      expect(mockRouter.push).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("Tentar de novo: a geração criada com resposta perdida é aberta, o pedido é guardado e a falha antiga é apagada", async () => {
+    await failedFromForm();
+    lostResponse = "created";
+    await renderScreen(<GenerationScreen />);
+    await press("Tentar de novo");
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/ia/criar/n2"));
+    expect(posts()).toHaveLength(2);
+    expect(recallRequest("n2")).toEqual(creates[0]);
+    await waitFor(() => expect(calls("DELETE", "/ai/generations/n1")).toHaveLength(1));
+  });
+
+  test("Tentar de novo sem achar nada: avisa que pode ter sido criado e mantém o botão", async () => {
+    await failedFromForm();
+    lostResponse = "not_created";
+    jest.useFakeTimers();
+    try {
+      await renderScreen(<GenerationScreen />);
+      await press("Tentar de novo");
+      await tick(2000);
+      expect(await screen.findByText(/pode ter sido criado/)).toBeTruthy();
+      expect(posts()).toHaveLength(2);
+      expect(button("Tentar de novo")).toBeTruthy();
+      expect(calls("DELETE", "/ai/generations/n1")).toHaveLength(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("desmontar a tela no meio do POST não perde o pedido guardado nem a limpeza da falha antiga", async () => {
+    await failedFromForm();
+    let release!: () => void;
+    createGate = new Promise<void>((resolve) => (release = resolve));
+    const view = await renderScreen(<GenerationScreen />);
+    await press("Tentar de novo");
+    await view.unmount();
+    release();
+    await waitFor(() => expect(recallRequest("n2")).toEqual(creates[0]));
+    await waitFor(() => expect(calls("DELETE", "/ai/generations/n1")).toHaveLength(1));
+  });
+
+  test("duas chamadas de envio no mesmo act mandam um pedido só (Criar)", async () => {
+    await openForm();
+    await fill("Resumo");
+    const create = button("Criar material");
+    await act(async () => {
+      void fireEvent.press(create);
+      void fireEvent.press(create);
+    });
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalled());
+    expect(posts()).toHaveLength(1);
+  });
+
+  test("duas chamadas de envio no mesmo act mandam um pedido só (Tentar de novo)", async () => {
+    await failedFromForm();
+    await renderScreen(<GenerationScreen />);
+    const retry = await screen.findByRole("button", { name: "Tentar de novo" });
+    await act(async () => {
+      void fireEvent.press(retry);
+      void fireEvent.press(retry);
+    });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalled());
+    expect(posts()).toHaveLength(2); // o do formulário e uma nova tentativa
+  });
+});
+
+describe("erro 4xx durante o polling", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const tick = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+
+  test("consentimento retirado no meio: volta ao aceite no hub e o polling para", async () => {
+    stored = { g1: detail({ result: null, status: "running" }) };
+    await renderScreen(<GenerationScreen />);
+    await screen.findByText("Gerando…");
+    expect(gets()).toHaveLength(1);
+
+    getFailure = new ApiError(403, "Consentimento", false, { code: "consent_required" });
+    await tick(3000);
+    await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/ia"));
+    const after = gets().length;
+    await tick(60_000);
+    expect(gets()).toHaveLength(after);
+  });
+
+  test("sessão expirada (401) ou outro 4xx: o polling para e a tela avisa com uma ação de tentar de novo", async () => {
+    stored = { g1: detail({ result: null, status: "running" }) };
+    await renderScreen(<GenerationScreen />);
+    await screen.findByText("Gerando…");
+    getFailure = new ApiError(401, "Sessão expirada");
+    await tick(3000);
+    expect(await screen.findByText(/Não foi possível atualizar/)).toBeTruthy();
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+    const after = gets().length;
+    await tick(60_000);
+    expect(gets()).toHaveLength(after);
+
+    // Resolvido o problema, o botão relê e o polling recomeça.
+    getFailure = null;
+    await press("Tentar atualizar");
+    await waitFor(() => expect(gets().length).toBeGreaterThan(after));
+    await waitFor(() => expect(screen.queryByText(/Não foi possível atualizar/)).toBeNull());
+    const resumed = gets().length;
+    await tick(3000);
+    expect(gets().length).toBeGreaterThan(resumed);
+  });
+
+  test("erro de rede passageiro mostra o aviso, mas o polling continua", async () => {
+    stored = { g1: detail({ result: null, status: "running" }) };
+    await renderScreen(<GenerationScreen />);
+    await screen.findByText("Gerando…");
+    getFailure = new ApiError(0, "Sem conexão com o servidor", true);
+    await tick(3000);
+    expect(await screen.findByText(/Não foi possível atualizar/)).toBeTruthy();
+    const after = gets().length;
+    getFailure = null;
+    await tick(9000);
+    expect(gets().length).toBeGreaterThan(after);
+    await waitFor(() => expect(screen.queryByText(/Não foi possível atualizar/)).toBeNull());
+  });
+
+  test("PATCH com consentimento retirado também volta ao aceite", async () => {
+    jest.useRealTimers();
+    patchError = new ApiError(403, "Consentimento", false, { code: "consent_required" });
+    stored.g1 = detail();
+    await renderScreen(<GenerationScreen />);
+    await press("Editar");
+    await fireEvent.changeText(await screen.findByLabelText("Título"), "Novo");
+    await press("Salvar alterações");
+    await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/ia"));
   });
 });
