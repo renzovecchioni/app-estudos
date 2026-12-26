@@ -1,11 +1,30 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
 import { ApiError, api } from "./client";
-import { retryTransient } from "./social";
-import type { AiConsent, AiPreferences, AiPreferencesIn, AiQuotaKey, AiUsage } from "./types";
+import { readItem, retryTransient } from "./social";
+import type {
+  AiConsent,
+  AiPreferences,
+  AiPreferencesIn,
+  AiQuotaKey,
+  AiUsage,
+  ConversationDetail,
+  ConversationIn,
+  ConversationOut,
+  ConversationPage,
+  SentTutorMessage,
+  TutorMessageIn,
+} from "./types";
 
 /**
  * Todas as chaves da IA começam por "ai". Consentimento, uso e preferências são as três que NÃO são
@@ -16,6 +35,10 @@ export const aiKeys = {
   usage: ["ai", "usage"] as const,
   consent: ["ai", "consent"] as const,
   preferences: ["ai", "preferences"] as const,
+  /** Lista de conversas do Tutor (todas as páginas). */
+  conversations: ["ai", "conversations"] as const,
+  /** Uma conversa com as mensagens. Chave à parte: invalidar a lista não relê todas as conversas. */
+  conversation: (id: string) => ["ai", "conversation", id] as const,
 };
 
 const SETTINGS_KEYS = new Set<unknown>(["usage", "consent", "preferences"]);
@@ -186,5 +209,81 @@ export function useDeleteAiData() {
   return useMutation({
     mutationFn: () => api<void>("/ai/data", { method: "DELETE" }),
     onSuccess: () => dropAiContent(queryClient),
+  });
+}
+
+// --- Tutor -------------------------------------------------------------------------------------
+
+const enc = encodeURIComponent;
+
+/** Conversas do Tutor, da usada mais recentemente à mais antiga, de página em página. */
+export const useConversations = () =>
+  useInfiniteQuery({
+    queryKey: aiKeys.conversations,
+    queryFn: ({ pageParam, signal }) =>
+      api<ConversationPage>(`/ai/conversations${pageParam ? `?cursor=${enc(pageParam)}` : ""}`, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    retry: retryTransient,
+  });
+
+export const flattenConversations = (data: InfiniteData<ConversationPage> | undefined): ConversationOut[] =>
+  data?.pages.flatMap((page) => page.items) ?? [];
+
+/** Uma conversa e as mensagens, da mais antiga à mais nova. O 404 vence o cache (conversa apagada). */
+export const useConversation = (id: string) =>
+  useQuery({
+    queryKey: aiKeys.conversation(id),
+    queryFn: ({ client, queryKey }) => readItem<ConversationDetail>(client, queryKey, `/ai/conversations/${enc(id)}`),
+    enabled: id !== "",
+    retry: retryTransient,
+  });
+
+/** Abre uma conversa (opcionalmente sobre uma matéria ou questão). Não chama o modelo. */
+export function useCreateConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ConversationIn = {}) => api<ConversationOut>("/ai/conversations", { method: "POST", body }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: aiKeys.conversations }),
+  });
+}
+
+/**
+ * Envia uma mensagem e devolve a resposta inteira (sem streaming). A rota NÃO tem chave de
+ * idempotência: reenviar o mesmo corpo grava de novo. Por isso quem repete depois de um erro de rede
+ * confere antes se a conversa já tem a mensagem (ver `useTutorChat`). Ao dar certo, a pergunta e a
+ * resposta entram no cache da conversa e a lista e o uso são relidos.
+ */
+export function useSendTutorMessage(conversationId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: TutorMessageIn) =>
+      api<SentTutorMessage>(`/ai/conversations/${enc(conversationId)}/messages`, { method: "POST", body }),
+    onSuccess: (sent) => {
+      queryClient.setQueryData<ConversationDetail>(aiKeys.conversation(conversationId), (cached) => {
+        if (!cached || cached.messages.some((m) => m.id === sent.user_message.id)) return cached;
+        return {
+          ...cached,
+          message_count: cached.message_count + 2,
+          messages: [...cached.messages, sent.user_message, sent.assistant_message],
+        };
+      });
+      // Título e data de uso vêm do servidor (o título nasce da primeira mensagem).
+      void queryClient.invalidateQueries({ queryKey: aiKeys.conversation(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.conversations });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+    },
+  });
+}
+
+/** Apaga a conversa, as mensagens e os arquivos anexados. A tela que chama decide para onde ir. */
+export function useDeleteConversation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/ai/conversations/${enc(id)}`, { method: "DELETE" }),
+    onSuccess: (_void, id) => {
+      queryClient.removeQueries({ queryKey: aiKeys.conversation(id) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.conversations });
+    },
   });
 }

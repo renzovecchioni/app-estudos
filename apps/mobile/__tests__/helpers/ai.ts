@@ -1,4 +1,4 @@
-import type { AiConsent, AiPreferences, AiUsage, Me } from "@/api/types";
+import type { AiConsent, AiPreferences, AiUsage, ConversationOut, Me, TutorMessageOut } from "@/api/types";
 
 const day = "2026-12-26T03:00:00Z"; // meia-noite em São Paulo
 const month = "2027-01-01T03:00:00Z";
@@ -47,5 +47,31 @@ export const me = (over: Partial<Me> = {}): Me => ({
   avatar_file_id: null,
   interests: [],
   is_restricted_minor: false,
+  ...over,
+});
+
+// --- Tutor -----------------------------------------------------------------------------------
+
+export const conversation = (over: Partial<ConversationOut> = {}): ConversationOut => ({
+  id: "c1",
+  subject_id: null,
+  question_id: null,
+  title: "Probabilidade condicional",
+  message_count: 0,
+  created_at: "2026-12-26T10:00:00Z",
+  updated_at: "2026-12-26T10:00:00Z",
+  ...over,
+});
+
+export const tutorMessage = (over: Partial<TutorMessageOut> = {}): TutorMessageOut => ({
+  id: "m1",
+  role: "user",
+  content: "Oi",
+  mode: "free",
+  hint_level: null,
+  ai_generated: false,
+  model: null,
+  files: [],
+  created_at: "2026-12-26T10:00:00Z",
   ...over,
 });

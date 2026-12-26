@@ -22,7 +22,7 @@ export const HUB_CARDS: HubCard[] = [
     key: "tutor",
     title: "Tutor IA",
     description: "Tire dúvidas, peça dicas e confira sua resolução por foto.",
-    href: null,
+    href: "/ia/tutor",
     Icon: GraduationCap,
     color: "blue",
   },

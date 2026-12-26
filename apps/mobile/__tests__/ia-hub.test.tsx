@@ -222,23 +222,43 @@ test("medidor esgotado diz em texto que o limite foi atingido", async () => {
   expect(screen.getByText("40 de 40")).toBeTruthy();
 });
 
+test("o Tutor IA é um botão habilitado que leva à lista de conversas", async () => {
+  const tutor = HUB_CARDS.find((c) => c.key === "tutor")!;
+  expect(tutor.href).toBe("/ia/tutor");
+  expect(routeExists("/ia/tutor")).toBe(true);
+  await renderScreen(<IaScreen />);
+  const open = await screen.findByRole("button", { name: /Tutor IA/ });
+  expect(open.props.accessibilityState?.disabled).toBeFalsy();
+  expect(within(screen.getByTestId("hub-card-tutor")).queryByText("Em breve nesta fase")).toBeNull();
+  await fireEvent.press(open);
+  expect(router.push).toHaveBeenCalledWith("/ia/tutor");
+});
+
 test("o cartão fechado diz o motivo no rótulo de acessibilidade", async () => {
   await renderScreen(<IaScreen />);
-  await screen.findByText("Tutor IA");
-  const closed = screen.getByTestId("hub-card-tutor");
+  await screen.findByText("Criar materiais");
+  const closed = screen.getByTestId("hub-card-criar");
   expect(closed.props.accessible).toBe(true);
-  expect(closed.props.accessibilityLabel).toMatch(/^Tutor IA\..*Em breve nesta fase\.$/);
+  expect(closed.props.accessibilityLabel).toMatch(/^Criar materiais\..*Em breve nesta fase\.$/);
 });
 
 describe.each([
   ["claro", lightColors],
   ["escuro", darkColors],
 ] as const)("cartões fechados no tema %s", (name, colors) => {
-  test("não usam opacidade e o texto tem pelo menos 4,5:1 sobre o pastel", async () => {
+  test("os fechados não usam opacidade e todos os textos têm pelo menos 4,5:1 sobre o pastel", async () => {
     await renderScreen(<IaScreen />, { scheme: name === "claro" ? "light" : "dark" });
     await screen.findByText("Tutor IA");
     for (const card of HUB_CARDS) {
       const box = screen.getByTestId(`hub-card-${card.key}`);
+      if (card.href !== null) {
+        // Cartão aberto (botão): o texto sobre o pastel segue com o mesmo contraste.
+        for (const text of [card.title, card.description]) {
+          const color = StyleSheet.flatten(within(box).getByText(text).props.style).color as string;
+          expect(contrast(color, colors.pastel[card.color])).toBeGreaterThanOrEqual(4.5);
+        }
+        continue;
+      }
       const boxStyle = StyleSheet.flatten(box.props.style);
       // Opacidade comporia o texto e o pastel contra o fundo da página e derrubaria o contraste.
       expect(boxStyle.opacity).toBeUndefined();
