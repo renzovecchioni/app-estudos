@@ -320,7 +320,7 @@ describe("conversa", () => {
     expect(posts()[0][1].body).toEqual(posts()[1][1].body);
   });
 
-  test("resposta perdida na rede: Tentar de novo confere o servidor e nao manda de novo", async () => {
+  test("resposta perdida na rede: confere sozinho, acha a mensagem gravada e nao manda de novo", async () => {
     onSend = async (body) => {
       saveAndAnswer(body); // o servidor gravou e respondeu, mas a resposta nao chegou
       throw LOST;
@@ -328,13 +328,11 @@ describe("conversa", () => {
     await openChat();
     await type("Explique P(A|B)");
     await fireEvent.press(sendButton());
-    expect(await screen.findByText("Não enviada")).toBeTruthy();
-
-    await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
     expect(posts()).toHaveLength(1);
     expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1);
     expect(screen.queryByText("Não enviada")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
   });
 
   test("Editar devolve a mensagem que falhou ao campo", async () => {
@@ -445,5 +443,147 @@ describe("conversa", () => {
     await fireEvent.press(sendButton());
     expect(await screen.findByText(/chegou ao limite de mensagens/)).toBeTruthy();
     expect(screen.queryByText("texto do servidor")).toBeNull();
+  });
+});
+
+// --- falha incerta: a resposta ainda pode chegar -----------------------------------------------
+
+/** Teto de latencia do servidor usado pelo app (2 chamadas de 60 s + folga): ver `SERVER_LATENCY_CEILING_MS`. */
+const CEILING = 130_000;
+const VERIFYING = "Verificando se a mensagem chegou…";
+const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+const retryButton = () => screen.queryByRole("button", { name: "Tentar de novo" });
+
+describe("falha incerta: o servidor pode ainda estar terminando", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test("a conexao cai e o servidor so grava 20 s depois: espera, nao oferece reenvio e mostra a resposta", async () => {
+    onSend = async (body) => {
+      setTimeout(() => saveAndAnswer(body), 20_000); // o servidor ainda esta no modelo
+      throw LOST;
+    };
+    await openChat();
+    await type("Quanto é 2+2?");
+    await fireEvent.press(sendButton());
+
+    // Nada de "Tentar de novo" enquanto a resposta ainda pode chegar; o aviso e uma regiao viva.
+    expect(await screen.findByText(VERIFYING)).toBeTruthy();
+    expect(screen.getByLabelText(VERIFYING).props.accessibilityLiveRegion).toBe("polite");
+    expect(retryButton()).toBeNull();
+    expect(screen.queryByRole("button", { name: "Editar mensagem" })).toBeNull();
+    expect(isDisabled(sendButton())).toBe(true);
+    await advance(9_000);
+    expect(screen.getByText(VERIFYING)).toBeTruthy();
+    expect(retryButton()).toBeNull();
+
+    await advance(15_000);
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(screen.getAllByText("Quanto é 2+2?")).toHaveLength(1);
+    expect(screen.queryByText(VERIFYING)).toBeNull();
+    expect(posts()).toHaveLength(1); // nunca reenviou
+    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+
+  test("a janela fecha sem a mensagem: volta a falha com Tentar de novo e o reenvio grava uma vez so", async () => {
+    let attempt = 0;
+    onSend = async (body) => {
+      attempt += 1;
+      if (attempt === 1) throw LOST; // nunca chegou ao servidor
+      return saveAndAnswer(body);
+    };
+    await openChat();
+    await type("Explique P(A|B)");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText(VERIFYING)).toBeTruthy();
+    await advance(CEILING - 10_000);
+    expect(retryButton()).toBeNull(); // ainda dentro da janela
+
+    await advance(20_000);
+    expect(await screen.findByText("Não enviada")).toBeTruthy();
+    expect(screen.queryByText(VERIFYING)).toBeNull();
+    expect(posts()).toHaveLength(1);
+    expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1); // a bolha nao sumiu
+
+    await fireEvent.press(retryButton()!);
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(posts()).toHaveLength(2);
+    expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1);
+    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+
+  test("502 e 503 sem corpo da API (proxy) tambem sao incertos", async () => {
+    for (const status of [502, 503]) {
+      sends = [];
+      stored = [];
+      onSend = async () => {
+        throw new ApiError(status, `Erro ${status}`);
+      };
+      const view = await openChat();
+      await type(`Pergunta ${status}`);
+      await fireEvent.press(sendButton());
+      expect(await screen.findByText(VERIFYING)).toBeTruthy();
+      expect(retryButton()).toBeNull();
+      await view.unmount();
+    }
+  });
+
+  test("a conferencia falha (rede ruim): nao reenvia, avisa que nao deu para conferir e so reenvia depois de conferir", async () => {
+    let checkFails = false;
+    onSend = async () => {
+      checkFails = true; // a partir daqui as leituras da conversa falham
+      throw LOST;
+    };
+    const base = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
+      if (checkFails && path === "/ai/conversations/c1" && (init?.method ?? "GET") === "GET") throw LOST;
+      return base(path, init);
+    });
+    await openChat();
+    await type("Me explica");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText(VERIFYING)).toBeTruthy();
+    await advance(10_000);
+    expect(await screen.findByText(/Não foi possível conferir se a mensagem foi enviada/)).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+    expect(screen.getAllByText("Me explica")).toHaveLength(1);
+
+    // Ainda sem conferir: tocar de novo confere (de novo falha) e NAO manda.
+    await fireEvent.press(retryButton()!);
+    await advance(10_000);
+    expect(await screen.findByText(/Não foi possível conferir se a mensagem foi enviada/)).toBeTruthy();
+    expect(posts()).toHaveLength(1);
+
+    // A rede volta, a mensagem nao esta no servidor e a janela ja passou: agora reenvia, uma vez.
+    checkFails = false;
+    onSend = async (body) => saveAndAnswer(body);
+    await advance(CEILING);
+    await fireEvent.press(retryButton()!);
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(posts()).toHaveLength(2);
+    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+  });
+
+  test("dois toques seguidos em Tentar de novo mandam uma vez so", async () => {
+    let attempt = 0;
+    let finish!: () => void;
+    onSend = (body) => {
+      attempt += 1;
+      if (attempt === 1) return Promise.reject(new ApiError(502, "texto do provedor"));
+      return new Promise<SentTutorMessage>((resolve) => (finish = () => resolve(saveAndAnswer(body))));
+    };
+    await openChat();
+    await type("Oi");
+    await fireEvent.press(sendButton());
+    const button = await screen.findByRole("button", { name: "Tentar de novo" });
+    await act(async () => {
+      void fireEvent.press(button);
+      void fireEvent.press(button);
+    });
+    expect(posts()).toHaveLength(2); // o original e UM reenvio
+    await act(async () => finish());
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(posts()).toHaveLength(2);
+    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
   });
 });

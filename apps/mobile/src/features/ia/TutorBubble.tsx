@@ -38,9 +38,11 @@ export function TutorBubble({ role, content, children }: Props) {
   );
 }
 
+export const VERIFYING_TEXT = "Verificando se a mensagem chegou…";
+
 type PendingProps = {
   content: string;
-  state: "sending" | "failed";
+  state: "sending" | "verifying" | "failed";
   error: string | null;
   /** Só com `failed`. */
   onRetry: () => void;
@@ -57,9 +59,21 @@ export function PendingBubble({ content, state, error, onRetry, onEdit }: Pendin
         <Text selectable tone="onPastel">
           {content}
         </Text>
-        <Text variant="label" tone="onPastelMuted">
-          {failed ? "Não enviada" : "Enviando…"}
-        </Text>
+        {state === "verifying" ? (
+          // Região viva: o leitor de tela anuncia que o app está conferindo, e não há botão de reenvio.
+          <View accessible accessibilityLabel={VERIFYING_TEXT} accessibilityLiveRegion="polite" style={styles.actions}>
+            <Text variant="label" tone="onPastel">
+              {VERIFYING_TEXT}
+            </Text>
+            <Text variant="caption" tone="onPastelMuted">
+              A resposta ainda pode chegar. Não precisa enviar de novo.
+            </Text>
+          </View>
+        ) : (
+          <Text variant="label" tone="onPastelMuted">
+            {failed ? "Não enviada" : "Enviando…"}
+          </Text>
+        )}
         {failed ? (
           <>
             {error ? (

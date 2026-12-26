@@ -156,9 +156,9 @@ export default function TutorChatScreen() {
                 return (
                   <PendingBubble
                     content={item.pending.body.text ?? ""}
-                    state={item.pending.state === "failed" ? "failed" : "sending"}
+                    state={item.pending.state === "sent" ? "sending" : item.pending.state}
                     error={item.pending.error}
-                    onRetry={chat.retry}
+                    onRetry={() => void chat.retry()}
                     onEdit={chat.edit}
                   />
                 );
