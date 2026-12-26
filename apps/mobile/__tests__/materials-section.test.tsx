@@ -449,3 +449,44 @@ test.each([
   while (box && !StyleSheet.flatten(box.props.style)?.backgroundColor) box = box.parent;
   expect(StyleSheet.flatten(box!.props.style).backgroundColor).toBe(colors.pastel.blue);
 });
+
+describe("materiais de IA e tipos desconhecidos", () => {
+  test("mapa mental, exercicios e nota de IA aparecem com tipo em texto e o selo Gerado por IA", async () => {
+    materials = [
+      material({ id: "a1", kind: "note", title: "Resposta salva", body: "Texto <b>puro</b>", origin: "ai", ai_generated: true, source_label: "Gerado por IA" }),
+      material({ id: "a2", kind: "mindmap", title: "Mapa de óptica", body: '{"root":{"label":"Óptica","children":[]}}', origin: "ai", ai_generated: true }),
+      material({ id: "a3", kind: "exercises", title: "Lista gerada", body: '{"items":[]}', origin: "ai", ai_generated: true }),
+    ];
+    flashcards = [];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Resposta salva")).toBeTruthy();
+    expect(screen.getByText("Mapa mental")).toBeTruthy();
+    expect(screen.getByText("Exercícios")).toBeTruthy();
+    expect(screen.getAllByLabelText("Gerado por IA")).toHaveLength(3);
+    // Texto puro: o HTML do corpo aparece literal e o JSON estruturado nunca e despejado na tela.
+    expect(screen.getByText("Texto <b>puro</b>")).toBeTruthy();
+    expect(screen.queryByText(/"root"/)).toBeNull();
+    expect(screen.queryByText(/"items"/)).toBeNull();
+    // Origem "ai" nao vira o texto "Salvo de ...", que e so de post e mensagem.
+    expect(screen.queryByText(/Salvo de/)).toBeNull();
+  });
+
+  test("tipo ou origem que o app ainda nao conhece nao quebra a lista", async () => {
+    materials = [
+      material({ id: "x1", kind: "hologram", title: "Futuro", body: null, origin: "alien" }),
+      material({ id: "x2", kind: "note", title: "De gravação", origin: "recording", source_label: "Aula de 20/12", ai_generated: true }),
+    ];
+    flashcards = [];
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    expect(await screen.findByText("Futuro")).toBeTruthy();
+    expect(screen.getByText("Material")).toBeTruthy(); // rotulo seguro
+    expect(screen.getByText("De gravação")).toBeTruthy();
+    expect(screen.getByText("Aula de 20/12")).toBeTruthy();
+  });
+
+  test("material comum (sem ai_generated) nao ganha selo de IA", async () => {
+    await renderScreen(<MaterialsSection subjectId="s-fis" />);
+    await screen.findByText("Lei de Snell");
+    expect(screen.queryByLabelText("Gerado por IA")).toBeNull();
+  });
+});

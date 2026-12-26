@@ -10,6 +10,7 @@ import { focusScreen, renderScreen, router } from "./helpers/render";
 
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
+  useLocalSearchParams: () => ({}),
   useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
 }));
 jest.mock("expo-secure-store", () => ({

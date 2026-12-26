@@ -13,6 +13,7 @@ import {
 } from "@/api/materials";
 import { ApiError } from "@/api/client";
 import type { Flashcard, Material, MaterialKind } from "@/api/types";
+import { AiBadge } from "@/features/ia/AiBadge";
 import { pickImage, pickPdf, toFormData, uploadErrorMessage, type PickedFile } from "@/lib/upload";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { Badge } from "@/ui/Badge";
@@ -35,12 +36,20 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "cards", label: "Flashcards" },
 ];
 
-const KIND_LABEL: Record<MaterialKind, string> = {
+const KIND_LABEL: Record<string, string> = {
   note: "Nota",
   link: "Link",
   pdf: "PDF",
   image: "Imagem",
+  mindmap: "Mapa mental",
+  exercises: "Exercícios",
 };
+
+/** Rótulo do tipo; um tipo que o app ainda não conhece (servidor mais novo) vira "Material", sem quebrar. */
+const kindLabel = (m: Material) => (Object.hasOwn(KIND_LABEL, m.kind) ? KIND_LABEL[m.kind] : "Material");
+
+/** Mapa mental e exercícios guardam JSON em `body`: nunca vai para a tela como texto. */
+const isStructured = (m: Material) => m.kind === "mindmap" || m.kind === "exercises";
 
 /** De onde veio o material copiado; `null` no próprio (e em resposta antiga, sem o campo). */
 const sourceNoun = (m: Material) =>
@@ -49,6 +58,9 @@ const sourceNoun = (m: Material) =>
 /** Texto da origem. `source_label` é texto puro ("@autor" ou "@autor · #canal"). */
 const originLabel = (m: Material) =>
   sourceNoun(m) ? `Salvo de ${m.source_label ?? `uma ${sourceNoun(m)}`}` : null;
+
+/** Gravação de aula: de onde veio (o título da aula vem em `source_label`, texto puro). */
+const recordingLabel = (m: Material) => (m.origin === "recording" ? (m.source_label ?? "Gravação de aula") : null);
 
 const URL_RE = /^https?:\/\/\S+$/i;
 const snippet = (text: string | null) => (text && text.length > 120 ? `${text.slice(0, 120)}…` : text);
@@ -268,10 +280,14 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
 
       {shownMaterials.map((m: Material) => (
         <Card key={m.id} style={styles.card}>
-          <Text variant="label">{KIND_LABEL[m.kind]}</Text>
+          <Text variant="label">{kindLabel(m)}</Text>
           <Text variant="heading">{m.title}</Text>
+          {m.ai_generated ? <AiBadge /> : null}
           {originLabel(m) ? <Badge label={originLabel(m)!} tone="info" /> : null}
-          {m.kind === "link" ? (
+          {recordingLabel(m) ? <Badge label={recordingLabel(m)!} tone="info" /> : null}
+          {isStructured(m) ? (
+            <Text variant="caption">Conteúdo gerado em formato estruturado.</Text>
+          ) : m.kind === "link" ? (
             <Text variant="caption" numberOfLines={1}>
               {m.url}
             </Text>

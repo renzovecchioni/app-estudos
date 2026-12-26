@@ -2,22 +2,30 @@ import { useEffect } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { useSubjectCards } from "@/api/learn";
+import { aiErrorMessage } from "@/api/ai";
 import { socialErrorMessage, useSaveToSubject } from "@/api/social";
+import { ApiError } from "@/api/client";
 import { Button } from "@/ui/Button";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
-type Source = { type: "post" | "message"; id: string };
+/** `ai`: resposta do Tutor (aba IA); a nota salva leva o selo "Gerado por IA". */
+type Source = { type: "post" | "message" | "ai"; id: string };
 /** `postId` é o atalho da Rede para `source: { type: "post" }`. */
 type Props = { visible: boolean; onClose: () => void } & ({ postId: string } | { source: Source });
 
-/** Folha para copiar um post ou uma mensagem de canal para a biblioteca de uma matéria. */
+/** Folha para copiar um post, uma mensagem de canal ou uma resposta do Tutor para a biblioteca de uma matéria. */
 export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
   const source: Source = "source" in from ? from.source : { type: "post", id: from.postId };
-  const isPost = source.type === "post";
-  const target = isPost ? { postId: source.id } : { messageId: source.id };
+  const target =
+    source.type === "post"
+      ? { postId: source.id }
+      : source.type === "ai"
+        ? { aiMessageId: source.id }
+        : { messageId: source.id };
+  const noun = source.type === "post" ? "publicação" : source.type === "ai" ? "resposta" : "mensagem";
   const { colors } = useTheme();
   const cards = useSubjectCards();
   const save = useSaveToSubject();
@@ -39,7 +47,9 @@ export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
         <View style={[styles.sheet, { backgroundColor: colors.background }]}>
           <Text variant="heading">Salvar na matéria</Text>
           <Text variant="caption">
-            {`Copia esta ${isPost ? "publicação" : "mensagem"} para a biblioteca da matéria que você escolher.`}
+            {source.type === "ai"
+              ? "Salva esta resposta como nota na biblioteca da matéria que você escolher, com o selo de IA."
+              : `Copia esta ${noun} para a biblioteca da matéria que você escolher.`}
           </Text>
           <ScrollView contentContainerStyle={styles.list}>
             {cards.isError ? <ErrorState onRetry={() => cards.refetch()} /> : null}
@@ -62,12 +72,18 @@ export function SaveToSubjectSheet({ visible, onClose, ...from }: Props) {
               {`Salvo em ${savedIn}`}
             </Text>
           ) : null}
-          <ErrorText>{save.isError ? socialErrorMessage(save.error, "save-to-subject") : null}</ErrorText>
+          <ErrorText>{save.isError ? errorText(source.type, save.error) : null}</ErrorText>
           <Button label="Fechar" onPress={onClose} />
         </View>
       </View>
     </Modal>
   );
+}
+
+/** "Já salvo" (409) é igual nos dois; o resto da IA tem os textos próprios (termos, cota, IA fora do ar). */
+function errorText(type: Source["type"], error: unknown): string {
+  if (type === "ai" && !(error instanceof ApiError && error.status === 409)) return aiErrorMessage(error).text;
+  return socialErrorMessage(error, "save-to-subject");
 }
 
 const styles = StyleSheet.create({

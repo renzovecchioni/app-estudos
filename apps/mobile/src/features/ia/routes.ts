@@ -4,3 +4,4 @@ import type { Href } from "expo-router";
 export const hubHref = (): Href => "/ia";
 export const tutorHref = (): Href => "/ia/tutor";
 export const tutorChatHref = (id: string): Href => `/ia/tutor/${encodeURIComponent(id)}`;
+export const privacyHref = (): Href => "/ia/privacidade";

@@ -29,8 +29,12 @@ export function restrictionText(me: Me): string {
   return `Para publicar, comentar e seguir, ${need}. Você pode ler, apoiar e salvar publicações.`;
 }
 
-/** Aviso para quem ainda não pode participar da Rede; some para quem pode (e enquanto carrega). */
-export function RestrictedBanner() {
+/**
+ * Aviso para quem ainda não pode participar da Rede; some para quem pode (e enquanto carrega).
+ * `crossTab`: o aviso aparece fora da aba Você (ex.: aba IA): "Editar perfil" abre outra aba e precisa de
+ * `withAnchor`, senão a aba Você fica presa na tela de edição.
+ */
+export function RestrictedBanner({ crossTab = false }: { crossTab?: boolean }) {
   const router = useRouter();
   const { colors } = useTheme();
   const me = useMe();
@@ -38,7 +42,13 @@ export function RestrictedBanner() {
   return (
     <Card color={colors.pastel.yellow} style={styles.card}>
       <Text tone="onPastel">{restrictionText(me.data)}</Text>
-      <Button label="Editar perfil" variant="ghost" onPress={() => router.push("/voce/editar-perfil")} />
+      <Button
+        label="Editar perfil"
+        variant="ghost"
+        onPress={() =>
+          crossTab ? router.push("/voce/editar-perfil", { withAnchor: true }) : router.push("/voce/editar-perfil")
+        }
+      />
     </Card>
   );
 }

@@ -4,12 +4,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { aiErrorMessage, aiKeys, useSendTutorMessage } from "@/api/ai";
 import { ApiError } from "@/api/client";
 import type { ConversationDetail, TutorMessageIn, TutorMessageOut } from "@/api/types";
+import type { AttachmentItem } from "@/features/rede/composer";
 
 import { saveDraft } from "./tutorDrafts";
 
 /** Mensagem minha que a IA ainda não respondeu (ou que falhou). Só existe uma por vez. */
 export type PendingMessage = {
   body: TutorMessageIn;
+  /**
+   * Os arquivos que a mensagem leva (já enviados ao servidor; `body.file_ids` são os ids deles). Ficam na
+   * entrada para que a repetição e a conferência usem SEMPRE os mesmos ids, sem subir nada de novo, e para
+   * devolvê-los à bandeja se a mensagem não seguir (editar, cota, termos).
+   */
+  attachments: AttachmentItem[];
   /** `verifying`: falha incerta, conferindo se o servidor ainda vai gravar (sem botões). */
   state: "sending" | "verifying" | "failed" | "sent";
   error: string | null;
@@ -24,7 +31,7 @@ export type PendingMessage = {
 };
 
 /** Fontes e corte da ÚLTIMA resposta. O servidor não as guarda: só valem para ela, na hora. */
-export type LastAnswer = { assistantId: string; sources: string[]; truncated: boolean };
+export type LastAnswer = { assistantId: string; sources: string[]; truncated: boolean; pdfTruncated: boolean };
 
 type Options = {
   conversationId: string;
@@ -33,6 +40,8 @@ type Options = {
   timezone: string | undefined;
   /** Devolve um texto ao campo (cota estourada, "Editar"). */
   restoreText: (text: string) => void;
+  /** Devolve à bandeja os anexos de uma mensagem que não seguiu (cota, termos, "Editar mensagem"). */
+  restoreAttachments: (items: AttachmentItem[]) => void;
   /** O aceite dos termos acabou: a tela deve levar ao cartão de consentimento do hub. */
   onConsentRequired: () => void;
 };
@@ -53,6 +62,26 @@ export const MAX_FAILED_CHECKS = 3;
 /** 409 do Tutor é "conversa cheia" (o servidor limita a 100 mensagens por conversa). */
 const CONVERSATION_FULL = "Esta conversa chegou ao limite de mensagens. Comece uma nova conversa.";
 
+const FILE_IN_USE = "Um dos anexos já foi usado em outra mensagem. Use Editar mensagem para trocar o anexo.";
+const IMAGE_TOO_BIG = "Uma das imagens tem mais de 5 MB e não pode ser analisada. Use Editar mensagem para trocar o anexo.";
+const TOO_MANY_FILES = "Cada mensagem aceita no máximo 3 imagens e 1 PDF. Use Editar mensagem para tirar um anexo.";
+const BAD_FILE_TYPE = "Um dos anexos tem um tipo não aceito. Use PNG, JPEG, WebP ou PDF. Use Editar mensagem para trocar o anexo.";
+
+/**
+ * Texto de um erro que veio dos ANEXOS da mensagem (nunca o texto cru do servidor). `null` = não é de anexo:
+ * vale o texto geral. Os de PDF (`detail.code`) já têm texto próprio em `aiErrorMessage`.
+ */
+function attachmentFailure(error: unknown, body: TutorMessageIn): string | null {
+  if (!(error instanceof ApiError) || !body.file_ids?.length) return null;
+  if (error.status === 409 && /em uso/i.test(error.message)) return FILE_IN_USE;
+  if (error.status === 422 && typeof error.detail !== "object") {
+    if (/imagem grande/i.test(error.message)) return IMAGE_TOO_BIG;
+    if (/no m[aá]ximo/i.test(error.message)) return TOO_MANY_FILES;
+    if (/tipo de anexo/i.test(error.message)) return BAD_FILE_TYPE;
+  }
+  return null;
+}
+
 const NOT_VERIFIED = "Não foi possível conferir se a mensagem foi enviada. Tente de novo.";
 /** Corpo que o cliente inventa quando a resposta não veio da nossa API (proxy, balanceador). */
 const GENERIC_BODY = /^Erro \d+$/;
@@ -67,7 +96,12 @@ export const isUncertain = (error: unknown) =>
     error.status === 504 ||
     ((error.status === 502 || error.status === 503) && error.detail === undefined && GENERIC_BODY.test(error.message)));
 
-/** A troca já está gravada? Pela posição e pelo texto (a rota não tem chave de idempotência). */
+const sameIds = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
+
+/**
+ * A troca já está gravada? Pela posição, pelo texto e pelos anexos (a rota não tem chave de idempotência):
+ * uma mensagem de mesmo texto com OUTROS arquivos não é a nossa.
+ */
 function isDelivered(messages: TutorMessageOut[], entry: PendingMessage): boolean {
   if (entry.state === "sent") return entry.serverId !== null && messages.some((m) => m.id === entry.serverId);
   if (entry.state === "sending") return false;
@@ -75,7 +109,11 @@ function isDelivered(messages: TutorMessageOut[], entry: PendingMessage): boolea
   return (
     messages.length >= entry.baseCount + 2 &&
     at?.role === "user" &&
-    at.content.trim() === (entry.body.text ?? "").trim()
+    at.content.trim() === (entry.body.text ?? "").trim() &&
+    sameIds(
+      (at.files ?? []).map((f) => f.id),
+      entry.body.file_ids ?? [],
+    )
   );
 }
 
@@ -87,7 +125,14 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * anterior é incerto (rede, 504), confere antes no servidor se a mensagem já foi gravada: só reenvia
  * se não foi.
  */
-export function useTutorChat({ conversationId, conversation, timezone, restoreText, onConsentRequired }: Options) {
+export function useTutorChat({
+  conversationId,
+  conversation,
+  timezone,
+  restoreText,
+  restoreAttachments,
+  onConsentRequired,
+}: Options) {
   const queryClient = useQueryClient();
   const send = useSendTutorMessage(conversationId);
   const [pending, setPending] = useState<PendingMessage | null>(null);
@@ -162,7 +207,12 @@ export function useTutorChat({ conversationId, conversation, timezone, restoreTe
       setPending({ ...entry, state: "sending", error: null, uncertain: false });
       try {
         const sent = await send.mutateAsync(entry.body);
-        setLast({ assistantId: sent.assistant_message.id, sources: sent.sources_used, truncated: sent.truncated });
+        setLast({
+          assistantId: sent.assistant_message.id,
+          sources: sent.sources_used,
+          truncated: sent.truncated,
+          pdfTruncated: sent.pdf_truncated,
+        });
         setPending({ ...entry, state: "sent", error: null, uncertain: false, serverId: sent.user_message.id });
       } catch (error) {
         const info = aiErrorMessage(error, { timezone });
@@ -171,22 +221,24 @@ export function useTutorChat({ conversationId, conversation, timezone, restoreTe
           // Esperar não resolve até a cota renovar: o texto volta ao campo em vez de uma bolha com retry inútil.
           setPending(null);
           restoreText(text);
+          restoreAttachments(entry.attachments);
           setNotice(info.text);
         } else if (info.code === "consent_required") {
           setPending(null);
-          saveDraft(conversationId, text);
+          saveDraft(conversationId, text, entry.attachments);
           void queryClient.invalidateQueries({ queryKey: aiKeys.consent });
           onConsentRequired();
         } else if (isUncertain(error)) {
           // O servidor pode ainda estar no modelo: espera a janela antes de oferecer reenvio.
           await settle(entry, info.text);
         } else {
-          const full = error instanceof ApiError && error.status === 409;
-          setPending({ ...entry, state: "failed", error: full ? CONVERSATION_FULL : info.text, uncertain: false });
+          const files = attachmentFailure(error, entry.body);
+          const full = error instanceof ApiError && error.status === 409 && !files;
+          setPending({ ...entry, state: "failed", error: files ?? (full ? CONVERSATION_FULL : info.text), uncertain: false });
         }
       }
     },
-    [send, timezone, restoreText, conversationId, queryClient, onConsentRequired, settle],
+    [send, timezone, restoreText, restoreAttachments, conversationId, queryClient, onConsentRequired, settle],
   );
 
   /** Segura `running` durante todo o trabalho; um segundo toque no meio não faz nada. */
@@ -200,12 +252,13 @@ export function useTutorChat({ conversationId, conversation, timezone, restoreTe
     }
   }, []);
 
-  /** Mensagem nova. Ignorada se já há uma a caminho ou com falha. */
+  /** Mensagem nova, com os anexos já enviados (`body.file_ids`). Ignorada se já há uma a caminho ou com falha. */
   const submit = useCallback(
-    (body: TutorMessageIn) => {
+    (body: TutorMessageIn, attachments: AttachmentItem[] = []) => {
       if (pending || running.current) return false;
       const entry: PendingMessage = {
         body,
+        attachments,
         state: "sending",
         error: null,
         uncertain: false,
@@ -229,12 +282,13 @@ export function useTutorChat({ conversationId, conversation, timezone, restoreTe
     });
   }, [pending, exclusive, attempt, settle]);
 
-  /** Tira a mensagem que falhou da conversa e devolve o texto ao campo. */
+  /** Tira a mensagem que falhou da conversa e devolve o texto e os anexos ao campo. */
   const edit = useCallback(() => {
     if (!pending || pending.state !== "failed") return;
     restoreText(pending.body.text ?? "");
+    restoreAttachments(pending.attachments);
     setPending(null);
-  }, [pending, restoreText]);
+  }, [pending, restoreText, restoreAttachments]);
 
   return {
     pending: pending && !arrived ? pending : null,

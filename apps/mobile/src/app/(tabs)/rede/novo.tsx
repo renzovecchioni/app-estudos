@@ -1,7 +1,9 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useState } from "react";
 import { KeyboardAvoidingView, Platform } from "react-native";
 
 import { useMe } from "@/api/productivity";
+import { clearShare, peekShare } from "@/features/ia/aiShare";
 import { Composer } from "@/features/rede/Composer";
 import { PrivateProfileNotice } from "@/features/rede/PrivateProfileNotice";
 import { RestrictedBanner } from "@/features/rede/RestrictedBanner";
@@ -16,8 +18,15 @@ export default function NovaPublicacaoScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const me = useMe();
+  // Aberta pela aba IA ("Compartilhar" numa resposta): a rota leva só o id; o texto vem de `aiShare`.
+  const { aiMessageId } = useLocalSearchParams<{ aiMessageId?: string }>();
+  const [aiShare] = useState(() => (aiMessageId ? peekShare(aiMessageId) : null));
   // Aberta por link direto não há para onde voltar: vai para a Rede.
-  const goBack = () => (router.canGoBack() ? router.back() : router.replace("/rede"));
+  const goBack = () => {
+    clearShare();
+    if (router.canGoBack()) router.back();
+    else router.replace("/rede");
+  };
   const form = me.data && canPublish(me.data) ? me.data : null;
   return (
     <KeyboardAvoidingView
@@ -27,7 +36,7 @@ export default function NovaPublicacaoScreen() {
       <Screen scroll>
         {form ? (
           // O formulário tem o próprio Cancelar: ele apaga os anexos já enviados do rascunho.
-          <Composer me={form} onDone={goBack} />
+          <Composer me={form} onDone={goBack} aiShare={aiShare} />
         ) : (
           <>
             <Button label="Cancelar" variant="ghost" onPress={goBack} />

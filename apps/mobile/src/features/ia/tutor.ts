@@ -7,8 +7,8 @@ export const MAX_HINT_LEVEL = 3;
 export const TUTOR_DISCLAIMER =
   "A IA pode errar. Compare a resposta com o gabarito oficial e com o seu material antes de confiar nela.";
 
-/** Modos que têm botão. `free` é o envio comum e `check` (conferir resolução) depende da foto. */
-export type ChipMode = Exclude<TutorMode, "free" | "check">;
+/** Modos que têm botão. `free` é o envio comum. */
+export type ChipMode = Exclude<TutorMode, "free">;
 
 /** `text` é o que vai quando o campo está vazio: o chip pede sobre a conversa que já existe. */
 export const MODE_CHIPS: { mode: ChipMode; label: string; text: string }[] = [
@@ -17,6 +17,8 @@ export const MODE_CHIPS: { mode: ChipMode; label: string; text: string }[] = [
   { mode: "hint", label: "Dica", text: "Me dê uma dica." },
   { mode: "similar", label: "Questão parecida", text: "Me dê uma questão parecida." },
   { mode: "topic", label: "Explicar o assunto", text: "Explique o assunto." },
+  // Em geral com a foto da resolução anexada.
+  { mode: "check", label: "Conferir resolução", text: "Confira a minha resolução." },
 ];
 
 /** Tamanho como o servidor conta (um emoji vale um). */

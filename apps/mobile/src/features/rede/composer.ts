@@ -152,8 +152,14 @@ function questionIssues(q: QuestionDraft): string[] {
   return issues;
 }
 
-/** O corpo de `POST /posts`. Só chama com `draftIssues` vazio. Anexos: só os já enviados. */
-export function buildPost(draft: Draft, attachments: AttachmentItem[]): PostIn {
+/** Tipos com texto livre: só neles a publicação pode ter vindo de uma resposta da IA (`ai_message_id`). */
+export const AI_SHARE_KINDS: PostKind[] = ["text", "doubt", "summary", "material"];
+
+/**
+ * O corpo de `POST /posts`. Só chama com `draftIssues` vazio. Anexos: só os já enviados. `aiMessageId` é a
+ * resposta do Tutor que originou o texto: o servidor confere que é do autor e marca `ai_generated`.
+ */
+export function buildPost(draft: Draft, attachments: AttachmentItem[], aiMessageId?: string | null): PostIn {
   const { kind } = draft;
   const post: PostIn = { kind, visibility: draft.visibility };
   // Questão leva o enunciado no lugar do texto; conquista tem o texto montado pelo servidor.
@@ -179,6 +185,7 @@ export function buildPost(draft: Draft, attachments: AttachmentItem[]): PostIn {
     if (explanation) post.question.explanation = explanation;
   }
   if (kind === "achievement") post.achievement_type = draft.achievementType;
+  if (aiMessageId && AI_SHARE_KINDS.includes(kind)) post.ai_message_id = aiMessageId;
   return post;
 }
 

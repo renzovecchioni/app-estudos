@@ -12,11 +12,18 @@ type Props = {
   onChangeText: (text: string) => void;
   /** Há uma mensagem a caminho ou que falhou: nada novo pode ser enviado antes de resolvê-la. */
   busy: boolean;
+  /** Há anexo pronto: dá para enviar mesmo sem texto. */
+  hasAttachments?: boolean;
+  /** Anexo subindo ou com falha: por que não dá para enviar ainda. */
+  blocked?: string | null;
   onSend: (text: string) => void;
 };
 
-/** Campo e botão Enviar, desligado sem texto, acima do limite ou enquanto outra mensagem está a caminho. */
-export function TutorComposer({ text, onChangeText, busy, onSend }: Props) {
+/**
+ * Campo e botão Enviar, desligado sem texto (e sem anexo), acima do limite, com anexo subindo ou enquanto
+ * outra mensagem está a caminho.
+ */
+export function TutorComposer({ text, onChangeText, busy, hasAttachments = false, blocked = null, onSend }: Props) {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const body = text.trim();
@@ -37,8 +44,13 @@ export function TutorComposer({ text, onChangeText, busy, onSend }: Props) {
         <Text variant="caption" style={[styles.grow, over && styles.over]}>
           {`${length}/${TUTOR_TEXT_MAX}${over ? " (acima do limite)" : ""}`}
         </Text>
-        <Button label="Enviar" disabled={busy || !body || over} onPress={() => onSend(body)} />
+        <Button
+          label="Enviar"
+          disabled={busy || !!blocked || (!body && !hasAttachments) || over}
+          onPress={() => onSend(body)}
+        />
       </View>
+      {blocked ? <Text variant="caption">{blocked}</Text> : null}
     </View>
   );
 }

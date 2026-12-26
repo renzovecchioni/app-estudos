@@ -149,12 +149,18 @@ export type AttemptItem = {
   created_at: string;
 };
 
+/** O que o usuário pode criar (`POST /materials`). */
 export type MaterialKind = "note" | "link" | "pdf" | "image";
+/**
+ * O que a API devolve: além dos tipos criados à mão, o que a IA gera (`mindmap`, `exercises`). A tela
+ * trata o desconhecido com um rótulo seguro, então um tipo novo no servidor nunca derruba a lista.
+ */
+export type MaterialKindOut = MaterialKind | "mindmap" | "exercises";
 
 export type Material = {
   id: string;
   subject_id: string;
-  kind: MaterialKind;
+  kind: MaterialKindOut;
   title: string;
   body: string | null;
   url: string | null;
@@ -163,8 +169,10 @@ export type Material = {
    * `post` = copiado de uma publicação da Rede (`source_label` = "@autor"); `message` = copiado de
    * uma mensagem de canal ("@autor · #canal").
    */
-  origin: "own" | "post" | "message";
+  origin: "own" | "post" | "message" | "ai" | "recording";
   source_label: string | null;
+  /** Material gerado pela IA (resposta do Tutor salva, geração, gravação): leva o selo "Gerado por IA". */
+  ai_generated?: boolean;
   created_at: string;
 };
 
@@ -325,6 +333,8 @@ export type PostOut = {
   supported_by_me: boolean;
   saved_by_me: boolean;
   status: PostStatus;
+  /** Publicada a partir de uma resposta da IA. Ausente em resposta antiga: vale falso. */
+  ai_generated?: boolean;
   created_at: string;
 };
 
@@ -357,6 +367,8 @@ export type PostIn = {
   attachment_file_ids?: string[];
   question?: QuestionIn;
   achievement_type?: AchievementType;
+  /** Resposta do Tutor (do próprio autor) que originou a publicação: o servidor é quem marca `ai_generated`. */
+  ai_message_id?: string | null;
 };
 
 export type AnswerOut = { is_correct: boolean; correct_index: number; explanation: string | null };
@@ -667,12 +679,8 @@ export type SentTutorMessage = {
 };
 export type SaveToSubjectIn = { subject_id: string; title?: string | null };
 
-/** Material salvo pela IA: `ai_generated` e os tipos e origens novos da Fase 6. */
-export type AiMaterial = Omit<Material, "kind" | "origin"> & {
-  kind: MaterialKind | "mindmap" | "exercises";
-  origin: Material["origin"] | "ai" | "recording";
-  ai_generated: boolean;
-};
+/** Material salvo pela IA: um `Material` com `ai_generated`. */
+export type AiMaterial = Material & { ai_generated: boolean };
 
 // Geração de material
 export type GenerationKind = "summary" | "flashcards" | "mindmap" | "exercises" | "simulado" | "guide" | "exam_review";

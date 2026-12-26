@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import type { Achievement, PostKind, PostOut } from "@/api/types";
+import { AiBadge } from "@/features/ia/AiBadge";
 import { plural } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
 import { Card } from "@/ui/Card";
@@ -79,6 +80,7 @@ export function PostCard({ post, onOpen, onOpenAuthor, compact }: Props) {
       <View style={styles.badges}>
         <Badge label={KIND_LABEL[post.kind]} />
         {post.status === "em_analise" ? <Badge label="Em análise" tone="warning" /> : null}
+        {post.ai_generated ? <AiBadge label="Contém conteúdo gerado por IA" /> : null}
       </View>
       {post.title ? <Text variant="heading">{post.title}</Text> : null}
       {post.body && !achievement ? <Text numberOfLines={compact ? 6 : undefined}>{post.body}</Text> : null}

@@ -17,7 +17,7 @@ type Props = {
   allowImage?: boolean;
 };
 
-function Row({ item, onRetry, onRemove }: { item: AttachmentItem; onRetry: () => void; onRemove: () => void }) {
+export function AttachmentRow({ item, onRetry, onRemove }: { item: AttachmentItem; onRetry: () => void; onRemove: () => void }) {
   const { colors } = useTheme();
   const styles = useThemedStyles(makeStyles);
   const isImage = item.mime.startsWith("image/");
@@ -64,7 +64,7 @@ export function AttachmentsSection({ attachments, allowImage = true }: Props) {
     <View style={styles.wrap}>
       <Text variant="label">{`Anexos (até ${MAX_ATTACHMENTS})`}</Text>
       {items.map((item) => (
-        <Row key={item.key} item={item} onRetry={() => retry(item.key)} onRemove={() => remove(item.key)} />
+        <AttachmentRow key={item.key} item={item} onRetry={() => retry(item.key)} onRemove={() => remove(item.key)} />
       ))}
       <View style={styles.buttons}>
         {allowImage ? (

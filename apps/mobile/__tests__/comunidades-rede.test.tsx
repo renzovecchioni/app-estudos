@@ -10,7 +10,7 @@ import { PostCard } from "@/features/rede/PostCard";
 
 import { renderScreen, router } from "./helpers/render";
 
-jest.mock("expo-router", () => ({ useRouter: () => require("./helpers/render").router }));
+jest.mock("expo-router", () => ({ useRouter: () => require("./helpers/render").router, useLocalSearchParams: () => ({}) }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: async () => null,
   setItemAsync: async () => {},

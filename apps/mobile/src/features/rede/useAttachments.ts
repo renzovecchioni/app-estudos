@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 
 import { useDeleteFile, useUploadFile } from "@/api/materials";
-import { toFormData, type PickedFile } from "@/lib/upload";
+import { PickError, toFormData, type PickedFile } from "@/lib/upload";
 
 import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./composer";
 
@@ -10,12 +10,20 @@ import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./
  * Remover da lista (ou cancelar o rascunho) também APAGA o arquivo no servidor (`DELETE /files/{id}`),
  * sem travar a tela: se falhar, ele fica sem uso e conta no teto do usuário (`MAX_UNATTACHED` da API).
  */
-export function useAttachments(origin: "publicação" | "mensagem" = "publicação") {
+export function useAttachments(
+  origin: "publicação" | "mensagem" = "publicação",
+  options: {
+    /** Recusa o arquivo ANTES de subir (tamanho, quantidade por tipo): devolve o motivo em texto. */
+    validate?: (picked: PickedFile, current: AttachmentItem[]) => string | null;
+    /** Arquivos que já estão no servidor e voltam à lista (rascunho guardado ao sair da tela). */
+    initial?: AttachmentItem[];
+  } = {},
+) {
   const upload = useUploadFile();
   const deleteFile = useDeleteFile();
-  const ref = useRef<AttachmentItem[]>([]);
+  const ref = useRef<AttachmentItem[]>(options.initial ?? []);
   const counter = useRef(0);
-  const [items, setItems] = useState<AttachmentItem[]>([]);
+  const [items, setItems] = useState<AttachmentItem[]>(ref.current);
   const [pickError, setPickError] = useState<string | null>(null);
 
   // A referência é a verdade síncrona (dois toques seguidos veem a mesma lista); o estado só desenha.
@@ -47,10 +55,13 @@ export function useAttachments(origin: "publicação" | "mensagem" = "publicaç�
     let picked: PickedFile | null;
     try {
       picked = await pick();
-    } catch {
-      return setPickError("Não foi possível abrir o seletor de arquivos.");
+    } catch (e) {
+      // `PickError` já traz o texto certo (ex.: sem permissão da câmera).
+      return setPickError(e instanceof PickError ? e.message : "Não foi possível abrir o seletor de arquivos.");
     }
     if (!picked || ref.current.length >= MAX_ATTACHMENTS) return;
+    const problem = options.validate?.(picked, ref.current) ?? null;
+    if (problem) return setPickError(problem);
     counter.current += 1;
     const key = `anexo-${counter.current}`;
     update((list) => [

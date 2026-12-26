@@ -2,7 +2,17 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
 
-export type PickedFile = { uri: string; name: string; mimeType?: string; file?: File };
+export type PickedFile = {
+  uri: string;
+  name: string;
+  mimeType?: string;
+  file?: File;
+  /** Tamanho em bytes, quando o seletor informa (permite barrar antes do upload). */
+  size?: number;
+};
+
+/** Erro do seletor com texto pronto para a tela (ex.: sem permissão da câmera). */
+export class PickError extends Error {}
 
 /** Corpo multipart com o campo `file`. Na web o seletor já devolve um `File`; no nativo, `{ uri }`. */
 export function toFormData(f: PickedFile): FormData {
@@ -28,7 +38,20 @@ export async function pickPdf(): Promise<PickedFile | null> {
   });
   if (result.canceled || !result.assets?.[0]) return null;
   const a = result.assets[0];
-  return { uri: a.uri, name: a.name, mimeType: a.mimeType, file: a.file };
+  return { uri: a.uri, name: a.name, mimeType: a.mimeType, file: a.file, size: a.size ?? a.file?.size };
+}
+
+type ImageAsset = ImagePicker.ImagePickerAsset;
+
+function fromAsset(a: ImageAsset): PickedFile {
+  const ext = a.mimeType?.split("/")[1]?.replace("jpeg", "jpg") ?? "jpg";
+  return {
+    uri: a.uri,
+    name: a.fileName ?? `imagem.${ext}`,
+    mimeType: a.mimeType,
+    file: a.file,
+    size: a.fileSize ?? a.file?.size,
+  };
 }
 
 export async function pickImage(): Promise<PickedFile | null> {
@@ -38,9 +61,18 @@ export async function pickImage(): Promise<PickedFile | null> {
     quality: 0.9,
   });
   if (result.canceled || !result.assets?.[0]) return null;
-  const a = result.assets[0];
-  const ext = a.mimeType?.split("/")[1]?.replace("jpeg", "jpg") ?? "jpg";
-  return { uri: a.uri, name: a.fileName ?? `imagem.${ext}`, mimeType: a.mimeType, file: a.file };
+  return fromAsset(result.assets[0]);
+}
+
+/** Foto na hora, pela câmera. Só no celular: na web o seletor de arquivos é o único caminho. */
+export async function pickPhoto(): Promise<PickedFile | null> {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) {
+    throw new PickError("Sem a permissão da câmera não dá para tirar a foto. Libere o acesso nos ajustes do aparelho ou escolha da galeria.");
+  }
+  const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.9 });
+  if (result.canceled || !result.assets?.[0]) return null;
+  return fromAsset(result.assets[0]);
 }
 
 export function uploadErrorMessage(status: number): string {

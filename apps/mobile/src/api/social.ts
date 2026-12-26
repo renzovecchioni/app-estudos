@@ -93,7 +93,8 @@ export function socialErrorMessage(error: unknown, context?: SocialErrorContext)
     case 404:
       return "Isto não está mais disponível.";
     case 409:
-      if (context === "save-to-subject" && /nesta materia/i.test(error.message)) {
+      // Comunidades e Rede escrevem sem acento ("nesta materia"); a resposta da IA, com ("nesta matéria").
+      if (context === "save-to-subject" && /nesta mat[eé]ria/i.test(error.message)) {
         return "Já salvo nesta matéria";
       }
       return server ?? "Isso já foi feito.";
@@ -572,14 +573,22 @@ export const useReport = () =>
     mutationFn: (body: ReportIn) => api<ReportReceived>("/reports", { method: "POST", body }),
   });
 
-type SaveToSubjectVars = { subjectId: string } & ({ postId: string } | { messageId: string });
+type SaveToSubjectVars = { subjectId: string } & ({ postId: string } | { messageId: string } | { aiMessageId: string });
 
-/** Copia o post ou a mensagem para a biblioteca da matéria (um material por anexo, ou uma nota). */
+/**
+ * Copia o post, a mensagem de canal ou a resposta do Tutor (`aiMessageId`) para a biblioteca da matéria
+ * (um material por anexo, ou uma nota; a resposta da IA vira uma nota com o selo de IA).
+ */
 export function useSaveToSubject() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (v: SaveToSubjectVars) => {
-      const item = "postId" in v ? `/posts/${enc(v.postId)}` : `/messages/${enc(v.messageId)}`;
+      const item =
+        "postId" in v
+          ? `/posts/${enc(v.postId)}`
+          : "aiMessageId" in v
+            ? `/ai/messages/${enc(v.aiMessageId)}`
+            : `/messages/${enc(v.messageId)}`;
       return api<Material[]>(`${item}/save-to-subject`, {
         method: "POST",
         body: { subject_id: v.subjectId },

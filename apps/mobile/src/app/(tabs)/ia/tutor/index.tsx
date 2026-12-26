@@ -1,10 +1,11 @@
 import { MessagesSquare } from "lucide-react-native";
 import { useRouter } from "expo-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-native";
 
 import { aiErrorMessage, flattenConversations, useConversations, useCreateConversation } from "@/api/ai";
 import { ApiError } from "@/api/client";
+import { useSubjectCards } from "@/api/learn";
 import { useMe } from "@/api/productivity";
 import { hubHref, tutorChatHref } from "@/features/ia/routes";
 import { useConsentGate } from "@/features/ia/useConsentGate";
@@ -13,6 +14,7 @@ import { relativeTime } from "@/lib/date";
 import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
+import { Chip } from "@/ui/Chip";
 import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
 import { Screen } from "@/ui/Screen";
@@ -31,6 +33,9 @@ export default function TutorListScreen() {
   const query = useConversations();
   const create = useCreateConversation();
   const gate = useConsentGate();
+  const cards = useSubjectCards();
+  // A matéria vale para a conversa toda e é escolhida aqui: a API não a muda depois de criada.
+  const [subjectId, setSubjectId] = useState<string | null>(null);
   useRefetchOnFocus(query.refetch);
 
   const conversations = flattenConversations(query.data);
@@ -49,7 +54,9 @@ export default function TutorListScreen() {
   }, [createError?.code, gate]);
 
   const open = () =>
-    create.mutate({}, { onSuccess: (created) => router.push(tutorChatHref(created.id)) });
+    create.mutate(subjectId ? { subject_id: subjectId } : {}, {
+      onSuccess: (created) => router.push(tutorChatHref(created.id)),
+    });
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(hubHref()));
 
@@ -111,6 +118,24 @@ export default function TutorListScreen() {
       <Text variant="title" accessibilityRole="header">
         Tutor IA
       </Text>
+      {cards.data && cards.data.length > 0 ? (
+        <View style={styles.subjects}>
+          <Text variant="label">Matéria da conversa (opcional)</Text>
+          <Text variant="caption">Com uma matéria o Tutor pode usar seus materiais de apoio.</Text>
+          <View style={styles.chips}>
+            <Chip label="Sem matéria" accessibilityLabel="Sem matéria" active={subjectId === null} onPress={() => setSubjectId(null)} />
+            {cards.data.map((c) => (
+              <Chip
+                key={c.subject_id}
+                label={c.name}
+                accessibilityLabel={`Matéria ${c.name}`}
+                active={c.subject_id === subjectId}
+                onPress={() => setSubjectId(c.subject_id)}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
       <Button label="Nova conversa" disabled={create.isPending} onPress={open} />
       <ErrorText>{createError && createError.code !== "consent_required" ? createError.text : null}</ErrorText>
       <View style={styles.body}>{body}</View>
@@ -120,6 +145,8 @@ export default function TutorListScreen() {
 
 const styles = StyleSheet.create({
   top: { alignItems: "flex-start" },
+  subjects: { gap: tokens.space.sm },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.sm },
   body: { flex: 1 },
   list: { gap: tokens.space.sm, paddingBottom: tokens.space.lg },
   row: { gap: tokens.space.xs },

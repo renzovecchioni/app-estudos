@@ -2,18 +2,26 @@ import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
 
-import { pickImage, pickPdf, toFormData, uploadErrorMessage } from "@/lib/upload";
+import { PickError, pickImage, pickPdf, pickPhoto, toFormData, uploadErrorMessage } from "@/lib/upload";
 
 jest.mock("expo-document-picker", () => ({ getDocumentAsync: jest.fn() }));
-jest.mock("expo-image-picker", () => ({ launchImageLibraryAsync: jest.fn() }));
+jest.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: jest.fn(),
+  launchCameraAsync: jest.fn(),
+  requestCameraPermissionsAsync: jest.fn(),
+}));
 
 const docPicker = DocumentPicker.getDocumentAsync as jest.Mock;
 const imgPicker = ImagePicker.launchImageLibraryAsync as jest.Mock;
+const camera = ImagePicker.launchCameraAsync as jest.Mock;
+const cameraPermission = ImagePicker.requestCameraPermissionsAsync as jest.Mock;
 
 afterEach(() => {
   jest.restoreAllMocks();
   docPicker.mockReset();
   imgPicker.mockReset();
+  camera.mockReset();
+  cameraPermission.mockReset();
 });
 
 describe("toFormData", () => {
@@ -96,5 +104,43 @@ describe("seletores", () => {
   test("cancelar o seletor de imagem devolve null", async () => {
     imgPicker.mockResolvedValue({ canceled: true, assets: null });
     expect(await pickImage()).toBeNull();
+  });
+});
+
+describe("tamanho e camera", () => {
+  test("pickImage e pickPdf devolvem o tamanho em bytes (para barrar antes do upload)", async () => {
+    imgPicker.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///x", fileName: "a.jpg", mimeType: "image/jpeg", fileSize: 5_242_881 }],
+    });
+    expect((await pickImage())?.size).toBe(5_242_881);
+    docPicker.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///a.pdf", name: "a.pdf", mimeType: "application/pdf", size: 1234 }],
+    });
+    expect((await pickPdf())?.size).toBe(1234);
+  });
+
+  test("pickPhoto pede permissao, abre a camera e devolve a foto", async () => {
+    cameraPermission.mockResolvedValue({ granted: true });
+    camera.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: "file:///cam.jpg", fileName: null, mimeType: "image/jpeg", fileSize: 900 }],
+    });
+    expect(await pickPhoto()).toMatchObject({ uri: "file:///cam.jpg", name: "imagem.jpg", mimeType: "image/jpeg", size: 900 });
+    expect(camera).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ["images"] }));
+  });
+
+  test("sem permissao da camera avisa com texto claro e nao abre a camera", async () => {
+    cameraPermission.mockResolvedValue({ granted: false });
+    await expect(pickPhoto()).rejects.toThrow(PickError);
+    await expect(pickPhoto()).rejects.toThrow(/permissão da câmera/i);
+    expect(camera).not.toHaveBeenCalled();
+  });
+
+  test("cancelar a camera devolve null", async () => {
+    cameraPermission.mockResolvedValue({ granted: true });
+    camera.mockResolvedValue({ canceled: true, assets: null });
+    expect(await pickPhoto()).toBeNull();
   });
 });

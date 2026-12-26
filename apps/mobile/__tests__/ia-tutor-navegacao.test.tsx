@@ -129,6 +129,7 @@ describe("apagar a conversa (dois toques) e voltar sem ficar preso numa tela mor
       if (path === "/ai/consent") return consent();
       if (path === "/enrollments") return ENROLLMENTS;
       if (path === "/settings") return {};
+      if (path === "/learn/subjects") return [];
       return { items: [conversation()], next_cursor: null };
     });
     await open("/ia/tutor/c1");

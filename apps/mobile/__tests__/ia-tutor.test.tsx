@@ -394,7 +394,11 @@ describe("conversa", () => {
     await type("Minha dúvida longa");
     await fireEvent.press(sendButton());
     await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/ia"));
-    expect(client.getQueryState(["ai", "consent"])?.isInvalidated).not.toBe(false);
+    // O aceite deixou de valer: o cache do consentimento nao e mais confiavel e e relido. A tela do Tutor
+    // observa o consentimento (para o historico), entao a invalidacao vira uma nova leitura na hora.
+    const consentState = client.getQueryState(["ai", "consent"]);
+    const reads = apiMock.mock.calls.filter(([p]) => p === "/ai/consent").length;
+    expect(consentState?.isInvalidated || reads >= 2).toBe(true);
     expect(takeDraft("c1")).toBe("Minha dúvida longa");
     expect(takeDraft("c1")).toBeNull(); // so vale uma vez
   });

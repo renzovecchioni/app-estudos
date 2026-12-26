@@ -161,6 +161,22 @@ test("AuthorLine mostra nome, @usuário e o tempo; sem nome usa o @usuário", as
 
 // --- PostCard --------------------------------------------------------------------------------
 
+describe("PostCard: aviso de IA", () => {
+  test("post_card mostra o selo de IA quando ai_generated", async () => {
+    await renderScreen(<PostCard post={post({ ai_generated: true })} />);
+    expect(screen.getByText("Contém conteúdo gerado por IA")).toBeTruthy();
+    expect(screen.getByLabelText("Contém conteúdo gerado por IA")).toBeTruthy();
+  });
+
+  test("sem ai_generated (ou falso) nao mostra o selo", async () => {
+    await renderScreen(<PostCard post={post({ ai_generated: false })} />);
+    expect(screen.queryByText(/gerado por IA/)).toBeNull();
+    await screen.unmount();
+    await renderScreen(<PostCard post={post()} />);
+    expect(screen.queryByText(/gerado por IA/)).toBeNull();
+  });
+});
+
 describe("PostCard", () => {
   test("mostra autor, tipo, título, corpo e contadores", async () => {
     await renderScreen(<PostCard post={post({ kind: "doubt" })} />);

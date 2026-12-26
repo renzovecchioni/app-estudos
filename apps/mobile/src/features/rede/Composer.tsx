@@ -5,6 +5,7 @@ import { useTopics } from "@/api/hooks";
 import { useSubjectCards } from "@/api/learn";
 import { useCreatePost } from "@/api/social";
 import type { Me, PostVisibility } from "@/api/types";
+import { AiBadge } from "@/features/ia/AiBadge";
 import { Button } from "@/ui/Button";
 import { Chip } from "@/ui/Chip";
 import { ErrorText } from "@/ui/ErrorState";
@@ -18,6 +19,7 @@ import { AttachmentsSection } from "./AttachmentsSection";
 import { CommunityPicker, communityGone, usePublishableCommunities } from "./CommunityPicker";
 import { QuestionEditor } from "./QuestionEditor";
 import {
+  AI_SHARE_KINDS,
   KINDS,
   MAX_BODY,
   MAX_TITLE,
@@ -94,14 +96,22 @@ function SubjectPicker({ draft, onChange }: { draft: Draft; onChange: (patch: Pa
   );
 }
 
-/** Formulário de nova publicação (só para quem pode publicar). `onDone` volta ao feed. */
-export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
+type Props = {
+  me: Me;
+  /** Volta ao feed. */
+  onDone: () => void;
+  /** Resposta da IA que originou o texto (aba IA, "Compartilhar"): preenche o campo e leva o id ao servidor. */
+  aiShare?: { messageId: string; text: string } | null;
+};
+
+/** Formulário de nova publicação (só para quem pode publicar). */
+export function Composer({ me, onDone, aiShare }: Props) {
   const { colors } = useTheme();
   const fixedAudience = me.profile_visibility === "followers";
   const [draft, setDraft] = useState<Draft>({
     kind: "text",
     title: "",
-    body: "",
+    body: aiShare?.text ?? "",
     visibility: fixedAudience ? "followers" : "public",
     subjectId: null,
     topicId: null,
@@ -138,7 +148,7 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
     submitting.current = true;
     setError(null);
     try {
-      await create.mutateAsync(buildPost(effective, attachments.items));
+      await create.mutateAsync(buildPost(effective, attachments.items, aiShare?.messageId));
       onDone(); // continua "enviando": nenhum toque depois do sucesso cria outro post
     } catch (e) {
       setError(publishErrorMessage(e, draft));
@@ -170,6 +180,16 @@ export function Composer({ me, onDone }: { me: Me; onDone: () => void }) {
 
       {kind !== "question" ? (
         <Field label="Título" value={draft.title} onChangeText={(title) => update({ title })} maxLength={MAX_TITLE} />
+      ) : null}
+
+      {aiShare && AI_SHARE_KINDS.includes(kind) ? (
+        <View style={styles.group}>
+          <AiBadge />
+          <Text variant="caption">
+            Este texto veio de uma resposta da IA. Revise e edite antes de publicar: a publicação será publicada
+            com o aviso “Contém conteúdo gerado por IA”.
+          </Text>
+        </View>
       ) : null}
 
       {kind !== "question" && kind !== "achievement" ? (
