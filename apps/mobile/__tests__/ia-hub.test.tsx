@@ -55,7 +55,8 @@ const calls = (path: string, method: string) =>
 /** Motivo mostrado dentro do cartão que não pode ser aberto. */
 const reasonOf = (key: string) => within(screen.getByTestId(`hub-card-${key}`));
 
-const buttonNames = () => screen.queryAllByRole("button").map((b) => b.props.accessibilityLabel ?? "");
+/** Botão que abre o cartão (o rótulo dele é "Título. descrição"). */
+const cardButton = (title: string) => screen.queryByRole("button", { name: new RegExp(title) });
 
 /** Rota do Expo Router que o `href` abre: `/ia/tutor` -> `src/app/(tabs)/ia/tutor(.tsx|/index.tsx)`. */
 const routeExists = (href: string) => {
@@ -84,7 +85,8 @@ test("o hub mostra três cartões e nenhum é botão morto", async () => {
   for (const card of HUB_CARDS) {
     if (card.href === null) {
       // Rota ainda não existe: o cartão não é botão e diz por quê, na tela.
-      expect(buttonNames()).not.toContain(card.title);
+      expect(cardButton(card.title)).toBeNull();
+      expect(screen.getByTestId(`hub-card-${card.key}`).props.accessibilityState).toEqual({ disabled: true });
       expect(reasonOf(card.key).getByText("Em breve nesta fase")).toBeTruthy();
     } else {
       // Cartão ativo: leva a uma rota que existe de verdade.
@@ -112,7 +114,8 @@ test("sem consentimento o hub bloqueia os cartões e mostra o cartão de consent
   expect(await screen.findByRole("button", { name: "Aceitar e continuar" })).toBeTruthy();
   for (const card of HUB_CARDS) {
     expect(reasonOf(card.key).getByText("Aceite os termos para usar")).toBeTruthy();
-    expect(buttonNames()).not.toContain(card.title);
+    expect(cardButton(card.title)).toBeNull();
+    expect(screen.getByTestId(`hub-card-${card.key}`).props.accessibilityState).toEqual({ disabled: true });
   }
 
   await fireEvent.press(screen.getByRole("button", { name: "Aceitar e continuar" }));
@@ -217,6 +220,37 @@ test("medidor esgotado diz em texto que o limite foi atingido", async () => {
   await renderScreen(<IaScreen />);
   expect(await screen.findByText("Limite atingido")).toBeTruthy();
   expect(screen.getByText("40 de 40")).toBeTruthy();
+});
+
+test("o cartão fechado diz o motivo no rótulo de acessibilidade", async () => {
+  await renderScreen(<IaScreen />);
+  await screen.findByText("Tutor IA");
+  const closed = screen.getByTestId("hub-card-tutor");
+  expect(closed.props.accessible).toBe(true);
+  expect(closed.props.accessibilityLabel).toMatch(/^Tutor IA\..*Em breve nesta fase\.$/);
+});
+
+describe.each([
+  ["claro", lightColors],
+  ["escuro", darkColors],
+] as const)("cartões fechados no tema %s", (name, colors) => {
+  test("não usam opacidade e o texto tem pelo menos 4,5:1 sobre o pastel", async () => {
+    await renderScreen(<IaScreen />, { scheme: name === "claro" ? "light" : "dark" });
+    await screen.findByText("Tutor IA");
+    for (const card of HUB_CARDS) {
+      const box = screen.getByTestId(`hub-card-${card.key}`);
+      const boxStyle = StyleSheet.flatten(box.props.style);
+      // Opacidade comporia o texto e o pastel contra o fundo da página e derrubaria o contraste.
+      expect(boxStyle.opacity).toBeUndefined();
+      expect(boxStyle.borderStyle).toBe("dashed");
+      const background = boxStyle.backgroundColor as string;
+      expect(background).toBe(colors.pastel[card.color]);
+      for (const text of [card.title, card.description, "Em breve nesta fase"]) {
+        const color = StyleSheet.flatten(within(box).getByText(text).props.style).color as string;
+        expect(contrast(color, background)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
 });
 
 describe.each([

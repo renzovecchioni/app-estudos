@@ -127,11 +127,15 @@ function HubCardView({ card, reason, onOpen }: { card: HubCard; reason: string |
       </Pressable>
     );
   }
+  // Fechado: sem opacidade (ela derrubaria o contraste do texto), só borda tracejada, cadeado e o motivo
+  // escrito. Um elemento só, com o motivo no rótulo, para o leitor de tela ler o estado junto do nome.
   return (
     <Card
       testID={`hub-card-${card.key}`}
       color={colors.pastel[card.color]}
-      style={[styles.card, styles.closed]}
+      style={[styles.card, styles.closed, { borderColor: colors.onPastelMuted }]}
+      accessible
+      accessibilityLabel={`${card.title}. ${card.description} ${reason}.`}
       accessibilityState={{ disabled: true }}
     >
       {body}
@@ -142,7 +146,7 @@ function HubCardView({ card, reason, onOpen }: { card: HubCard; reason: string |
 const styles = StyleSheet.create({
   cards: { gap: tokens.space.md },
   card: { gap: tokens.space.sm },
-  closed: { opacity: 0.85 },
+  closed: { borderWidth: 2, borderStyle: "dashed" },
   reason: { flexDirection: "row", alignItems: "center", gap: tokens.space.xs },
   meters: { gap: tokens.space.md },
 });
