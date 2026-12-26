@@ -572,11 +572,31 @@ export function useCreateRecording() {
   });
 }
 
+/** Prazo das chamadas curtas em volta do envio do áudio: numa conexão morta o `fetch` pode nunca responder. */
+const SHORT_CALL_MS = 20_000;
+
+/** `api()` com prazo: vencido, falha como falta de rede. */
+async function apiInTime<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new ApiError(0, "Sem conexão com o servidor", true));
+      controller.abort();
+    }, SHORT_CALL_MS);
+  });
+  try {
+    return await Promise.race([api<T>(path, { ...init, signal: controller.signal }), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Troca as notas da aula. Só antes do áudio: depois do envio o servidor responde 409. */
 export const useSaveNotes = () =>
   useMutation({
     mutationFn: ({ recordingId, notes }: { recordingId: string; notes: RecordingNote[] }) =>
-      api<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
+      apiInTime<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
   });
 
 /** O servidor já tem o áudio desta gravação? Falha de leitura conta como "não sei" (falso). */
@@ -584,7 +604,7 @@ async function audioArrived(id: string, attempts: number): Promise<RecordingDeta
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, VERIFY_WAIT_MS));
     try {
-      const row = await api<RecordingDetail>(`/recordings/${enc(id)}`);
+      const row = await apiInTime<RecordingDetail>(`/recordings/${enc(id)}`);
       if (row.status !== "created") return row;
     } catch {
       // sem conferir: segue para a próxima leitura
@@ -635,7 +655,7 @@ export function useDeleteRecording() {
   return useMutation({
     mutationFn: async (id: string) => {
       try {
-        await api<void>(`/recordings/${enc(id)}`, { method: "DELETE" });
+        await apiInTime<void>(`/recordings/${enc(id)}`, { method: "DELETE" });
       } catch (error) {
         if (!(error instanceof ApiError && error.status === 404)) throw error;
       }

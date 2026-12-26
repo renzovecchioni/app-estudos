@@ -34,7 +34,8 @@ export default function TabsLayout() {
     return () => sub.remove();
   }, [flushPendingSessions]);
   if (enrollments.isPending) return null;
-  if (enrollments.isError)
+  // Só sem nenhum dado: uma releitura que falha não pode desmontar as abas (e a gravação em curso).
+  if (enrollments.isLoadingError)
     return (
       <Screen>
         <ErrorState onRetry={() => enrollments.refetch()} />

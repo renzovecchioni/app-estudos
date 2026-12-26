@@ -135,6 +135,17 @@ type UploadOptions = {
   signal?: AbortSignal;
 };
 
+/**
+ * Vigia do envio. Numa conexão morta o XHR pode não avisar nada; o que o denuncia é o progresso parar.
+ * Não há prazo total: um envio lento, mas andando, nunca é abortado.
+ */
+/** Sem nenhum byte novo por este tempo, o envio é dado como sem conexão. */
+export const UPLOAD_STALL_MS = 60_000;
+/** Tudo enviado: o servidor ainda guarda o arquivo antes de responder, e um proxy pode retê-lo. */
+export const UPLOAD_RESPONSE_MS = 180_000;
+/** O tempo parado é somado de passo em passo: com o app suspenso o relógio anda e o envio não. */
+const WATCH_TICK_MS = 5_000;
+
 type RawUpload = { status: number; body: string; retryAfter: string | null };
 
 function sendForm(path: string, form: FormData, access: string | undefined, opts: UploadOptions): Promise<RawUpload> {
@@ -144,14 +155,33 @@ function sendForm(path: string, form: FormData, access: string | undefined, opts
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${baseUrl()}${path}`);
     if (access) xhr.setRequestHeader("Authorization", `Bearer ${access}`);
+    let idleMs = 0;
+    let sentAll = false;
+    const watch = setInterval(() => {
+      idleMs += WATCH_TICK_MS;
+      if (idleMs < (sentAll ? UPLOAD_RESPONSE_MS : UPLOAD_STALL_MS)) return;
+      // Rejeita antes de abortar: para quem chamou é falta de rede, não cancelamento.
+      settle(() => reject(new ApiError(0, "Sem conexão com o servidor", true)));
+      xhr.abort();
+    }, WATCH_TICK_MS);
+    const cancel = () => xhr.abort();
+    const settle = (finish: () => void) => {
+      clearInterval(watch);
+      opts.signal?.removeEventListener("abort", cancel);
+      finish();
+    };
     xhr.upload.onprogress = (e) => {
+      idleMs = 0;
+      sentAll = e.lengthComputable && e.loaded >= e.total;
       if (e.lengthComputable && e.total > 0) opts.onProgress?.(Math.min(1, e.loaded / e.total));
     };
     xhr.onload = () =>
-      resolve({ status: xhr.status, body: xhr.responseText, retryAfter: xhr.getResponseHeader("Retry-After") });
-    xhr.onerror = xhr.ontimeout = () => reject(new ApiError(0, "Sem conexão com o servidor", true));
-    xhr.onabort = aborted;
-    opts.signal?.addEventListener("abort", () => xhr.abort());
+      settle(() =>
+        resolve({ status: xhr.status, body: xhr.responseText, retryAfter: xhr.getResponseHeader("Retry-After") }),
+      );
+    xhr.onerror = xhr.ontimeout = () => settle(() => reject(new ApiError(0, "Sem conexão com o servidor", true)));
+    xhr.onabort = () => settle(aborted);
+    opts.signal?.addEventListener("abort", cancel);
     xhr.send(form);
   });
 }

@@ -93,7 +93,7 @@ test("Voltar no meio da aula não sai da tela: pergunta, e descartar volta ao pr
   await startLesson();
   await act(async () => router.back());
   expect(view.getPathname()).toBe("/ia/gravar/gravando");
-  expect(await screen.findByText(/serão descartadas/)).toBeTruthy();
+  expect(await screen.findByText(/serão apagados/)).toBeTruthy();
   expect(mockAudio.recorder!.phase).toBe("recording");
 
   await press("Descartar gravação");

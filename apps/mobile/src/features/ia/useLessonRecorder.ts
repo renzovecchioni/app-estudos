@@ -6,9 +6,10 @@ import { AppState, Platform } from "react-native";
 import { useDeleteRecording, useSaveNotes, useUploadAudio } from "@/api/ai";
 import { ApiError } from "@/api/client";
 import type { RecordingNote } from "@/api/types";
+import { discardAudio, discardOldLessonAudio } from "@/lib/lessonAudio";
 import { toFormData, type PickedFile } from "@/lib/upload";
 
-import { loadAudio, RECORDING_OPTIONS, releaseAudio } from "./audio";
+import { loadAudio, RECORDING_OPTIONS } from "./audio";
 import {
   declaredDuration,
   MAX_AUDIO_BYTES,
@@ -25,6 +26,9 @@ const KEEP_AWAKE_TAG = "gravar-aula";
 const POLL_MS = 500;
 /** Folga para o índice que o MP4 grava ao fechar o arquivo. */
 const CLOSING_BYTES = 1024 * 1024;
+
+/** Quanto esperar o aviso de fim do gravador: no Android só ele conta que o arquivo não fechou direito. */
+const FINISHED_WAIT_MS = 2000;
 
 const TEXT = {
   mic: "Não foi possível abrir o microfone. Feche outros apps que o estejam usando e tente de novo.",
@@ -60,6 +64,9 @@ export function useLessonRecorder(recordingId: string) {
   const [blocked, setBlocked] = useState<string | null>(null);
   const [sendError, setSendError] = useState<unknown>(null);
   const [cancelStep, setCancelStep] = useState<CancelStep>(null);
+  /** O arquivo local não pôde ser apagado: a tela não pode dizer que ele foi. */
+  const [leftover, setLeftover] = useState(false);
+  const [serverLeft, setServerLeft] = useState(false);
 
   // Lidos por temporizador e avisos do sistema: o valor de agora, não o do render que os criou.
   const now = useRef<RecorderState>("idle");
@@ -72,6 +79,21 @@ export function useLessonRecorder(recordingId: string) {
   const cancelled = useRef(false);
   const busy = useRef(false);
   const abort = useRef<AbortController | null>(null);
+  /** O gravador já avisou que terminou, e quem espera por isso. */
+  const ended = useRef(false);
+  const onEnded = useRef<() => void>(() => {});
+  /** Até onde o gravador foi aberto: só se para o que foi aberto. */
+  const opened = useRef<"no" | "prepared" | "started">("no");
+  const fileUri = useRef<string | null>(null);
+  /** Montagem atual da tela (0 = desmontada). Depois de cada espera, quem não é mais dela desiste. */
+  const mount = useRef(0);
+  const mounts = useRef(0);
+  /** Abrir e fechar o microfone, um de cada vez: a limpeza de uma montagem não desliga a seguinte. */
+  const turn = useRef<Promise<void>>(Promise.resolve());
+  const opening = useRef(0);
+
+  const isCurrent = (token: number) => token !== 0 && token === mount.current;
+  const gone = (token: number) => !isCurrent(token) || cancelled.current;
 
   const go = (event: RecorderEvent) => {
     now.current = nextState(now.current, event);
@@ -80,12 +102,37 @@ export function useLessonRecorder(recordingId: string) {
 
   const onStatus = useRef<(status: RecorderStatus) => void>(() => {});
   const recorder = useAudioRecorder(RECORDING_OPTIONS, (status) => onStatus.current(status));
-  // Terminou sem ninguém pedir (o sistema derrubou o gravador): aproveita o arquivo, se sobrou.
+  // `url` é a única prova de que o arquivo fechou: o Android engole a falha do `stop()` e só avisa aqui
+  // (`hasError`, sem `url`); o iOS, ao reiniciar o serviço de áudio, avisa SEM erro e sem `url`, já com
+  // um gravador novo (arquivo vazio) no mesmo caminho.
   onStatus.current = (status) => {
-    if (!status.isFinished || (now.current !== "recording" && now.current !== "paused")) return;
-    if (status.hasError && !status.url) lost.current = true;
-    void finish();
+    if (!status.isFinished || now.current === "idle" || now.current === "uploaded") return;
+    if (!status.url) lost.current = true;
+    ended.current = true;
+    onEnded.current();
+    // Terminou sem ninguém pedir (o sistema derrubou o gravador): aproveita o arquivo, se sobrou.
+    if (now.current === "recording" || now.current === "paused") void finish();
+    else if (lost.current && audio.current) {
+      abort.current?.abort();
+      setSendError(null);
+      giveUp(TEXT.lost);
+    }
   };
+
+  /** Tira o áudio do aparelho e anota se não deu. */
+  function dropAudio(): boolean {
+    audio.current = null;
+    const done = !fileUri.current || discardAudio(fileUri.current);
+    if (done) fileUri.current = null;
+    setLeftover(!done);
+    return done;
+  }
+
+  /** Este áudio nunca poderá ser enviado: não há por que guardá-lo. */
+  function giveUp(reason: string) {
+    setBlocked(reason);
+    dropAudio();
+  }
 
   function readRecorder() {
     try {
@@ -103,32 +150,64 @@ export function useLessonRecorder(recordingId: string) {
   }
 
   async function begin() {
-    if (busy.current || now.current !== "idle") return;
-    busy.current = true;
+    const token = mount.current;
+    if (!isCurrent(token) || opening.current === token || now.current !== "idle") return;
+    opening.current = token;
     setStarting(true);
     setMicError(null);
+    turn.current = turn.current.then(() => open(token));
+    await turn.current;
+    if (!isCurrent(token)) return;
+    opening.current = 0;
+    setStarting(false);
+  }
+
+  /** Se a tela sair no meio, só para: a limpeza dela, já na fila de `turn`, solta o que foi aberto. */
+  async function open(token: number) {
+    if (!isCurrent(token)) return;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      if (!isCurrent(token)) return;
+      discardOldLessonAudio();
+      opened.current = "prepared";
       await recorder.prepareToRecordAsync();
+      fileUri.current = recorder.uri;
+      if (!isCurrent(token)) return;
       recorder.record();
+      opened.current = "started";
       go("start");
     } catch {
       // Solta o que ficou meio aberto: preparar duas vezes seguidas falha no Android.
       await stopRecorder();
-      setMicError(TEXT.mic);
-    } finally {
-      busy.current = false;
-      setStarting(false);
+      if (isCurrent(token)) setMicError(TEXT.mic);
     }
   }
 
   async function stopRecorder() {
-    try {
-      await recorder.stop();
-    } catch {
-      // já parado
+    const was = opened.current;
+    opened.current = "no";
+    if (was !== "no") {
+      try {
+        // Na web, parar um MediaRecorder que nunca gravou não resolve nem solta o microfone.
+        if (was === "prepared" && Platform.OS === "web") recorder.record();
+        await recorder.stop();
+        fileUri.current = recorder.uri ?? fileUri.current; // na web o endereço só existe agora
+      } catch {
+        // já parado ou já liberado
+      }
     }
     await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+  }
+
+  /** O aviso de fim pode chegar depois de `stop()`; sem ele em tempo, vale a conferência do arquivo. */
+  async function waitEnded() {
+    if (ended.current) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await new Promise<void>((resolve) => {
+      onEnded.current = resolve;
+      timer = setTimeout(resolve, FINISHED_WAIT_MS);
+    });
+    clearTimeout(timer);
   }
 
   function sync() {
@@ -187,29 +266,32 @@ export function useLessonRecorder(recordingId: string) {
   /** Para, confere o arquivo e envia. */
   async function finish() {
     if (now.current !== "recording" && now.current !== "paused") return;
+    const token = mount.current;
     noteElapsed(readRecorder()?.durationMillis ?? 0);
     addNote(); // o que estava digitado também é nota
     go("stop");
     await stopRecorder();
-    if (cancelled.current) return;
+    await waitEnded();
+    if (gone(token)) return;
+    let file: PickedFile | null = null;
     try {
-      if (lost.current || !recorder.uri) throw new Error("sem áudio");
-      audio.current = await loadAudio(recorder.uri, readRecorder()?.fileSize ?? 0);
+      if (!lost.current && fileUri.current) file = await loadAudio(fileUri.current, readRecorder()?.fileSize ?? 0);
     } catch {
-      setBlocked(TEXT.lost);
-      return;
+      // sem arquivo legível: perdido
     }
-    if ((audio.current.size ?? 0) > MAX_AUDIO_BYTES) {
-      setBlocked(TEXT.tooBig);
-      return;
-    }
+    if (gone(token)) return;
+    // `lost` de novo: o aviso pode ter chegado durante a leitura.
+    if (lost.current || !file?.size) return giveUp(TEXT.lost);
+    if (file.size > MAX_AUDIO_BYTES) return giveUp(TEXT.tooBig);
+    audio.current = file;
     await send();
   }
 
   /** Notas primeiro (o servidor as trava ao receber o áudio), depois o áudio. Também é o "Tentar de novo". */
   async function send() {
     const file = audio.current;
-    if (!file || busy.current || cancelled.current) return;
+    const token = mount.current;
+    if (!file || busy.current || gone(token)) return;
     busy.current = true;
     const controller = new AbortController();
     abort.current = controller;
@@ -225,7 +307,8 @@ export function useLessonRecorder(recordingId: string) {
           throw error;
         },
       );
-      if (!alreadySent) {
+      if (gone(token)) return;
+      if (!alreadySent && !lost.current) {
         await upload.mutateAsync({
           recordingId,
           form: toFormData(file),
@@ -234,17 +317,17 @@ export function useLessonRecorder(recordingId: string) {
           signal: controller.signal,
         });
       }
-      if (cancelled.current) return;
-      releaseAudio(file.uri);
-      audio.current = null;
+      if (gone(token)) return;
+      if (lost.current) return go("fail"); // o motivo já está em `blocked`
+      dropAudio();
       setCancelStep(null);
       go("uploaded");
     } catch (error) {
-      if (cancelled.current) return;
-      setSendError(error);
+      if (gone(token)) return;
+      if (!lost.current) setSendError(error);
       go("fail");
     } finally {
-      busy.current = false;
+      if (isCurrent(token)) busy.current = false;
     }
   }
 
@@ -263,25 +346,38 @@ export function useLessonRecorder(recordingId: string) {
       go("stop");
       await stopRecorder();
     }
-    const uri = audio.current?.uri ?? recorder.uri;
-    if (uri) releaseAudio(uri);
-    audio.current = null;
-    try {
-      await remove.mutateAsync(recordingId);
-      setCancelStep("done");
-    } catch {
-      setCancelStep("failed");
-    }
+    const localGone = dropAudio();
+    const serverGone = await remove.mutateAsync(recordingId).then(
+      () => true,
+      () => false,
+    );
+    setServerLeft(!serverGone);
+    setCancelStep(localGone && serverGone ? "done" : "failed");
   }
 
-  /** Sem conseguir apagar no servidor, o aluno ainda pode sair. */
+  /** Sem conseguir apagar tudo, o aluno ainda pode sair. */
   const leaveAnyway = () => setCancelStep("done");
 
   const syncRef = useRef(sync);
   syncRef.current = sync;
+
+  /** A tela saiu: solta o microfone (na web ninguém mais o faria) e não deixa a aula no aparelho. */
+  async function close() {
+    await stopRecorder();
+    dropAudio();
+  }
+
   useEffect(() => {
+    mount.current = ++mounts.current;
     void begin();
-    // só na abertura da tela
+    return () => {
+      mount.current = 0;
+      abort.current?.abort();
+      now.current = "idle";
+      busy.current = false;
+      turn.current = turn.current.then(close);
+    };
+    // só na abertura e na saída da tela
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -316,7 +412,7 @@ export function useLessonRecorder(recordingId: string) {
   }, [awake]);
 
   return {
-    state, starting, elapsedMs, notes, draft, progress, micError, notice, blocked, sendError, cancelStep,
+    state, starting, elapsedMs, notes, draft, progress, micError, notice, blocked, sendError, cancelStep, leftover, serverLeft,
     begin, pause, resume, finish, send, addNote, removeNote, setDraft, askCancel, keep, discard, leaveAnyway,
   };
 }

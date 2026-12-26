@@ -15,6 +15,10 @@ type Props = {
   /** Há áudio local que ainda pode ser enviado. */
   canRetry: boolean;
   cancelStep: CancelStep;
+  /** O áudio não pôde ser apagado deste aparelho. */
+  leftover: boolean;
+  /** O cadastro não pôde ser apagado no servidor. */
+  serverLeft: boolean;
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -25,6 +29,10 @@ type Props = {
   onDiscard: () => void;
   onLeave: () => void;
 };
+
+/** A verdade quando a exclusão falha: o que ficou e quando some. */
+export const LEFTOVER_TEXT =
+  "Não foi possível apagar o áudio deste aparelho. O app tenta de novo na próxima gravação e quando você sair da conta.";
 
 const KEEP_LABEL: Partial<Record<RecorderState, string>> = {
   recording: "Continuar gravando",
@@ -38,7 +46,7 @@ export function RecorderControls(p: Props) {
   if (p.cancelStep === "confirm") {
     return (
       <View style={styles.wrap} accessibilityRole="alert">
-        <Text variant="label">A gravação e as notas serão descartadas. Não dá para desfazer.</Text>
+        <Text variant="label">O áudio, as notas e o cadastro desta gravação serão apagados. Não dá para desfazer.</Text>
         <Button label={KEEP_LABEL[p.state] ?? "Voltar à gravação"} onPress={p.onKeep} />
         <Button label="Descartar gravação" variant="ghost" onPress={p.onDiscard} />
       </View>
@@ -49,7 +57,12 @@ export function RecorderControls(p: Props) {
     return (
       <View style={styles.wrap}>
         <ErrorText>
-          O áudio foi descartado deste aparelho. Não foi possível apagar o cadastro no servidor. Confira a conexão.
+          {[
+            p.leftover ? LEFTOVER_TEXT : "O áudio foi descartado deste aparelho.",
+            p.serverLeft ? "Não foi possível apagar o cadastro no servidor. Confira a conexão." : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
         </ErrorText>
         <Button label="Tentar apagar de novo" onPress={p.onDiscard} />
         <Button label="Sair assim mesmo" variant="ghost" onPress={p.onLeave} />

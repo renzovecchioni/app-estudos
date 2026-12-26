@@ -10,7 +10,7 @@ import { NotesInput } from "@/features/ia/NotesInput";
 import { ProcessingSteps } from "@/features/ia/ProcessingSteps";
 import { formatElapsed, MAX_MINUTES, shouldWarnLimit, type RecorderState } from "@/features/ia/recording";
 import { clearHandoff, peekHandoff, type RecordingHandoff } from "@/features/ia/recordingHandoff";
-import { RecorderControls } from "@/features/ia/RecorderControls";
+import { LEFTOVER_TEXT, RecorderControls } from "@/features/ia/RecorderControls";
 import { hubHref, recordHref } from "@/features/ia/routes";
 import { useLessonRecorder } from "@/features/ia/useLessonRecorder";
 import { Button } from "@/ui/Button";
@@ -100,6 +100,7 @@ function Recording({ lesson }: { lesson: RecordingHandoff }) {
         </Text>
         <Text>{`${lesson.subjectName} · ${formatElapsed(r.elapsedMs)}`}</Text>
         {r.notice ? <Text>{r.notice}</Text> : null}
+        {r.leftover ? <Text>{LEFTOVER_TEXT}</Text> : null}
         <Text tone="muted">O servidor cuida do resto, mesmo com o app fechado. Estas são as etapas:</Text>
         <ProcessingSteps status="queued" />
         <Button label="Voltar para a IA" onPress={() => router.dismissTo(hubHref())} />
@@ -157,11 +158,12 @@ function Recording({ lesson }: { lesson: RecordingHandoff }) {
       ) : null}
 
       <ErrorText>{r.micError ?? r.blocked}</ErrorText>
+      {r.blocked && r.leftover && !cancelStep ? <Text>{LEFTOVER_TEXT}</Text> : null}
       {state === "failed" && r.sendError ? (
         <>
           <ErrorText>{sendErrorText(r.sendError, timezone)}</ErrorText>
           {errorCode === "consent_required" && consent.data?.accepted === false ? <ConsentCard consent={consent.data} /> : null}
-          <Text variant="caption">O áudio continua neste aparelho enquanto esta tela estiver aberta.</Text>
+          <Text variant="caption">O áudio está neste aparelho e pode ser reenviado. Ao sair desta tela ele não pode mais ser enviado.</Text>
         </>
       ) : null}
 
@@ -170,6 +172,8 @@ function Recording({ lesson }: { lesson: RecordingHandoff }) {
         starting={r.starting}
         canRetry={!r.blocked}
         cancelStep={cancelStep}
+        leftover={r.leftover}
+        serverLeft={r.serverLeft}
         onStart={() => void r.begin()}
         onPause={r.pause}
         onResume={r.resume}

@@ -1,8 +1,10 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { StrictMode, useEffect, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 
 import { ApiError, api, uploadWithProgress } from "@/api/client";
+import { useSession } from "@/api/session";
 import type { AiConsent, AiUsage, RecordingDetail, RecordingIn, RecordingNote, RecordingStatus } from "@/api/types";
 import RecordingNowScreen from "@/app/(tabs)/ia/gravar/gravando";
 import RecordScreen from "@/app/(tabs)/ia/gravar/index";
@@ -22,7 +24,8 @@ import {
 } from "@/features/ia/recording";
 import { clearHandoff, handOffRecording, peekHandoff } from "@/features/ia/recordingHandoff";
 
-import { mockAudio, requestRecordingPermissionsAsync } from "../__mocks__/expo-audio";
+import { mockAudio, requestRecordingPermissionsAsync, setAudioModeAsync } from "../__mocks__/expo-audio";
+import { mockDisk } from "../__mocks__/expo-file-system";
 import { consent as makeConsent, me as makeMe, recording, usage as makeUsage } from "./helpers/ai";
 import { renderScreen } from "./helpers/render";
 
@@ -59,6 +62,7 @@ const apiMock = api as jest.Mock;
 const uploadMock = uploadWithProgress as jest.Mock;
 
 const MIN = 60_000;
+const AUDIO = "file:///cache/Audio/aula.m4a";
 /** O FormData do React Native guarda a parte `{ uri }` como objeto; o do Node a viraria em texto. */
 class NativeFormData {
   _parts: [string, unknown][] = [];
@@ -510,9 +514,9 @@ describe("gravando", () => {
     // Cancelar só pergunta; "Continuar" não apaga nada.
     await press("Cancelar gravação");
     expect(log).toEqual([]);
-    expect(screen.getByText(/A gravação e as notas serão descartadas/)).toBeTruthy();
+    expect(screen.getByText(/O áudio, as notas e o cadastro desta gravação serão apagados/)).toBeTruthy();
     await press("Continuar gravando");
-    expect(screen.queryByText(/serão descartadas/)).toBeNull();
+    expect(screen.queryByText(/serão apagados/)).toBeNull();
     expect(mockAudio.recorder!.phase).toBe("recording");
 
     await stopAndSend();
@@ -531,6 +535,62 @@ describe("gravando", () => {
     expect(mockAudio.recorder!.phase).toBe("stopped");
     expect(uploads).toHaveLength(0);
     expect(mockPrevent.blocked).toBe(false);
+    // O arquivo saiu do disco do aparelho, e só ele foi apagado.
+    expect(mockDisk.deleted).toEqual([AUDIO]);
+    expect(mockDisk.files.has(AUDIO)).toBe(false);
+  });
+
+  test("cancelar sem conseguir apagar o arquivo local não diz que descartou, e deixa tentar de novo", async () => {
+    await startRecording();
+    mockDisk.deleteError = new Error("negado");
+    await press("Cancelar gravação");
+    await press("Descartar gravação");
+    expect(await screen.findByText(/Não foi possível apagar o áudio deste aparelho/)).toBeTruthy();
+    expect(screen.queryByText(/foi descartado deste aparelho/)).toBeNull();
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+    expect(stored.r1).toBeUndefined();
+
+    mockDisk.deleteError = null;
+    await press("Tentar apagar de novo");
+    await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/ia/gravar"));
+    expect(mockDisk.deleted).toEqual([AUDIO]);
+  });
+
+  test("depois do envio o arquivo sai do aparelho; se não sair, a tela diz", async () => {
+    await startRecording();
+    await stopAndSend();
+    expect(mockDisk.files.has(AUDIO)).toBe(true);
+    await act(async () => uploads[0].accept());
+    await screen.findByText("Aula enviada");
+    expect(mockDisk.deleted).toEqual([AUDIO]);
+    expect(screen.queryByText(/Não foi possível apagar o áudio/)).toBeNull();
+  });
+
+  test("envio feito com exclusão recusada: avisa que o áudio ficou no aparelho", async () => {
+    await startRecording();
+    await stopAndSend();
+    mockDisk.deleteError = new Error("negado");
+    await act(async () => uploads[0].accept());
+    await screen.findByText("Aula enviada");
+    expect(screen.getByText(/Não foi possível apagar o áudio deste aparelho/)).toBeTruthy();
+  });
+
+  test("sair da conta apaga a sobra de uma gravação", async () => {
+    let session!: ReturnType<typeof useSession>;
+    function Probe() {
+      session = useSession();
+      return null;
+    }
+    await renderScreen(<Probe />);
+    mockDisk.files.add(AUDIO);
+    await act(async () => session.signOut());
+    expect(mockDisk.deleted).toEqual([AUDIO]);
+  });
+
+  test("sobra de uma gravação anterior é apagada ao começar outra", async () => {
+    mockDisk.files.add("file:///cache/ExpoAudio/aula.m4a");
+    await startRecording();
+    expect(mockDisk.deleted).toEqual(["file:///cache/ExpoAudio/aula.m4a"]);
   });
 
   test("cancelar sem rede: o microfone para, avisa e deixa tentar de novo ou sair", async () => {
@@ -538,7 +598,7 @@ describe("gravando", () => {
     await startRecording();
     await press("Cancelar gravação");
     await press("Descartar gravação");
-    expect(await screen.findByText(/Não foi possível apagar o cadastro no servidor/)).toBeTruthy();
+    expect(await screen.findByText(/foi descartado deste aparelho.*Não foi possível apagar o cadastro no servidor/)).toBeTruthy();
     expect(mockAudio.recorder!.phase).toBe("stopped");
     expect(screen.getByRole("button", { name: "Sair assim mesmo" })).toBeTruthy();
     deleteError = null;
@@ -560,7 +620,7 @@ describe("gravando", () => {
     await startRecording();
     expect(mockPrevent.blocked).toBe(true);
     await act(async () => mockPrevent.onBlocked());
-    expect(screen.getByText(/serão descartadas/)).toBeTruthy();
+    expect(screen.getByText(/serão apagados/)).toBeTruthy();
     expect(log).toEqual([]);
   });
 
@@ -576,7 +636,7 @@ describe("gravando", () => {
 
     await act(async () => uploads[0].fail(new ApiError(500, "Erro 500")));
     expect(await screen.findByText("O envio falhou")).toBeTruthy();
-    expect(screen.getByText(/O áudio continua neste aparelho/)).toBeTruthy();
+    expect(screen.getByText(/Ao sair desta tela ele não pode mais ser enviado/)).toBeTruthy();
 
     await press("Tentar de novo");
     await waitFor(() => expect(uploads).toHaveLength(2));
@@ -681,6 +741,7 @@ describe("gravando", () => {
     });
     await press("Parar e enviar");
     expect(await screen.findByText(/passou de 40 MB e não pode ser enviado/)).toBeTruthy();
+    expect(mockDisk.deleted).toEqual([AUDIO]);
     expect(log).toEqual([]);
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
   });
@@ -782,15 +843,160 @@ describe("gravando", () => {
     expect(screen.getByText(/Esse trecho da aula não foi gravado/)).toBeTruthy();
   });
 
-  test("áudio perdido pelo sistema: diz a verdade e só oferece descartar", async () => {
-    await startRecording();
-    await act(async () => mockAudio.recorder!.systemKill());
-    expect(await screen.findByText(/O sistema interrompeu a gravação e o áudio se perdeu/)).toBeTruthy();
+  const expectLost = async () => {
+    expect(await screen.findByText(/a gravação e o áudio se perdeu/)).toBeTruthy();
+    expect(screen.queryByText("Aula enviada")).toBeNull();
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+    expect(mockDisk.files.has(AUDIO)).toBe(false);
+  };
+
+  test.each([
+    ["iOS, serviço de mídia reiniciado e gravador preparado de novo", "systemReset"],
+    ["iOS, serviço de mídia reiniciado sem conseguir preparar", "systemResetFailed"],
+  ] as const)("áudio perdido (%s): diz a verdade e só oferece descartar", async (_name, event) => {
+    await startRecording();
+    await elapse(60_000);
+    await act(async () => mockAudio.recorder![event]());
+    await expectLost();
+    await elapse(3000);
     expect(uploads).toHaveLength(0);
     await press("Cancelar gravação");
     await press("Descartar gravação");
     await waitFor(() => expect(log).toEqual(["delete"]));
+  });
+
+  test("áudio perdido (Android, o stop falhou e só o aviso conta): não envia o arquivo quebrado", async () => {
+    mockAudio.stopFails = true;
+    await startRecording();
+    await elapse(60_000);
+    await press("Parar e enviar");
+    await expectLost();
+    await elapse(3000);
+    expect(uploads).toHaveLength(0);
+    expect(log).toEqual([]);
+  });
+
+  test("o aviso de falha chega com o envio já em curso: aborta e não vira enviada", async () => {
+    mockAudio.stopFails = true;
+    mockAudio.eventDelay = 10_000;
+    await startRecording();
+    await press("Parar e enviar");
+    await elapse(5_000);
+    expect(uploads).toHaveLength(1);
+    await elapse(6_000);
+    expect(uploads[0].signal.aborted).toBe(true);
+    await expectLost();
+  });
+
+  test("arquivo de zero byte é áudio perdido", async () => {
+    await startRecording();
+    mockAudio.fileSize = 0;
+    await press("Parar e enviar");
+    await expectLost();
+    expect(uploads).toHaveLength(0);
+  });
+
+  describe("desmontar a tela", () => {
+    const lastMode = () => setAudioModeAsync.mock.calls.at(-1)?.[0];
+
+    test.each(["gravando", "pausada"])("%s: solta o microfone, volta o modo de áudio e apaga o arquivo", async (when) => {
+      const view = await startRecording();
+      if (when === "pausada") await press("Pausar");
+      await view.unmount();
+      await elapse(100);
+      expect(mockAudio.recorder!.phase).toBe("stopped");
+      expect(lastMode()).toMatchObject({ allowsRecording: false });
+      expect(mockDisk.files.has(AUDIO)).toBe(false);
+      await elapse(5000);
+      expect(uploads).toHaveLength(0);
+    });
+
+    test("com o microfone ainda abrindo: não começa a gravar depois", async () => {
+      let open!: () => void;
+      mockAudio.prepareGate = new Promise<void>((resolve) => (open = resolve));
+      handOffRecording({ id: "r1", subjectName: "Probabilidade", minutesLeft: null });
+      const view = await renderScreen(<RecordingNowScreen />);
+      await elapse(100);
+      const recorder = mockAudio.recorder!;
+      expect(recorder.prepareToRecordAsync).toHaveBeenCalled();
+      await view.unmount();
+      open();
+      await elapse(100);
+      expect(recorder.record).not.toHaveBeenCalled();
+      expect(recorder.phase).toBe("stopped");
+      expect(lastMode()).toMatchObject({ allowsRecording: false });
+      expect(mockDisk.files.has(AUDIO)).toBe(false);
+    });
+
+    test("na web, preparado e não gravando, passa por gravar para poder fechar o microfone", async () => {
+      jest.replaceProperty(Platform, "OS", "web");
+      let open!: () => void;
+      mockAudio.prepareGate = new Promise<void>((resolve) => (open = resolve));
+      handOffRecording({ id: "r1", subjectName: "Probabilidade", minutesLeft: null });
+      const view = await renderScreen(<RecordingNowScreen />);
+      await elapse(100);
+      await view.unmount();
+      open();
+      await elapse(100);
+      expect(mockAudio.recorder!.record).toHaveBeenCalledTimes(1);
+      expect(mockAudio.recorder!.phase).toBe("stopped");
+    });
+
+    test("com envio em curso: aborta", async () => {
+      const view = await startRecording();
+      await stopAndSend();
+      await view.unmount();
+      await elapse(100);
+      expect(uploads[0].signal.aborted).toBe(true);
+      expect(mockDisk.files.has(AUDIO)).toBe(false);
+    });
+
+    test("efeito montado duas vezes (StrictMode): grava uma vez só e segue gravando", async () => {
+      stored.r1 = recording({ id: "r1" });
+      handOffRecording({ id: "r1", subjectName: "Probabilidade", minutesLeft: null });
+      // O React só repete os efeitos de uma subárvore inserida: por isso a tela entra um render depois.
+      function Later() {
+        const [shown, setShown] = useState(false);
+        useEffect(() => setShown(true), []);
+        return shown ? (
+          <StrictMode>
+            <RecordingNowScreen />
+          </StrictMode>
+        ) : null;
+      }
+      await renderScreen(<Later />);
+      expect(await screen.findByText("Gravando")).toBeTruthy();
+      await elapse(5000);
+      expect(screen.getByText("Gravando")).toBeTruthy();
+      expect(mockAudio.recorder!.phase).toBe("recording");
+      expect(mockAudio.recorder!.record).toHaveBeenCalledTimes(1);
+      expect(lastMode()).toMatchObject({ allowsRecording: true });
+      // Prova que o efeito rodou mesmo duas vezes: a limpeza do meio passou pelo modo de áudio.
+      expect(setAudioModeAsync.mock.calls.some(([m]) => m.allowsRecording === false)).toBe(true);
+    });
+  });
+
+  test("conexão morta nas notas ou na conferência não prende a tela em Enviando", async () => {
+    await startRecording();
+    const real = apiMock.getMockImplementation()!;
+    apiMock.mockImplementation((path: string, init?: { method?: string }) =>
+      path.startsWith("/recordings/") ? new Promise(() => {}) : real(path, init),
+    );
+    await press("Parar e enviar");
+    await elapse(40_000);
+    expect(screen.getByText("O envio falhou")).toBeTruthy();
+    expect(screen.getByText(/Sem conexão com a internet/)).toBeTruthy();
+
+    apiMock.mockImplementation(real);
+    await press("Tentar de novo");
+    await waitFor(() => expect(uploads).toHaveLength(1));
+    apiMock.mockImplementation((path: string, init?: { method?: string }) =>
+      path.startsWith("/recordings/") ? new Promise(() => {}) : real(path, init),
+    );
+    await act(async () => uploads[0].fail(network()));
+    await elapse(60_000);
+    expect(screen.getByText("O envio falhou")).toBeTruthy();
+    expect(button("Tentar de novo")).toBeTruthy();
   });
 
   test("microfone que não abre: explica e deixa tentar de novo", async () => {

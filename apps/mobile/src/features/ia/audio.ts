@@ -1,16 +1,17 @@
 import { AudioQuality, IOSOutputFormat, type RecordingOptions } from "expo-audio";
 import { Platform } from "react-native";
 
+import { LESSON_FILE_NAME } from "@/lib/lessonAudio";
 import type { PickedFile } from "@/lib/upload";
 
 /**
  * Gravação para fala: AAC mono, 16 kHz, 32 kbps (Opus/WebM na web). 120 min dão cerca de 27,5 MiB de
- * áudio, mais o índice do contêiner: cabe nos 40 MiB do servidor. O nome fixo faz cada gravação
- * sobrescrever a anterior no cache: o `expo-audio` não tem função para apagar o arquivo.
+ * áudio, mais o índice do contêiner: cabe nos 40 MiB do servidor. Com o nome fixo
+ * só existe um áudio de aula no aparelho; quem o apaga é `lib/lessonAudio`.
  */
 export const RECORDING_OPTIONS = {
   extension: ".m4a",
-  fileName: "aula",
+  fileName: LESSON_FILE_NAME,
   directory: "cache",
   sampleRate: 16000,
   numberOfChannels: 1,
@@ -33,9 +34,4 @@ export async function loadAudio(uri: string, fileSize: number): Promise<PickedFi
   // Safari antigo não grava WebM e devolve MP4. O servidor decide pelos bytes, não pelo nome.
   const name = blob.type.includes("mp4") ? "aula.m4a" : "aula.webm";
   return { uri, name, mimeType: blob.type, file: new File([blob], name, { type: blob.type }), size: blob.size };
-}
-
-/** Solta o áudio da memória da página. No celular o arquivo de cache some na próxima gravação ou com o sistema. */
-export function releaseAudio(uri: string): void {
-  if (Platform.OS === "web") URL.revokeObjectURL(uri);
 }

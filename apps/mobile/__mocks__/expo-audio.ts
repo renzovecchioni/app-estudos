@@ -1,12 +1,21 @@
 import { useEffect, useState } from "react";
 
+import { mockDisk } from "./expo-file-system";
+
 /**
  * Dublê do `expo-audio` (58.0.12), escrito a partir dos tipos e do código nativo instalados. Reproduz o
  * que mais importa para o app: `getStatus()` volta a zero de duração depois de `stop()`; o sistema pode
- * pausar sozinho (`pauseForSystem`) e retomar ao voltar ao app; `stop()` avisa o ouvinte com `isFinished`;
- * `uri` só vale como áudio completo depois de `stop()`.
+ * pausar sozinho (`pauseForSystem`) e retomar ao voltar ao app; `uri` aponta para o arquivo desde o preparo.
+ * O aviso `isFinished` de `stop()` chega DEPOIS da promessa, como no Android (`mainQueue.launch`).
  */
-type Status = { id: string; isFinished: boolean; hasError: boolean; error: string | null; url: string | null };
+type Status = {
+  id: string;
+  isFinished: boolean;
+  hasError: boolean;
+  error: string | null;
+  url: string | null;
+  mediaServicesDidReset?: boolean;
+};
 type Listener = (status: Status) => void;
 
 export const IOSOutputFormat = { MPEG4AAC: "aac " };
@@ -24,7 +33,10 @@ class FakeRecorder {
     this.phase === "recording" ? this.accumulated + Date.now() - this.since : this.phase === "paused" ? this.accumulated : 0;
 
   prepareToRecordAsync = jest.fn(async () => {
+    if (mockAudio.prepareGate) await mockAudio.prepareGate;
     if (mockAudio.prepareError) throw mockAudio.prepareError;
+    this.uri = mockAudio.uri;
+    if (this.uri) mockDisk.files.add(this.uri);
     this.phase = "prepared";
     this.accumulated = 0;
   });
@@ -36,8 +48,17 @@ class FakeRecorder {
   pause = jest.fn(() => this.systemPause());
   stop = jest.fn(async () => {
     this.phase = "stopped";
-    this.uri = mockAudio.uri;
-    this.listener?.({ id: this.id, isFinished: true, hasError: false, error: null, url: this.uri });
+    // Android (`stopRecording`): a exceção do `MediaRecorder.stop()` é engolida; a promessa resolve, `uri`
+    // e o arquivo continuam lá, e só este aviso conta a falha.
+    const failed = mockAudio.stopFails;
+    const status: Status = {
+      id: this.id,
+      isFinished: true,
+      hasError: failed,
+      error: failed ? "stop failed." : null,
+      url: failed ? null : this.uri,
+    };
+    setTimeout(() => this.listener?.(status), mockAudio.eventDelay);
   });
   getStatus = () => ({
     canRecord: this.phase !== "idle" && this.phase !== "stopped",
@@ -57,9 +78,27 @@ class FakeRecorder {
   systemResume() {
     if (this.phase === "paused") this.record();
   }
-  systemKill() {
+  /**
+   * iOS (`handleMediaServicesReset`): o sistema derruba o áudio, o módulo prepara outro gravador no MESMO
+   * caminho e avisa sem erro e sem `url`. `uri` segue válida, de um arquivo quase vazio.
+   */
+  systemReset() {
+    this.phase = "prepared";
+    this.accumulated = 0;
+    mockAudio.fileSize = 28;
+    this.listener?.({ id: this.id, isFinished: true, hasError: false, error: null, url: null, mediaServicesDidReset: true });
+  }
+  /** O mesmo caso quando nem preparar de novo dá certo. */
+  systemResetFailed() {
     this.phase = "stopped";
-    this.listener?.({ id: this.id, isFinished: true, hasError: true, error: "Media services were reset", url: null });
+    this.listener?.({
+      id: this.id,
+      isFinished: true,
+      hasError: true,
+      error: "Media services were reset by the system",
+      url: null,
+      mediaServicesDidReset: true,
+    });
   }
 }
 
@@ -70,6 +109,12 @@ export const mockAudio = {
   fileSize: 1_000_000,
   uri: "file:///cache/Audio/aula.m4a" as string | null,
   prepareError: null as Error | null,
+  /** Segura `prepareToRecordAsync` até a promessa resolver. */
+  prepareGate: null as Promise<void> | null,
+  /** O `MediaRecorder.stop()` do Android falhou. */
+  stopFails: false,
+  /** Atraso do aviso `isFinished` depois de `stop()`. */
+  eventDelay: 0,
   recorder: null as FakeRecorder | null,
   options: null as unknown,
   mockReset() {
@@ -79,9 +124,13 @@ export const mockAudio = {
       fileSize: 1_000_000,
       uri: "file:///cache/Audio/aula.m4a",
       prepareError: null,
+      prepareGate: null,
+      stopFails: false,
+      eventDelay: 0,
       recorder: null,
       options: null,
     });
+    mockDisk.mockReset();
     requestRecordingPermissionsAsync.mockClear();
     setAudioModeAsync.mockClear();
   },

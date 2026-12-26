@@ -1,4 +1,4 @@
-import { ApiError, uploadWithProgress } from "@/api/client";
+import { ApiError, UPLOAD_RESPONSE_MS, UPLOAD_STALL_MS, uploadWithProgress } from "@/api/client";
 import { tokens } from "@/api/tokens";
 
 jest.mock("expo-secure-store", () => {
@@ -36,7 +36,9 @@ class FakeXhr {
     FakeXhr.all.push(this);
     FakeXhr.onSend(this);
   }
+  aborted = false;
   abort() {
+    this.aborted = true;
     this.onabort?.();
   }
   reply(status: number, body: string) {
@@ -104,4 +106,61 @@ test("queda de rede é erro de rede; abortar não é", async () => {
   controller.abort();
   await outcome;
   await expect(sending).rejects.not.toBeInstanceOf(ApiError);
+});
+
+describe("vigia do envio", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const start = async () => {
+    FakeXhr.onSend = () => {};
+    const outcome = jest.fn();
+    uploadWithProgress("/x", new FormData()).then(outcome, outcome);
+    await jest.advanceTimersByTimeAsync(0);
+    const xhr = FakeXhr.all[0];
+    const progress = (loaded: number) => xhr.upload.onprogress?.({ lengthComputable: true, loaded, total: 100 });
+    return { outcome, xhr, progress };
+  };
+
+  test("sem progresso por tempo demais aborta como falha de rede", async () => {
+    const { outcome, xhr, progress } = await start();
+    progress(10);
+    await jest.advanceTimersByTimeAsync(UPLOAD_STALL_MS - 6000);
+    expect(outcome).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(xhr.aborted).toBe(true);
+    expect(outcome).toHaveBeenCalledTimes(1);
+    expect(outcome.mock.calls[0][0]).toBeInstanceOf(ApiError);
+    expect(outcome.mock.calls[0][0]).toMatchObject({ network: true, status: 0 });
+  });
+
+  test("conexão que nem começa a enviar também é abortada", async () => {
+    const { xhr } = await start();
+    await jest.advanceTimersByTimeAsync(UPLOAD_STALL_MS + 6000);
+    expect(xhr.aborted).toBe(true);
+  });
+
+  test("envio lento, mas com progresso, NÃO é abortado, por mais que demore", async () => {
+    const { outcome, xhr, progress } = await start();
+    for (let i = 1; i < 100; i++) {
+      progress(i);
+      await jest.advanceTimersByTimeAsync(UPLOAD_STALL_MS - 10_000);
+    }
+    expect(xhr.aborted).toBe(false);
+    xhr.reply(202, '{"id":"r1"}');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(outcome).toHaveBeenCalledWith({ id: "r1" });
+    // Terminado, nada do vigia fica rodando.
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  test("depois de 100% espera mais pela resposta do servidor, e não para sempre", async () => {
+    const { xhr, progress } = await start();
+    progress(100);
+    expect(UPLOAD_RESPONSE_MS).toBeGreaterThan(UPLOAD_STALL_MS);
+    await jest.advanceTimersByTimeAsync(UPLOAD_RESPONSE_MS - 6000);
+    expect(xhr.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(12_000);
+    expect(xhr.aborted).toBe(true);
+  });
 });

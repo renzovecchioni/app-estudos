@@ -57,6 +57,18 @@ test("falha ao carregar as matrículas oferece tentar de novo", async () => {
   expect(await screen.findByText("redirect:/onboarding")).toBeTruthy();
 });
 
+test("releitura que falha com matrículas já lidas mantém as abas montadas", async () => {
+  apiMock.mockResolvedValue([{ subject_id: "s1", daily_minutes: 20 }]);
+  const { client } = await renderScreen(<TabsLayout />);
+  await waitFor(() => expect(mockTabs).toContain("IA"));
+  apiMock.mockRejectedValue(new ApiError(500, "Erro 500"));
+  mockTabs.length = 0;
+  await act(async () => void (await client.refetchQueries({ queryKey: ["enrollments"] })));
+  await waitFor(() => expect(client.getQueryState(["enrollments"])?.status).toBe("error"));
+  await act(async () => {});
+  expect(screen.queryByLabelText("Tentar de novo")).toBeNull();
+});
+
 const pendingBody = (n: number) => ({
   client_id: `00000000-0000-4000-8000-00000000000${n}`,
   subject_id: "s1",
