@@ -4,6 +4,8 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import type { Achievement, PostKind, PostOut } from "@/api/types";
 import { AiBadge } from "@/features/ia/AiBadge";
+import { AskTutorButton } from "@/features/ia/AskTutorButton";
+import { questionDraft } from "@/features/ia/tutorAsk";
 import { plural } from "@/lib/format";
 import { Badge } from "@/ui/Badge";
 import { Card } from "@/ui/Card";
@@ -122,6 +124,10 @@ export function PostCard({ post, onOpen, onOpenAuthor, compact }: Props) {
       <AttachmentGallery attachments={post.attachments} authorName={name} cropped={compact} />
       {post.question ? (
         <QuestionBlock postId={post.id} question={post.question} answerCount={post.answer_count} />
+      ) : null}
+      {/* A questão da publicação não é do catálogo (sem id): o enunciado vai ao campo do Tutor, sem gabarito. */}
+      {post.kind === "question" && post.question ? (
+        <AskTutorButton ask={{ text: questionDraft(post.question) }} />
       ) : null}
       <View style={styles.counters}>
         <Text variant="caption">{plural(post.support_count, "apoio", "apoios")}</Text>

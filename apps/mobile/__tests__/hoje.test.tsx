@@ -95,9 +95,9 @@ test("Começar abre a sessão com a fila na ordem revisão, novas, correção", 
   await renderScreen(<HojeSection />);
   await fireEvent.press(await screen.findByLabelText("Começar"));
   const queue = [
-    { questionId: "q-r", topicName: "Probabilidade condicional", kind: "review" },
-    { questionId: "q-n", topicName: "Questão nova", kind: "new" },
-    { questionId: "q-c", topicName: "Teorema de Bayes", kind: "correction" },
+    { questionId: "q-r", topicName: "Probabilidade condicional", kind: "review", subjectId: "s-prob" },
+    { questionId: "q-n", topicName: "Questão nova", kind: "new", subjectId: "s-prob" },
+    { questionId: "q-c", topicName: "Teorema de Bayes", kind: "correction", subjectId: "s-prob" },
   ];
   expect(router.push).toHaveBeenCalledWith({
     pathname: "/sessao",

@@ -5,6 +5,7 @@ import { useSubjectCards } from "@/api/learn";
 import { MaterialsSection } from "@/features/aprender/MaterialsSection";
 import { OverviewSection } from "@/features/aprender/OverviewSection";
 import { QuestionsSection } from "@/features/aprender/QuestionsSection";
+import { createForSubjectHref } from "@/features/ia/routes";
 import { Button } from "@/ui/Button";
 import { Screen } from "@/ui/Screen";
 import { SegmentedControl } from "@/ui/SegmentedControl";
@@ -28,6 +29,12 @@ export default function SubjectDashboardScreen() {
         onPress={() =>
           router.push({ pathname: "/aprender/foco", params: { subjectId } })
         }
+      />
+      {/* A IA é outra aba: `withAnchor` deixa o hub embaixo (ver o `_layout` da aba IA). */}
+      <Button
+        label="Criar com IA"
+        variant="ghost"
+        onPress={() => router.push(createForSubjectHref(subjectId), { withAnchor: true })}
       />
       <SegmentedControl
         options={[

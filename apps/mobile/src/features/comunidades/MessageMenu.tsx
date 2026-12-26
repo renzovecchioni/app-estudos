@@ -8,6 +8,7 @@ import type { MessageOut, Role } from "@/api/types";
 import { authorHandle, authorName } from "@/features/rede/AuthorLine";
 import { BlockPanel } from "@/features/rede/BlockPanel";
 import { ReportForm } from "@/features/rede/ReportForm";
+import { AskTutorButton } from "@/features/ia/AskTutorButton";
 import { SaveToSubjectSheet } from "@/features/rede/SaveToSubjectSheet";
 import { Sheet } from "@/features/rede/Sheet";
 import { Button } from "@/ui/Button";
@@ -63,6 +64,8 @@ export function MessageMenu({ message, isOwn, role, blockedReason, onReply, onCl
             </>
           ) : null}
           <Button label="Salvar na matéria" variant="ghost" onPress={() => setPanel("save")} />
+          {/* Só a questão do catálogo tem id para o Tutor; mensagem sem questão não oferece. */}
+          {message.question ? <AskTutorButton ask={{ questionId: message.question.id }} onOpen={onClose} /> : null}
           {!isOwn ? (
             <>
               <Button label="Denunciar" variant="ghost" onPress={() => setPanel("report")} />

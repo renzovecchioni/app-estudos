@@ -1,6 +1,6 @@
 import { MessagesSquare } from "lucide-react-native";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-native";
 
 import { aiErrorMessage, flattenConversations, useConversations, useCreateConversation } from "@/api/ai";
@@ -8,6 +8,9 @@ import { ApiError } from "@/api/client";
 import { useSubjectCards } from "@/api/learn";
 import { useMe } from "@/api/productivity";
 import { hubHref, tutorChatHref } from "@/features/ia/routes";
+import { readAsk } from "@/features/ia/tutorAsk";
+import { saveDraft } from "@/features/ia/tutorDrafts";
+import { TutorAskCard } from "@/features/ia/TutorAskCard";
 import { useConsentGate } from "@/features/ia/useConsentGate";
 import { plural } from "@/lib/format";
 import { relativeTime } from "@/lib/date";
@@ -34,15 +37,22 @@ export default function TutorListScreen() {
   const create = useCreateConversation();
   const gate = useConsentGate();
   const cards = useSubjectCards();
+  // Vindo de outra aba ("Perguntar ao Tutor"): a questão e a matéria já escolhidas.
+  const params = useLocalSearchParams<{ question_id?: string; subject_id?: string; text?: string }>();
+  const { question_id: askQuestion, subject_id: askSubject, text: askText } = params;
+  const ask = useMemo(
+    () => readAsk({ question_id: askQuestion, subject_id: askSubject, text: askText }),
+    [askQuestion, askSubject, askText],
+  );
   // A matéria vale para a conversa toda e é escolhida aqui: a API não a muda depois de criada.
-  const [subjectId, setSubjectId] = useState<string | null>(null);
+  const [subjectId, setSubjectId] = useState<string | null>(ask?.subjectId ?? null);
   useRefetchOnFocus(query.refetch);
 
   const conversations = flattenConversations(query.data);
   const listError = query.isError ? aiErrorMessage(query.error, { timezone }) : null;
   useEffect(() => {
-    if (listError?.code === "consent_required") gate();
-  }, [listError?.code, gate]);
+    if (listError?.code === "consent_required") gate(ask);
+  }, [listError?.code, gate, ask]);
 
   const createError = create.isError
     ? create.error instanceof ApiError && create.error.status === 409
@@ -50,13 +60,24 @@ export default function TutorListScreen() {
       : aiErrorMessage(create.error, { timezone })
     : null;
   useEffect(() => {
-    if (createError?.code === "consent_required") gate();
-  }, [createError?.code, gate]);
+    if (createError?.code === "consent_required") gate(ask);
+  }, [createError?.code, gate, ask]);
 
+  // A matéria vinda do pedido só vale se for uma das minhas (os chips são o que o servidor aceita).
+  const subjectOk = subjectId !== null && cards.data?.some((c) => c.subject_id === subjectId);
   const open = () =>
-    create.mutate(subjectId ? { subject_id: subjectId } : {}, {
-      onSuccess: (created) => router.push(tutorChatHref(created.id)),
-    });
+    create.mutate(
+      { ...(subjectOk ? { subject_id: subjectId } : {}), ...(ask?.questionId ? { question_id: ask.questionId } : {}) },
+      {
+        onSuccess: (created) => {
+          // O texto da publicação espera no campo da conversa nova (nada é enviado sozinho).
+          if (ask?.text) saveDraft(created.id, ask.text);
+          // O pedido foi usado: ao voltar, a lista não oferece a mesma conversa de novo.
+          if (ask) router.setParams({ question_id: undefined, subject_id: undefined, text: undefined });
+          router.push(tutorChatHref(created.id));
+        },
+      },
+    );
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace(hubHref()));
 
@@ -136,7 +157,8 @@ export default function TutorListScreen() {
           </View>
         </View>
       ) : null}
-      <Button label="Nova conversa" disabled={create.isPending} onPress={open} />
+      {ask ? <TutorAskCard ask={ask} /> : null}
+      <Button label={ask ? "Conversar sobre esta questão" : "Nova conversa"} disabled={create.isPending} onPress={open} />
       <ErrorText>{createError && createError.code !== "consent_required" ? createError.text : null}</ErrorText>
       <View style={styles.body}>{body}</View>
     </Screen>

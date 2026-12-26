@@ -181,6 +181,8 @@ export type Flashcard = {
   subject_id: string;
   front: string;
   back: string;
+  /** Cartão gerado pela IA (criação de material): leva o selo "Gerado por IA". */
+  ai_generated?: boolean;
   created_at: string;
 };
 

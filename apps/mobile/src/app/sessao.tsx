@@ -6,6 +6,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useAnswer, useQuestion, useSolution } from "@/api/hooks";
 import { useToggleSaved } from "@/api/learn";
 import type { AttemptOut } from "@/api/types";
+import { AskTutorButton } from "@/features/ia/AskTutorButton";
 import type { QueueItem } from "@/session/queue";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -201,6 +202,8 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
         />
       ) : null}
       {saveFailed ? <ErrorText>Não foi possível atualizar as questões salvas.</ErrorText> : null}
+
+      {result ? <AskTutorButton ask={{ questionId: item.questionId, subjectId: item.subjectId }} /> : null}
 
       {result ? <Button label={isLast ? "Concluir" : "Próxima"} onPress={onNext} /> : null}
     </Screen>

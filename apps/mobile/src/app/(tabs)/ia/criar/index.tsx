@@ -48,10 +48,15 @@ export default function CreateScreen() {
   // O formulário mora aqui e a tela do acompanhamento é EMPILHADA sobre ela: Voltar (ou "Ajustar o
   // pedido") encontra tudo como estava.
   // Vindo de uma aula gravada (`recording_id`), a aula já é a fonte e a matéria dela é a escolhida.
-  const { recording_id: fromRecording } = useLocalSearchParams<{ recording_id?: string }>();
-  const [form, setForm] = useState<CreateForm>(() =>
-    fromRecording ? { ...EMPTY_FORM, recordingId: fromRecording, source: "recording" } : EMPTY_FORM,
-  );
+  // Vindo da matéria ("Criar com IA" no painel dela, `subject_id`), a matéria já vem escolhida.
+  const { recording_id: fromRecording, subject_id: fromSubject } = useLocalSearchParams<{
+    recording_id?: string;
+    subject_id?: string;
+  }>();
+  const [form, setForm] = useState<CreateForm>(() => {
+    const base = fromSubject ? { ...EMPTY_FORM, subjectId: fromSubject } : EMPTY_FORM;
+    return fromRecording ? { ...base, recordingId: fromRecording, source: "recording" } : base;
+  });
   const recordingSubject = useRecording(fromRecording ?? "").data?.subject_id;
   useEffect(() => {
     if (recordingSubject) setForm((f) => (f.subjectId === null ? { ...f, subjectId: recordingSubject } : f));

@@ -49,6 +49,7 @@ export function QuestionsSection({ subjectId }: { subjectId: string }) {
       questionId: q.id,
       topicName: q.topic_name,
       kind: "new",
+      subjectId,
     }));
     router.push({ pathname: "/sessao", params: { queue: JSON.stringify(queue) } });
   }

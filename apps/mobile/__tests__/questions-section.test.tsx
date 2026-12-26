@@ -118,8 +118,8 @@ test("Resolver abre a sessão com a fila exata dos itens listados", async () => 
     pathname: "/sessao",
     params: {
       queue: JSON.stringify([
-        { questionId: "q1", topicName: "Refração", kind: "new" },
-        { questionId: "q2", topicName: "Leis de Newton", kind: "new" },
+        { questionId: "q1", topicName: "Refração", kind: "new", subjectId: "s-fis" },
+        { questionId: "q2", topicName: "Leis de Newton", kind: "new", subjectId: "s-fis" },
       ]),
     },
   });

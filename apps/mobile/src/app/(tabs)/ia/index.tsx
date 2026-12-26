@@ -1,11 +1,14 @@
 import { Lock } from "lucide-react-native";
 import { useRouter } from "expo-router";
+import { useEffect } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { aiErrorMessage, useAiUsage, useConsent } from "@/api/ai";
 import { useMe } from "@/api/productivity";
 import { ConsentCard } from "@/features/ia/ConsentCard";
 import { HUB_CARDS, type HubCard } from "@/features/ia/hubCards";
+import { askTutorHref } from "@/features/ia/routes";
+import { takeAsk } from "@/features/ia/tutorAsk";
 import { isProviderUnavailable, ProviderBanner } from "@/features/ia/ProviderBanner";
 import { UsageMeter } from "@/features/ia/UsageMeter";
 import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
@@ -25,6 +28,16 @@ export default function IaScreen() {
   useRefetchOnFocus(consent.refetch);
   useRefetchOnFocus(usage.refetch);
 
+  // Quem veio pedir ao Tutor sem o aceite volta aqui, aceita e segue com a mesma questão. Só vale com o
+  // consentimento já relido: o do cache pode estar velho (revogado em outro aparelho) e daria um laço.
+  const accepted = consent.data?.accepted === true;
+  const settled = !consent.isFetching;
+  useEffect(() => {
+    if (!accepted || !settled) return;
+    const ask = takeAsk();
+    if (ask) router.push(askTutorHref(ask));
+  }, [accepted, settled, router]);
+
   const timezone = me.data?.timezone;
   const unavailable = isProviderUnavailable(usage.data, usage.error);
   // Erro de uso que não é "IA fora do ar" (rede, 500): pede nova tentativa em vez de fingir que tudo certo.
@@ -43,7 +56,6 @@ export default function IaScreen() {
 
   // Os cartões só aparecem com o aceite e o uso resolvidos: cada um sempre mostra o seu estado real.
   const ready = consent.data !== undefined && !usage.isPending;
-  const accepted = consent.data?.accepted === true;
 
   return (
     <Screen scroll onRefresh={refresh}>

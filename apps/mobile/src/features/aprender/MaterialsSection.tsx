@@ -13,6 +13,7 @@ import {
 } from "@/api/materials";
 import { ApiError } from "@/api/client";
 import type { Flashcard, Material, MaterialKind } from "@/api/types";
+import { StructuredMaterial } from "@/features/aprender/StructuredMaterial";
 import { AiBadge } from "@/features/ia/AiBadge";
 import { pickImage, pickPdf, toFormData, uploadErrorMessage, type PickedFile } from "@/lib/upload";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
@@ -286,7 +287,7 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
           {originLabel(m) ? <Badge label={originLabel(m)!} tone="info" /> : null}
           {recordingLabel(m) ? <Badge label={recordingLabel(m)!} tone="info" /> : null}
           {isStructured(m) ? (
-            <Text variant="caption">Conteúdo gerado em formato estruturado.</Text>
+            <StructuredMaterial material={m} />
           ) : m.kind === "link" ? (
             <Text variant="caption" numberOfLines={1}>
               {m.url}
@@ -333,6 +334,7 @@ export function MaterialsSection({ subjectId }: { subjectId: string }) {
         <Card key={c.id} style={styles.card}>
           <Text variant="label">Flashcard</Text>
           <Text variant="heading">{c.front}</Text>
+          {c.ai_generated ? <AiBadge /> : null}
           <Text variant="caption">{snippet(c.back)}</Text>
           <View style={styles.chips}>
             <RemoveButton
