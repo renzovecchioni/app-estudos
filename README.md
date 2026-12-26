@@ -82,7 +82,11 @@ flowchart TD
     Model --> Reply["Explicação com referências"]
 ```
 
-O backend usa PostgreSQL próprio e autenticação própria, sem Supabase; a extensão `pgvector` entra na fase de IA. O backend calculará os indicadores de desempenho a partir das tentativas registradas. A IA poderá usar esses indicadores para sugerir atividades e explicar a recomendação.
+O backend usa PostgreSQL próprio e autenticação própria, sem Supabase. A primeira versão da IA monta o contexto direto, sem a busca semântica do diagrama (`pgvector` não é usado). O backend calculará os indicadores de desempenho a partir das tentativas registradas. A IA poderá usar esses indicadores para sugerir atividades e explicar a recomendação.
+
+## Rodando a IA em desenvolvimento
+
+Além da API, a IA precisa do worker (`.venv/bin/python -m estudos.worker`, em `apps/api`) e de `ANTHROPIC_API_KEY`, ou de `AI_PROVIDER=echo` para testar sem IA real. Passo a passo em [`docs/ia-operacao.md`](docs/ia-operacao.md). Ainda não foi testada com chave real nem em aparelho.
 
 ## Como avaliar o produto
 

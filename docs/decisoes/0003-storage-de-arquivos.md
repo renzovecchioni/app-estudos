@@ -17,6 +17,8 @@ Haverá PDFs, imagens e áudios de aula. Os bytes não devem ficar no banco, e o
 - **Limpeza de metadados** (`core/imagemeta.py`): toda imagem enviada perde EXIF, GPS, XMP e comentários no upload, por lista de permissão e sem recodificar. PDF não é limpo, e arquivos enviados antes da limpeza mantêm os metadados (ADR 0008).
 - `DELETE /files/{id}` (só o dono; 409 se um material, a foto de perfil, um post, uma mensagem ou uma comunidade usa o arquivo) libera arquivos sem uso.
 
+- **Fase 6 (ADR 0010):** o áudio de aula é uma linha de `files`, até **40 MiB**, com tipo pela assinatura (m4a, webm, ogg, wav, mp3). O teto do corpo passa a ser **por rota**: só `POST /recordings/{id}/audio` aceita 40 MiB. O áudio não está em `_READ_GRANTS` (só o dono lê) e conta em `in_use()`, assim como os anexos do Tutor. A retenção apaga os bytes depois do commit; falha ali deixa órfãos.
+
 ## Consequências
 - O que foi apagado logicamente (post, mensagem, comunidade) continua "em uso": os bytes ficam no storage até existir uma política de retenção.
 - Para produção falta implementar `S3Storage` (R2, MinIO ou S3) e definir a conta.

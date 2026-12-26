@@ -1,6 +1,6 @@
 # 0004 — Camada de IA com provedores trocáveis e controle de custo
 
-**Status:** aceita para implementação na Fase 6 (2026-12-21)
+**Status:** aceita (2026-12-21); implementada na Fase 6 com as mudanças abaixo (2026-12-26). Detalhes no ADR 0010.
 
 ## Contexto
 O tutor, a geração de materiais e a gravação de aulas dependem de modelos externos, com custo por uso. Não queremos acoplar o produto a um fornecedor nem expor dados do estudante sem necessidade.
@@ -16,3 +16,10 @@ O tutor, a geração de materiais e a gravação de aulas dependem de modelos ex
 ## Consequências
 - A Anthropic não oferece embeddings: se for preciso busca semântica (RAG), usa-se um modelo local e `pgvector`. Só entra se o contexto direto não bastar.
 - Preço, limites gratuitos e custo máximo por usuário continuam decisão de produto em aberto.
+
+## Atualização da Fase 6
+- O protocolo `LLMProvider` ficou com texto e visão, **sem streaming**: a resposta vem inteira.
+- **Sem RAG:** não há `Embedder` nem `pgvector`; o contexto direto (matéria, questão, materiais escolhidos, histórico opcional) bastou para esta fase.
+- Duas camadas (`cheap` e `capable`), cotas reservadas antes da chamada e `ai_usage` como previsto. Os números das cotas são provisórios.
+- `AI_PROVIDER=echo` existe só para desenvolvimento e marca toda saída como teste.
+- Nada foi exercitado com chave real.

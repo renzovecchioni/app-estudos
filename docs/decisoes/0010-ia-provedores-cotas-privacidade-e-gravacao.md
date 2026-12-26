@@ -1,0 +1,99 @@
+# 0010 — IA: provedores, cotas, privacidade, tutor, geração e gravação de aula
+
+**Status:** aceita e implementada na Fase 6 (2026-12-26). **Não verificada com serviços reais** (ver "O que não foi verificado"). Complementa o ADR 0004; operação em `docs/ia-operacao.md`.
+
+## Contexto
+A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o público inclui menores e o que o aluno envia sai do servidor para um provedor externo.
+
+## Decisões
+
+### Provedores (`modules/ai/providers/`)
+- Texto e visão: Anthropic, só no backend. Transcrição: `faster-whisper` local, no worker (extra opcional `transcription`). O áudio nunca vai ao provedor de texto.
+- **Sem chave, sem IA de mentira:** `AI_PROVIDER=anthropic` (padrão) sem `ANTHROPIC_API_KEY` responde 503 nas rotas que precisam do modelo. `AI_PROVIDER=echo` é só para desenvolvimento: saídas começam com `[TESTE — sem IA real]`, `GET /ai/usage` devolve `is_test`, o app mostra aviso fixo e o uso grava `model="echo"`. `TRANSCRIBER=echo` com o provedor real conta como indisponível (503).
+- Duas camadas de custo (`ai/tiers.py`): `capable` para Tutor, resumos, guias, revisão, exercícios, simulado e resumo de aula; `cheap` para flashcards, mapa mental e reparo de JSON. Os ids vêm de `AI_MODEL_CHEAP` e `AI_MODEL_CAPABLE`.
+- **Sem streaming:** a resposta vem inteira. **Sem RAG, embeddings ou `pgvector`:** o contexto é montado direto.
+- O adaptador faz uma nova tentativa (conexão, 429, 5xx), limita chamadas simultâneas (`AI_MAX_CONCURRENT_CALLS`) e sempre envia `output_config.effort`. `max_tokens` enviado = teto visível + folga de raciocínio (low 1024, medium 4096, high 8192).
+- Recusa, resposta vazia e `max_tokens` não são sucesso nos trabalhos do worker (`refused`, `provider_error`, `output_too_long`). No Tutor, resposta cortada é entregue com `truncated=true`.
+
+### Consentimento e idade
+- `ai_consents` (versão `"2026-12"`). Sem aceite ativo, 403 `consent_required` em toda rota de IA e de gravação, exceto `GET/PUT/DELETE /ai/consent`, `GET /ai/usage`, `GET/PUT/DELETE /ai/preferences` e `DELETE /ai/data`. Revogar bloqueia novos usos e não apaga conteúdo.
+- Menor restrito (ADR 0005) usa Tutor, Criar materiais e Gravar aula; **o histórico de erros nunca entra no contexto dele** (403 ao tentar ligar; a regra é reconferida na leitura). Regra única em `ai/policy.py` (`can_use_history`, `can_record_lesson`, hoje sempre `True`).
+
+### Cotas (`ai/quota.py`)
+- Padrões provisórios: 40 mensagens/dia, 10 gerações/dia, 1.500.000 tokens/mês, 600 minutos de gravação/mês, 3 trabalhos na fila. Dia e mês no fuso do usuário.
+- Reservar (com `pg_advisory_xact_lock` por usuário e commit), chamar **sem transação nem conexão**, acertar. Reserva sem acerto deixa de contar em 15 min (gravação: 6 h). Estourou: 429 com `Retry-After`.
+- Cobrança: falha sem uso informado (timeout do provedor, conexão, 429, 5xx) devolve tudo; resposta cobrada e inútil conta os tokens no mês e devolve a mensagem ou geração do dia.
+- Gravação usa **uma** reserva: a transcrição acerta os minutos e o resumo acerta os tokens. O reparo de JSON tem reserva própria.
+- `cost_micros` só é preenchido com `AI_PRICES_JSON`. Preço e plano pago continuam em aberto.
+
+### Contexto (`ai/context.py`) e privacidade
+- Entra só: matéria e assunto, questão escolhida, materiais escolhidos (notas e texto de PDF, até 3 e 8.000 caracteres), histórico (opt-in, adulto) e preferências **declaradas**. Nunca nome, `username`, e-mail, nascimento, bio, posts, mensagens ou dados de outros.
+- Texto de usuário, material, PDF e transcrição vai delimitado e é tratado como dado. Saída de IA é texto puro no app, com o selo "Gerado por IA".
+- Nenhum prompt, resposta, transcrição ou nome de arquivo vai para log; o engine usa `hide_parameters` e um `handle_error` que corta a mensagem do banco.
+- O que é de outro usuário responde 404.
+
+### Tutor
+- Modos `free`, `explain`, `steps`, `hint` (nível 1 a 3, só o próximo passo), `similar`, `topic`, `check`. Gabarito e solução oficial só em `explain` e `steps`, e só para questão do catálogo. Conversar não cria tentativa nem conta como estudo.
+- Texto até 4.000 caracteres; até 3 imagens (5 MiB cada) e 1 PDF (30 páginas, 20.000 caracteres). Histórico de 12 mensagens, 100 por conversa, 200 conversas.
+- PDF: extração em até 2 threads por processo, fila de 8 (acima: 503 `busy`), prazo de 10 s, sem conexão do banco presa.
+- A resposta só sai do chat por ato do dono: salvar como nota na matéria ou publicar na Rede (`ai_message_id`, que marca `posts.ai_generated`).
+
+### Geração de material
+- Tipos `summary`, `flashcards` (até 40), `mindmap` (profundidade 4, 60 nós), `exercises` (20), `simulado` (30), `guide`, `exam_review`. Fontes: até 3 materiais, texto de 6.000 caracteres, gravação pronta (transcrição até 60.000 caracteres) ou só o assunto.
+- Trabalho no worker; saída validada por esquema; um reparo barato; rascunho editável, vence em 30 dias. Salvar vale uma vez.
+- Material gerado **nunca** vira linha de `questions` e nunca entra em estatística, revisão ou sequência.
+
+### Gravação de aula
+- `created → queued → transcribing → summarizing → ready | failed`. Exige aceite da gravação além do de IA. Até 5 em aberto, 200 notas de 500 caracteres.
+- Áudio enviado uma vez: até 120 min e 40 MiB, tipo pela assinatura (m4a, webm, ogg, wav, mp3). Só o dono lê (fora de `_READ_GRANTS`).
+- Antes de transcrever, a duração é medida pelos pacotes: desconhecida → `duration_unknown` (cota devolvida); acima de `declarado × 1,1 + 1 min` ou de 121 min → `duration_mismatch` (cobra os declarados).
+- Trechos com baixa confiança são marcados com `[?]`; o resumo cita `refs` e itens só apoiados neles saem com `needs_review`. Resumo até 120.000 caracteres de transcrição (`truncated`).
+- Retenção 7, 30 (padrão) ou 90 dias a partir do envio; o worker apaga áudio, trechos, resumo e linha. Cadastro sem áudio vence em 7 dias. O que foi salvo fica.
+- Salvar vale uma vez por (gravação, matéria).
+
+### Trabalhos
+`jobs` no Postgres, `FOR UPDATE SKIP LOCKED`, 3 tentativas com espera de 30 s × 2ⁿ, batimento de 60 s, posse reconferida antes do commit, `running` há mais de 15 min volta à fila. Handlers são idempotentes. Manutenção a cada 5 min.
+
+### Exclusão
+Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trechos e bytes. Materiais salvos e posts ficam; `ai_usage` fica (só números). **A rota de exclusão de conta, quando existir, tem de chamar `delete_all_ai_data` antes da cascata**, ou os bytes ficam no storage.
+
+## Limites conhecidos
+
+### Segurança, custo e conteúdo
+- Rate limit por IP em memória (ADR 0001). Injeção de prompt só **mitigada**. Não há moderação da saída.
+- Cotas são provisórias e o custo não é cobrado. Provocar timeouts gera gasto não contabilizado.
+- Menor usa a IA e pode gravar aula; consentimento dos responsáveis e de quem tem a voz gravada continua pendente.
+- O FastAPI lê o corpo multipart **antes** de autenticar: um pedido sem token válido ainda ocupa banda e disco temporário até o teto da rota.
+- Um só usuário pode ocupar as 8 vagas de extração de PDF e causar 503 nos anexos dos outros.
+- Envio concorrente pode passar um pouco das 100 mensagens por conversa. Sem deduplicação por conteúdo.
+- `DELETE /ai/data` devolve a reserva de um chat em andamento, o que permite exceder a cota em paralelo (limitado pelo rate limit).
+- Aceitar os termos de novo por uma tela desatualizada: o botão de histórico usa `PUT /ai/consent` com `accept=true` e reativa um aceite revogado em outro aparelho.
+- Gerações **salvas nunca expiram** (o texto colado é limpo, o resultado fica).
+
+### Desempenho e operação
+- **Um worker, sequencial:** uma transcrição longa segura as gerações de todos. Prazos: transcrição 600 s + 2× a duração (cerca de 4 h no pior caso); geração e resumo 240 s **por chamada** (com o reparo, cerca de 8 min). Passado o prazo, a thread do Whisper só para no próximo trecho.
+- Whisper em CPU é lento (não medido). O modelo carrega (e baixa) no primeiro áudio, dentro do prazo da transcrição; não há pré-carga.
+- Memória: o upload e o worker carregam o arquivo inteiro na RAM, e o modelo decodifica o áudio inteiro. A duração por pacotes pode ficar abaixo da decodificada. Não há processo isolado nem limite de memória.
+- PDF: o prazo de 10 s só é conferido entre páginas, então o total é o prazo mais uma página.
+- Erro do transcritor nas 3 tentativas devolve a cota: um arquivo que quebre o transcritor tarde gasta CPU sem cobrar.
+- A espera por vaga no limite de chamadas simultâneas não tem prazo.
+- Orçamento de tokens da geração menor que os tetos do esquema: pedido grande pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês).
+- Bytes órfãos se o storage falhar depois do commit (sem varredura). S3 continua pendente.
+- Um trabalho na fila há mais de 15 min (worker parado) deixa de contar na cota até rodar. Linhas de `jobs` não são apagadas.
+- Gravação cujo resumo falha com `output_too_long` mantém transcrição legível, mas não dá para salvá-la nem usá-la como fonte (`save` exige `ready`).
+
+### App
+- Sem chave de idempotência nos POSTs. Após falha de rede incerta o app relê o servidor antes de reenviar; a janela de 130 s do Tutor é **heurística**, e uma geração idêntica recente pode ser confundida com a nova.
+- Sem nova tentativa automática de rede além do que está acima; o reenvio é manual.
+- O acompanhamento (polling) para ao sair da tela, mas **não** ao ir para segundo plano (não há `focusManager` ligado ao `AppState`).
+- Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
+- Envio de áudio lento (acima de ~15 min, a validade do token) recebe 401 no fim e falha sempre: o app só renova depois do 401, e reenvia tudo uma vez.
+- **Risco no nativo:** o `fetch` do Expo (SDK 58) recusa parte de `FormData` no formato `{uri, name, type}`, usado por `lib/upload.ts` (biblioteca, anexos do Tutor, Rede e Comunidades). Visto na leitura do código do Expo, não em aparelho; só a web foi verificada. O áudio usa `XMLHttpRequest` e não passa por esse caminho.
+- Copiar para a biblioteca um post marcado como IA **perde o selo** (`ai_generated=false` na cópia).
+- Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20.
+- Câmera, microfone e `expo-file-system` exigem **novo development build**.
+
+## O que não foi verificado
+- Nenhuma chamada com chave real da Anthropic: qualidade, tempos, tamanhos de saída e se os modelos configurados (em especial `claude-haiku-5-5`) aceitam `effort`. Modelos que o recusam não podem ser usados em `AI_MODEL_*`.
+- `faster-whisper`/PyAV não foram instalados: carga do modelo, decodificação, medida de duração e tempos.
+- Nada em aparelho real; no navegador, a validação desta fase foi por Jest e `tsc`.
