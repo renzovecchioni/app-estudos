@@ -139,7 +139,7 @@ export default function GenerationScreen() {
         </Text>
         <Text accessibilityRole="alert">{failureText(g.error_code, g.kind)}</Text>
         {g.error_code === "consent_required" ? (
-          <Button label="Ir aos termos da IA" onPress={gate} />
+          <Button label="Ir aos termos da IA" onPress={() => gate()} />
         ) : request ? (
           <>
             <Text variant="caption">Tentar de novo reenvia o mesmo pedido, sem perder o que você escolheu.</Text>

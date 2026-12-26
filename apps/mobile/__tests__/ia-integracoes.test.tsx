@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, waitFor } from "@testing-library/react-native";
-import { Slot } from "expo-router";
+import { act, fireEvent, waitFor } from "@testing-library/react-native";
+import { Slot, router } from "expo-router";
 import { renderRouter, screen } from "expo-router/testing-library";
 
 import { ApiError, api } from "@/api/client";
+import { useSession } from "@/api/session";
 import type { AuthorOut, MessageOut, PostOut, QuestionView } from "@/api/types";
 import * as TabsLayout from "@/app/(tabs)/_layout";
 import SubjectDashboardScreen from "@/app/(tabs)/aprender/[subjectId]/index";
@@ -12,6 +13,7 @@ import * as ComunidadesLayout from "@/app/(tabs)/comunidades/_layout";
 import * as RedeLayout from "@/app/(tabs)/rede/_layout";
 import * as VoceLayout from "@/app/(tabs)/voce/_layout";
 import * as IaLayout from "@/app/(tabs)/ia/_layout";
+import GenerationScreen from "@/app/(tabs)/ia/criar/[id]";
 import CreateScreen from "@/app/(tabs)/ia/criar/index";
 import IaScreen from "@/app/(tabs)/ia/index";
 import TutorChatScreen from "@/app/(tabs)/ia/tutor/[id]";
@@ -19,10 +21,13 @@ import TutorListScreen from "@/app/(tabs)/ia/tutor/index";
 import SessaoScreen from "@/app/sessao";
 import { MaterialsSection } from "@/features/aprender/MaterialsSection";
 import { MessageMenu } from "@/features/comunidades/MessageMenu";
+import { stashAsk, takeAsk } from "@/features/ia/tutorAsk";
 import { PostCard } from "@/features/rede/PostCard";
+import { Button } from "@/ui/Button";
 import { ThemeProvider } from "@/ui/theme";
 
-import { consent, conversation, me, usage } from "./helpers/ai";
+import { consent, conversation, generation, me, usage } from "./helpers/ai";
+import { renderScreen } from "./helpers/render";
 
 // A árvore REAL do roteador, como em `navegacao-entre-abas`: o que estes testes guardam (a aba IA presa na
 // tela aberta por outra aba, Voltar que não chega ao hub, o aceite que perde a questão) só existe no estado
@@ -32,7 +37,7 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: async () => {},
   deleteItemAsync: async () => {},
 }));
-jest.mock("@/lib/reminders", () => ({ remindersSupported: false, syncReminder: jest.fn() }));
+jest.mock("@/lib/reminders", () => ({ remindersSupported: false, syncReminder: jest.fn(), cancelReminder: jest.fn(async () => {}) }));
 jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
 
 const apiMock = api as jest.Mock;
@@ -70,6 +75,7 @@ const postQuestion: QuestionView = {
 let client: QueryClient;
 let accepted: boolean;
 let materials: unknown[];
+let questionFails: boolean;
 let flashcards: unknown[];
 
 const convBodies = () =>
@@ -79,6 +85,8 @@ beforeEach(() => {
   accepted = true;
   materials = [];
   flashcards = [];
+  questionFails = false;
+  takeAsk(); // o pedido pendente e memoria do modulo
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   apiMock.mockReset().mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
     const method = init?.method ?? "GET";
@@ -95,6 +103,7 @@ beforeEach(() => {
     if (path.startsWith("/materials")) return materials;
     if (path.startsWith("/flashcards")) return flashcards;
     if (path.startsWith("/questions/") && !path.endsWith("/solution")) {
+      if (questionFails) throw new ApiError(404, "Questão não encontrada");
       return { id: "q1", topic_id: "t1", statement: "Qual é P(A|B)?", choices: ["0,3", "0,48"], source: "teste", license: null };
     }
     if (path === "/attempts") {
@@ -112,6 +121,9 @@ beforeEach(() => {
     if (path.startsWith("/ai/conversations")) {
       if (!accepted) throw new ApiError(403, "x", false, { code: "consent_required" });
       return { items: [], next_cursor: null };
+    }
+    if (path === "/ai/generations/g1") {
+      return { ...generation({ id: "g1", status: "failed", error_code: "consent_required" }), result: null };
     }
     if (path.startsWith("/ai/generations")) return { items: [], next_cursor: null };
     throw new ApiError(500, `rota inesperada ${method} ${path}`);
@@ -137,6 +149,7 @@ const routes = {
   "(tabs)/ia/_layout": IaLayout,
   "(tabs)/ia/index": IaScreen,
   "(tabs)/ia/criar/index": CreateScreen,
+  "(tabs)/ia/criar/[id]": GenerationScreen,
   "(tabs)/ia/tutor/index": TutorListScreen,
   "(tabs)/ia/tutor/[id]": TutorChatScreen,
   "(tabs)/aprender/_layout": AprenderLayout,
@@ -335,5 +348,72 @@ describe("navegação entre abas", () => {
     expect(iaStack()).toEqual(["index", "tutor/index"]);
     await press("Voltar");
     await at("/ia");
+  });
+});
+
+describe("pedido pendente e falhas", () => {
+  /** Recusa por falta de aceite: a pergunta fica esperando no hub. */
+  const askWithoutConsent = async () => {
+    accepted = false;
+    await open("/comunidades/menu");
+    await fireEvent.press(await screen.findByRole("button", { name: "Perguntar ao Tutor" }));
+    await at("/ia");
+    await screen.findByText("Antes de usar a IA");
+  };
+  /** Aceita no hub e espera os cartões abrirem: daqui em diante o hub já teria seguido, se fosse seguir. */
+  const acceptAndStayOnHub = async () => {
+    await press("Aceitar e continuar");
+    await screen.findByTestId("hub-card-tutor");
+    await waitFor(() => expect(screen.queryByText("Antes de usar a IA")).toBeNull());
+    await at("/ia");
+    expect(iaStack()).toEqual(["index"]);
+  };
+
+  test("o botão dos termos numa geração falha não arma pergunta: depois do aceite fica no hub", async () => {
+    accepted = false;
+    await open("/ia/criar/g1");
+    // O aparelho entrega o evento do toque ao `onPress`.
+    await fireEvent.press(await screen.findByRole("button", { name: "Ir aos termos da IA" }), { nativeEvent: {} });
+    await at("/ia");
+    await screen.findByText("Antes de usar a IA");
+    await acceptAndStayOnHub();
+  });
+
+  test("sair da tela de consentimento sem aceitar descarta a pergunta", async () => {
+    await askWithoutConsent();
+    await act(async () => router.navigate("/aprender"));
+    await at("/aprender");
+    await act(async () => router.navigate("/ia"));
+    await at("/ia");
+    await acceptAndStayOnHub();
+  });
+
+  test("sair da conta descarta a pergunta pendente", async () => {
+    function SignOut() {
+      const { signOut } = useSession();
+      return <Button label="Sair" onPress={() => void signOut()} />;
+    }
+    await renderScreen(<SignOut />);
+    stashAsk({ text: "texto de um post só para seguidores" });
+    await press("Sair");
+    await act(async () => {});
+    expect(takeAsk()).toBeNull();
+  });
+
+  test("questão que não carrega mostra o erro, permite repetir e não deixa conversar", async () => {
+    questionFails = true;
+    await open("/ia/tutor?question_id=q1");
+    expect(await screen.findByText("Não foi possível carregar a questão.")).toBeTruthy();
+    expect(screen.queryByText("Carregando a questão…")).toBeNull();
+    expect(screen.queryByText(/O Tutor conhece esta questão/)).toBeNull();
+    const talk = screen.getByRole("button", { name: "Conversar sobre esta questão" });
+    expect(talk).toBeDisabled();
+    await fireEvent.press(talk);
+    expect(convBodies()).toEqual([]);
+
+    questionFails = false;
+    await press("Tentar de novo");
+    expect(await screen.findByText("Qual é P(A|B)?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Conversar sobre esta questão" })).not.toBeDisabled();
   });
 });

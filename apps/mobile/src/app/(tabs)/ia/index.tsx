@@ -1,6 +1,6 @@
 import { Lock } from "lucide-react-native";
-import { useRouter } from "expo-router";
-import { useEffect } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { aiErrorMessage, useAiUsage, useConsent } from "@/api/ai";
@@ -8,7 +8,7 @@ import { useMe } from "@/api/productivity";
 import { ConsentCard } from "@/features/ia/ConsentCard";
 import { HUB_CARDS, type HubCard } from "@/features/ia/hubCards";
 import { askTutorHref } from "@/features/ia/routes";
-import { takeAsk } from "@/features/ia/tutorAsk";
+import { clearAsk, takeAsk } from "@/features/ia/tutorAsk";
 import { isProviderUnavailable, ProviderBanner } from "@/features/ia/ProviderBanner";
 import { UsageMeter } from "@/features/ia/UsageMeter";
 import { useRefetchOnFocus } from "@/lib/useRefetchOnFocus";
@@ -37,6 +37,17 @@ export default function IaScreen() {
     const ask = takeAsk();
     if (ask) router.push(askTutorHref(ask));
   }, [accepted, settled, router]);
+  // Sair daqui sem aceitar é desistir: a pergunta não pode disparar num aceite posterior qualquer.
+  const acceptedRef = useRef(accepted);
+  acceptedRef.current = accepted;
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        if (!acceptedRef.current) clearAsk();
+      },
+      [],
+    ),
+  );
 
   const timezone = me.data?.timezone;
   const unavailable = isProviderUnavailable(usage.data, usage.error);

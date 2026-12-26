@@ -43,6 +43,11 @@ export function stashAsk(ask: TutorAsk): void {
   pending = { ask, at: Date.now() };
 }
 
+/** Descarta o pedido: saiu da conta, ou saiu da tela de consentimento sem aceitar. */
+export function clearAsk(): void {
+  pending = null;
+}
+
 /** Lê e consome o pedido que esperava o aceite; vencido ou ausente devolve `null`. */
 export function takeAsk(): TutorAsk | null {
   const current = pending;

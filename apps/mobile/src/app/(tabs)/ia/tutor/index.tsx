@@ -5,6 +5,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-
 
 import { aiErrorMessage, flattenConversations, useConversations, useCreateConversation } from "@/api/ai";
 import { ApiError } from "@/api/client";
+import { useQuestion } from "@/api/hooks";
 import { useSubjectCards } from "@/api/learn";
 import { useMe } from "@/api/productivity";
 import { hubHref, tutorChatHref } from "@/features/ia/routes";
@@ -44,6 +45,9 @@ export default function TutorListScreen() {
     () => readAsk({ question_id: askQuestion, subject_id: askSubject, text: askText }),
     [askQuestion, askSubject, askText],
   );
+  // Só a questão do catálogo é lida; sem ela carregada não se abre conversa sobre o que não se vê.
+  const question = useQuestion(ask && !ask.text ? (ask.questionId ?? "") : "");
+  const questionMissing = !!ask && !ask.text && !question.data;
   // A matéria vale para a conversa toda e é escolhida aqui: a API não a muda depois de criada.
   const [subjectId, setSubjectId] = useState<string | null>(ask?.subjectId ?? null);
   useRefetchOnFocus(query.refetch);
@@ -157,8 +161,8 @@ export default function TutorListScreen() {
           </View>
         </View>
       ) : null}
-      {ask ? <TutorAskCard ask={ask} /> : null}
-      <Button label={ask ? "Conversar sobre esta questão" : "Nova conversa"} disabled={create.isPending} onPress={open} />
+      {ask ? <TutorAskCard ask={ask} question={question} /> : null}
+      <Button label={ask ? "Conversar sobre esta questão" : "Nova conversa"} disabled={create.isPending || questionMissing} onPress={open} />
       <ErrorText>{createError && createError.code !== "consent_required" ? createError.text : null}</ErrorText>
       <View style={styles.body}>{body}</View>
     </Screen>

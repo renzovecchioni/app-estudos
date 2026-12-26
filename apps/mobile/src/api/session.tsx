@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
+import { clearAsk } from "@/features/ia/tutorAsk";
 import { clearActive } from "@/lib/activeSession";
 import { discardOldLessonAudio } from "@/lib/lessonAudio";
 import { clearPending } from "@/lib/pendingSessions";
@@ -14,9 +15,10 @@ type Session = { status: Status; signIn: (t: Tokens) => Promise<void>; signOut: 
 
 const SessionContext = createContext<Session | null>(null);
 
-/** Sessão de estudo, fila pendente, lembrete e áudio de aula são da conta que os criou: nunca podem ir para outra. */
+/** Sessão de estudo, fila pendente, lembrete, áudio de aula e a pergunta à espera do Tutor são da conta que os criou: nunca podem ir para outra. */
 const forgetStudyState = () => {
   discardOldLessonAudio();
+  clearAsk();
   return Promise.all([clearActive(), clearPending(), cancelReminder().catch(() => {})]);
 };
 
