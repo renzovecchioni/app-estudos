@@ -9,8 +9,7 @@ export type HubCard = {
   description: string;
   /**
    * Rota que o cartão abre. `null` = a tela ainda não existe: o cartão fica desabilitado, com o motivo à
-   * vista, em vez de virar um botão que não leva a lugar nenhum. Cada tarefa que criar a rota troca o
-   * `null` pelo href (Tutor `/ia/tutor`, Criar materiais `/ia/criar`, Gravar aula `/ia/gravar`).
+   * vista, em vez de virar um botão que não leva a lugar nenhum. Hoje os três cartões têm rota.
    */
   href: Href | null;
   Icon: LucideIcon;
@@ -38,7 +37,7 @@ export const HUB_CARDS: HubCard[] = [
     key: "gravar",
     title: "Gravar aula",
     description: "Grave a aula, receba a transcrição e um resumo para conferir.",
-    href: null,
+    href: "/ia/gravar",
     Icon: Mic,
     color: "pink",
   },

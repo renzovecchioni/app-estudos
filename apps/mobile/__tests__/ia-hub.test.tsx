@@ -49,6 +49,18 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => jest.restoreAllMocks());
+
+/**
+ * Os três cartões têm rota hoje. O ramo "fechado" (`href: null`) continua no hub para um cartão futuro, e
+ * é provado fechando um cartão de verdade só durante o teste.
+ */
+const closeCard = (key: string) => {
+  const card = HUB_CARDS.find((c) => c.key === key)!;
+  jest.replaceProperty(card, "href", null);
+  return card;
+};
+
 const calls = (path: string, method: string) =>
   apiMock.mock.calls.filter(([p, i]) => p === path && (i?.method ?? "GET") === method);
 
@@ -82,20 +94,28 @@ test("o hub mostra três cartões e nenhum é botão morto", async () => {
   expect(screen.getByText("Gravar aula")).toBeTruthy();
   expect(HUB_CARDS.map((c) => c.title)).toEqual(["Tutor IA", "Criar materiais", "Gravar aula"]);
 
+  // Nenhum cartão fechado: cada um é botão habilitado e leva a uma rota que existe de verdade.
   for (const card of HUB_CARDS) {
-    if (card.href === null) {
-      // Rota ainda não existe: o cartão não é botão e diz por quê, na tela.
-      expect(cardButton(card.title)).toBeNull();
-      expect(screen.getByTestId(`hub-card-${card.key}`).props.accessibilityState).toEqual({ disabled: true });
-      expect(reasonOf(card.key).getByText("Em breve nesta fase")).toBeTruthy();
-    } else {
-      // Cartão ativo: leva a uma rota que existe de verdade.
-      expect(typeof card.href).toBe("string");
-      expect(routeExists(card.href as string)).toBe(true);
-      await fireEvent.press(screen.getByRole("button", { name: new RegExp(card.title) }));
-      expect(router.push).toHaveBeenCalledWith(card.href);
-    }
+    expect(typeof card.href).toBe("string");
+    expect(routeExists(card.href as string)).toBe(true);
+    const open = screen.getByRole("button", { name: new RegExp(card.title) });
+    expect(open.props.accessibilityState?.disabled).toBeFalsy();
+    expect(reasonOf(card.key).queryByText("Em breve nesta fase")).toBeNull();
+    await fireEvent.press(open);
+    expect(router.push).toHaveBeenLastCalledWith(card.href);
   }
+  expect(router.push).toHaveBeenCalledTimes(3);
+});
+
+test.each(HUB_CARDS.map((c) => c.key))("cartão sem rota (%s) não é botão e diz por quê, na tela", async (key) => {
+  const card = closeCard(key);
+  await renderScreen(<IaScreen />);
+  await screen.findByText(card.title);
+  expect(cardButton(card.title)).toBeNull();
+  expect(screen.getByTestId(`hub-card-${key}`).props.accessibilityState).toEqual({ disabled: true });
+  expect(reasonOf(key).getByText("Em breve nesta fase")).toBeTruthy();
+  // Os outros dois seguem abertos.
+  for (const other of HUB_CARDS.filter((c) => c.key !== key)) expect(cardButton(other.title)).toBeTruthy();
 });
 
 test("os atalhos do hub levam a telas que existem", async () => {
@@ -246,7 +266,17 @@ test("Criar materiais é um botão habilitado que leva ao formulário", async ()
   expect(router.push).toHaveBeenCalledWith("/ia/criar");
 });
 
+test("Gravar aula é um botão habilitado que leva ao preparo da gravação", async () => {
+  const gravar = HUB_CARDS.find((c) => c.key === "gravar")!;
+  expect(gravar.href).toBe("/ia/gravar");
+  expect(routeExists("/ia/gravar")).toBe(true);
+  await renderScreen(<IaScreen />);
+  await fireEvent.press(await screen.findByRole("button", { name: /Gravar aula/ }));
+  expect(router.push).toHaveBeenCalledWith("/ia/gravar");
+});
+
 test("o cartão fechado diz o motivo no rótulo de acessibilidade", async () => {
+  closeCard("gravar");
   await renderScreen(<IaScreen />);
   await screen.findByText("Gravar aula");
   const closed = screen.getByTestId("hub-card-gravar");
@@ -259,6 +289,8 @@ describe.each([
   ["escuro", darkColors],
 ] as const)("cartões fechados no tema %s", (name, colors) => {
   test("os fechados não usam opacidade e todos os textos têm pelo menos 4,5:1 sobre o pastel", async () => {
+    closeCard("gravar"); // um fechado e dois abertos: os dois ramos na mesma tela
+    expect(HUB_CARDS.filter((c) => c.href === null)).toHaveLength(1);
     await renderScreen(<IaScreen />, { scheme: name === "claro" ? "light" : "dark" });
     await screen.findByText("Tutor IA");
     for (const card of HUB_CARDS) {

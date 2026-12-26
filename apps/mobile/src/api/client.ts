@@ -95,18 +95,19 @@ export async function renewAccessToken(used: string): Promise<string | null> {
   return getAccessToken();
 }
 
+/** Erro da API a partir do corpo já lido (`undefined` se vazio ou não-JSON) e do `Retry-After`. */
+function makeError(status: number, data: unknown, retryAfter: string | null | undefined): ApiError {
+  const body = (data as { detail?: unknown } | null | undefined)?.detail;
+  const message = typeof body === "string" ? body : `Erro ${status}`;
+  const detail = body !== null && typeof body === "object" ? body : undefined;
+  const seconds = Number(retryAfter);
+  return new ApiError(status, message, false, detail, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
+}
+
 async function errorFrom(res: Response): Promise<ApiError> {
-  let message = `Erro ${res.status}`;
-  let detail: unknown;
-  try {
-    const data = await res.json();
-    if (typeof data?.detail === "string") message = data.detail;
-    else if (data?.detail !== null && typeof data?.detail === "object") detail = data.detail;
-  } catch {
-    // corpo vazio ou não-JSON: mantém a mensagem genérica
-  }
-  const seconds = Number(res.headers?.get?.("Retry-After"));
-  return new ApiError(res.status, message, false, detail, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
+  // corpo vazio ou não-JSON: mantém a mensagem genérica
+  const data = await res.json().catch(() => undefined);
+  return makeError(res.status, data, res.headers?.get?.("Retry-After"));
 }
 
 export async function api<T>(path: string, init: Init = {}): Promise<T> {
@@ -125,4 +126,54 @@ export async function api<T>(path: string, init: Init = {}): Promise<T> {
 
   if (!res.ok) throw await errorFrom(res);
   return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+type UploadOptions = {
+  /** Fração enviada, de 0 a 1. Em 1 o servidor ainda pode estar guardando o arquivo. */
+  onProgress?: (fraction: number) => void;
+  /** Aborta o envio: a promessa falha com um erro de nome `AbortError` (não é falta de rede). */
+  signal?: AbortSignal;
+};
+
+type RawUpload = { status: number; body: string; retryAfter: string | null };
+
+function sendForm(path: string, form: FormData, access: string | undefined, opts: UploadOptions): Promise<RawUpload> {
+  return new Promise((resolve, reject) => {
+    const aborted = () => reject(Object.assign(new Error("Envio cancelado"), { name: "AbortError" }));
+    if (opts.signal?.aborted) return aborted();
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${baseUrl()}${path}`);
+    if (access) xhr.setRequestHeader("Authorization", `Bearer ${access}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) opts.onProgress?.(Math.min(1, e.loaded / e.total));
+    };
+    xhr.onload = () =>
+      resolve({ status: xhr.status, body: xhr.responseText, retryAfter: xhr.getResponseHeader("Retry-After") });
+    xhr.onerror = xhr.ontimeout = () => reject(new ApiError(0, "Sem conexão com o servidor", true));
+    xhr.onabort = aborted;
+    opts.signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(form);
+  });
+}
+
+/**
+ * `POST` multipart com progresso, para arquivo grande. Usa `XMLHttpRequest` porque o `fetch` não informa
+ * o progresso do envio e, no nativo, o do Expo não aceita a parte `{ uri }` do FormData. Aqui o
+ * arquivo vai direto do disco. Renova o token como `api()`: um 401 depois do envio reenvia uma vez.
+ */
+export async function uploadWithProgress<T>(path: string, form: FormData, opts: UploadOptions = {}): Promise<T> {
+  const sent = (await getAccessToken()) ?? undefined;
+  let res = await sendForm(path, form, sent, opts);
+  if (res.status === 401 && sent) {
+    const renewed = await renewAccessToken(sent);
+    if (renewed && renewed !== sent) res = await sendForm(path, form, renewed, opts);
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(res.body);
+  } catch {
+    // corpo vazio ou de um proxy
+  }
+  if (res.status < 200 || res.status >= 300) throw makeError(res.status, data, res.retryAfter);
+  return data as T;
 }

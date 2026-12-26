@@ -7,3 +7,5 @@ export const tutorChatHref = (id: string): Href => `/ia/tutor/${encodeURICompone
 export const privacyHref = (): Href => "/ia/privacidade";
 export const createHref = (): Href => "/ia/criar";
 export const generationHref = (id: string): Href => `/ia/criar/${encodeURIComponent(id)}`;
+export const recordHref = (): Href => "/ia/gravar";
+export const recordingNowHref = (): Href => "/ia/gravar/gravando";

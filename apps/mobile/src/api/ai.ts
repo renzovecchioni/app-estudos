@@ -8,12 +8,12 @@ import {
 } from "@tanstack/react-query";
 
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
-import { ApiError, api } from "./client";
+import { ApiError, api, uploadWithProgress } from "./client";
 import { forgetRequest, rememberRequest } from "./generationRequests";
 import { readItem, retryTransient } from "./social";
 import type {
@@ -32,6 +32,11 @@ import type {
   GenerationPage,
   GenerationOut,
   GenerationSaved,
+  RecordingDetail,
+  RecordingIn,
+  RecordingNote,
+  RecordingOut,
+  RecordingPage,
   SentTutorMessage,
   TutorMessageIn,
 } from "./types";
@@ -53,6 +58,10 @@ export const aiKeys = {
   generations: ["ai", "generations"] as const,
   /** Uma geração com o resultado. */
   generation: (id: string) => ["ai", "generation", id] as const,
+  /** Gravações de aula (todas as páginas). */
+  recordings: ["ai", "recordings"] as const,
+  /** Uma gravação com as notas e o resumo. */
+  recording: (id: string) => ["ai", "recording", id] as const,
 };
 
 const SETTINGS_KEYS = new Set<unknown>(["usage", "consent", "preferences"]);
@@ -95,6 +104,8 @@ const CODE_TEXT: Record<string, string> = {
   internal_error: GENERIC,
   maybe_created:
     "Não deu para confirmar se o pedido chegou. Ele pode ter sido criado: confira em Seus rascunhos antes de tentar de novo.",
+  maybe_recording:
+    "Não deu para confirmar o cadastro da gravação com o servidor. Nada foi gravado nem cobrado. Confira a conexão e tente de novo.",
   invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 
@@ -138,7 +149,10 @@ function quotaText(detail: Record<string, unknown>, timezone?: string): string {
  */
 export function aiErrorMessage(error: unknown, opts: { timezone?: string } = {}): AiError {
   if (!(error instanceof ApiError)) return { code: "unknown", text: GENERIC };
-  if (asRecord(error.detail)?.code === "maybe_created") return { code: "maybe_created", text: CODE_TEXT.maybe_created };
+  // Falhas de rede com texto próprio: vêm antes do aviso genérico de "sem conexão".
+  const unconfirmed = asRecord(error.detail)?.code;
+  if (unconfirmed === "maybe_created" || unconfirmed === "maybe_recording")
+    return { code: unconfirmed, text: CODE_TEXT[unconfirmed] };
   if (error.network) return { code: "network", text: "Sem conexão com a internet. Verifique e tente de novo." };
   const detail = asRecord(error.detail);
   const code = typeof detail?.code === "string" ? detail.code : null;
@@ -493,6 +507,142 @@ export function useDeleteGeneration() {
     onSuccess: (_void, id) => {
       queryClient.removeQueries({ queryKey: aiKeys.generation(id) });
       void queryClient.invalidateQueries({ queryKey: aiKeys.generations });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+    },
+  });
+}
+
+// --- Gravar aula -------------------------------------------------------------------------------
+
+/**
+ * Procura a gravação que um cadastro sem resposta pode ter criado: vazia (`created`), mesma matéria,
+ * retenção e título, criada depois do toque. Falha de leitura conta como "não achei".
+ */
+async function findRecording(req: RecordingIn, since: number, attempts: number): Promise<RecordingOut | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, VERIFY_WAIT_MS));
+    try {
+      const page = await api<RecordingPage>("/recordings");
+      const found = page.items.find(
+        (r) =>
+          r.status === "created" &&
+          r.subject_id === req.subject_id &&
+          r.retention_days === (req.retention_days ?? 30) &&
+          (!req.title || r.title === req.title) &&
+          Date.parse(r.created_at) >= since - CLOCK_SKEW_MS,
+      );
+      if (found) return found;
+    } catch {
+      // sem conferir: segue para a próxima leitura
+    }
+  }
+  return null;
+}
+
+/**
+ * Cadastra a gravação ANTES de gravar: é aqui que o servidor diz se há transcrição (503) e registra a
+ * autorização. Não cobra minutos, mas cada cadastro ocupa uma das 5 vagas em aberto: depois de um erro
+ * incerto confere a lista, e a tentativa seguinte confere outra vez antes de cadastrar de novo.
+ */
+export function useCreateRecording() {
+  const queryClient = useQueryClient();
+  /** Hora do primeiro cadastro sem confirmação. */
+  const unconfirmedSince = useRef<number | null>(null);
+  return useMutation({
+    mutationFn: async (request: RecordingIn): Promise<{ id: string }> => {
+      const since = unconfirmedSince.current ?? Date.now();
+      if (unconfirmedSince.current !== null) {
+        const earlier = await findRecording(request, since, 1);
+        if (earlier) return earlier;
+      }
+      try {
+        return await api<RecordingDetail>("/recordings", { method: "POST", body: request });
+      } catch (error) {
+        if (!isUncertain(error)) throw error;
+        const found = await findRecording(request, since, 2);
+        if (found) return found;
+        unconfirmedSince.current = since;
+        throw new ApiError(0, "Não deu para confirmar o cadastro", true, { code: "maybe_recording" });
+      }
+    },
+    onSuccess: () => {
+      unconfirmedSince.current = null;
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
+    },
+  });
+}
+
+/** Troca as notas da aula. Só antes do áudio: depois do envio o servidor responde 409. */
+export const useSaveNotes = () =>
+  useMutation({
+    mutationFn: ({ recordingId, notes }: { recordingId: string; notes: RecordingNote[] }) =>
+      api<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
+  });
+
+/** O servidor já tem o áudio desta gravação? Falha de leitura conta como "não sei" (falso). */
+async function audioArrived(id: string, attempts: number): Promise<RecordingDetail | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, VERIFY_WAIT_MS));
+    try {
+      const row = await api<RecordingDetail>(`/recordings/${enc(id)}`);
+      if (row.status !== "created") return row;
+    } catch {
+      // sem conferir: segue para a próxima leitura
+    }
+  }
+  return null;
+}
+
+type UploadAudioVars = {
+  recordingId: string;
+  /** Campo `file` já preenchido (`toFormData`); a duração entra aqui. */
+  form: FormData;
+  durationMs: number;
+  onProgress?: (fraction: number) => void;
+  signal?: AbortSignal;
+};
+
+/**
+ * Envia o áudio, uma vez só por gravação. O servidor guarda o arquivo, reserva os minutos e enfileira a
+ * transcrição na mesma transação, e um segundo envio dá 409: repetir nunca cobra em dobro. Por isso,
+ * depois de um erro incerto ou de um 409, basta conferir se a gravação saiu de `created`.
+ */
+export function useUploadAudio() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ recordingId, form, durationMs, onProgress, signal }: UploadAudioVars) => {
+      form.append("duration_ms", String(durationMs));
+      try {
+        return await uploadWithProgress<RecordingDetail>(`/recordings/${enc(recordingId)}/audio`, form, { onProgress, signal });
+      } catch (error) {
+        const conflict = error instanceof ApiError && error.status === 409;
+        const arrived = conflict || isUncertain(error) ? await audioArrived(recordingId, conflict ? 1 : 2) : null;
+        if (arrived) return arrived;
+        throw error;
+      }
+    },
+    onSuccess: (_row, { recordingId }) => {
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recording(recordingId) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
+    },
+  });
+}
+
+/** Apaga a gravação em qualquer estado, com áudio e transcrição. A que já não existe (404) conta como apagada. */
+export function useDeleteRecording() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      try {
+        await api<void>(`/recordings/${enc(id)}`, { method: "DELETE" });
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 404)) throw error;
+      }
+    },
+    onSuccess: (_void, id) => {
+      queryClient.removeQueries({ queryKey: aiKeys.recording(id) });
+      void queryClient.invalidateQueries({ queryKey: aiKeys.recordings });
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
     },
   });

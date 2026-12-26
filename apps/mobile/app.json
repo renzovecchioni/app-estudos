@@ -40,7 +40,15 @@
         {
           "photosPermission": "O app usa suas fotos só para você anexar imagens à biblioteca de uma matéria ou a uma pergunta ao Tutor IA.",
           "cameraPermission": "O app usa a câmera só quando você pede para fotografar uma questão ou a sua resolução e enviá-la ao Tutor IA.",
-          "microphonePermission": false
+          "microphonePermission": "O app usa o microfone só enquanto você grava uma aula, para transcrevê-la e resumi-la."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "O app usa o microfone só enquanto você grava uma aula, para transcrevê-la e resumi-la.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
         }
       ]
     ],

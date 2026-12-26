@@ -7,8 +7,8 @@ import { HUB_CARDS } from "@/features/ia/hubCards";
 import { consent, me, usage } from "./helpers/ai";
 import { renderScreen, router } from "./helpers/render";
 
-// O Tutor já tem rota real (`/ia/tutor`): o hub usa o `HUB_CARDS` verdadeiro. Criar materiais também
-// (`/ia/criar`). Gravar aula segue sem rota (Task 19) e continua fechado; este arquivo prova o ramo "cartão aberto".
+// Os três cartões têm rota real: este arquivo prova o ramo "cartão aberto" com o `HUB_CARDS` verdadeiro, e
+// o convívio com um cartão fechado tirando a rota de "Gravar aula" só durante o teste.
 jest.mock("expo-router", () => ({
   useRouter: () => require("./helpers/render").router,
   useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
@@ -46,7 +46,22 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => jest.restoreAllMocks());
+
+test("Gravar aula abre a rota real do preparo", async () => {
+  const gravar = HUB_CARDS.find((c) => c.key === "gravar")!;
+  expect(gravar.href).toBe("/ia/gravar");
+  expect(routeExists(gravar.href as string)).toBe(true);
+  await renderScreen(<IaScreen />);
+  const open = await screen.findByRole("button", { name: /Gravar aula/ });
+  expect(open.props.accessibilityState?.disabled).toBeFalsy();
+  await fireEvent.press(open);
+  expect(router.push).toHaveBeenCalledTimes(1);
+  expect(router.push).toHaveBeenCalledWith("/ia/gravar");
+});
+
 test("cartão com href é botão habilitado que abre uma rota existente; os sem href seguem fechados", async () => {
+  jest.replaceProperty(HUB_CARDS.find((c) => c.key === "gravar")!, "href", null);
   const tutor = HUB_CARDS.find((c) => c.key === "tutor")!;
   expect(typeof tutor.href).toBe("string");
   expect(routeExists(tutor.href as string)).toBe(true);

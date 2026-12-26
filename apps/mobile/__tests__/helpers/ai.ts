@@ -1,4 +1,4 @@
-import type { AiConsent, AiPreferences, AiUsage, ConversationOut, GenerationKind, GenerationOut, Me, TutorMessageOut } from "@/api/types";
+import type { AiConsent, AiPreferences, AiUsage, ConversationOut, GenerationKind, GenerationOut, Me, RecordingDetail, TutorMessageOut } from "@/api/types";
 
 const day = "2026-12-26T03:00:00Z"; // meia-noite em São Paulo
 const month = "2027-01-01T03:00:00Z";
@@ -138,3 +138,21 @@ export const RESULTS: Record<GenerationKind, unknown> = {
     ],
   },
 };
+
+// --- Gravar aula -----------------------------------------------------------------------------
+
+export const recording = (over: Partial<RecordingDetail> = {}): RecordingDetail => ({
+  id: "r1",
+  subject_id: "s1",
+  title: "Aula de 26/12/2026",
+  status: "created",
+  duration_ms: null,
+  retention_days: 30,
+  delete_after: null,
+  error_code: null,
+  retryable: false,
+  created_at: "2026-12-26T10:00:00Z",
+  notes: [],
+  output: null,
+  ...over,
+});
