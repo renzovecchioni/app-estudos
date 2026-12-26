@@ -576,3 +576,208 @@ export type MessageOut = ReactionsOut & {
 };
 /** Da mais nova à mais antiga. */
 export type MessagePage = { items: MessageOut[]; next_cursor: string | null };
+
+// --- IA (Fase 6) -------------------------------------------------------------------------------
+// Espelham `apps/api/src/estudos/modules/ai/schemas.py`. Todo texto de IA e do usuário é texto puro.
+
+export type AiMeter = { used: number; limit: number; resets_at: string };
+export type AiUsage = {
+  provider: string;
+  /** Provedor `echo`: a saída não vem de uma IA real. */
+  is_test: boolean;
+  /** Falso sem chave: as rotas que chamam o modelo respondem 503. */
+  available: boolean;
+  daily_chat: AiMeter;
+  daily_generations: AiMeter;
+  monthly_tokens: AiMeter;
+  monthly_recording_minutes: AiMeter;
+};
+/** Qual cota o 429 `quota_exceeded` esgotou. */
+export type AiQuotaKey = "daily_chat" | "daily_generations" | "monthly_tokens" | "monthly_recording_minutes";
+
+export type AiConsent = {
+  /** Consentimento ativo (existe e não foi revogado). */
+  accepted: boolean;
+  terms_version: string | null;
+  accepted_at: string | null;
+  revoked_at: string | null;
+  /** Sempre falso se `can_use_history` for falso. */
+  use_history: boolean;
+  /** Só adulto com data de nascimento informada (menor restrito nunca liga o histórico). */
+  can_use_history: boolean;
+  text_version: string;
+  text: string;
+};
+export type AiConsentIn = { accept: true; use_history: boolean };
+
+export type LearningStyle = "concise" | "deep" | "proofs" | "examples" | "visual" | "commented";
+export type EducationLevel = "fundamental" | "medio" | "superior";
+export type AiPreferences = {
+  styles: LearningStyle[];
+  education_level: EducationLevel | null;
+  notes: string | null;
+};
+/** PUT descreve o conjunto inteiro: campo ausente volta ao padrão. */
+export type AiPreferencesIn = AiPreferences;
+
+// Tutor
+export type TutorMode = "free" | "explain" | "steps" | "hint" | "similar" | "topic" | "check";
+export type ConversationIn = { subject_id?: string | null; question_id?: string | null };
+export type ConversationOut = {
+  id: string;
+  subject_id: string | null;
+  question_id: string | null;
+  title: string;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+};
+export type ConversationPage = { items: ConversationOut[]; next_cursor: string | null };
+/** `hint_level` vale somente, e sempre, no modo `hint`. Sem texto, só com anexo. */
+export type TutorMessageIn = {
+  text?: string;
+  mode?: TutorMode;
+  hint_level?: 1 | 2 | 3 | null;
+  file_ids?: string[];
+  material_ids?: string[];
+};
+export type TutorMessageFile = { id: string; mime: string };
+export type TutorMessageOut = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  mode: TutorMode | null;
+  hint_level: number | null;
+  ai_generated: boolean;
+  model: string | null;
+  files: TutorMessageFile[];
+  created_at: string;
+};
+export type ConversationDetail = ConversationOut & { messages: TutorMessageOut[] };
+export type SentTutorMessage = {
+  user_message: TutorMessageOut;
+  assistant_message: TutorMessageOut;
+  /** Fontes que o contexto incluiu, em texto curto ("matéria", "3 erros recentes"). */
+  sources_used: string[];
+  usage: { model: string; input_tokens: number; output_tokens: number };
+  /** A resposta parou no limite de tamanho. */
+  truncated: boolean;
+  /** Só o começo do PDF anexado foi lido. */
+  pdf_truncated: boolean;
+};
+export type SaveToSubjectIn = { subject_id: string; title?: string | null };
+
+/** Material salvo pela IA: `ai_generated` e os tipos e origens novos da Fase 6. */
+export type AiMaterial = Omit<Material, "kind" | "origin"> & {
+  kind: MaterialKind | "mindmap" | "exercises";
+  origin: Material["origin"] | "ai" | "recording";
+  ai_generated: boolean;
+};
+
+// Geração de material
+export type GenerationKind = "summary" | "flashcards" | "mindmap" | "exercises" | "simulado" | "guide" | "exam_review";
+export type GenerationStatus = "queued" | "running" | "ready" | "failed" | "saved" | "cancelled";
+export type GenerationIn = {
+  kind: GenerationKind;
+  subject_id: string;
+  topic_id?: string | null;
+  material_ids?: string[];
+  free_text?: string | null;
+  recording_id?: string | null;
+  count?: number | null;
+};
+export type GenerationCreated = { id: string; status: GenerationStatus };
+export type GenerationOut = {
+  id: string;
+  kind: GenerationKind;
+  status: GenerationStatus;
+  subject_id: string;
+  topic_id: string | null;
+  count: number | null;
+  /** Só em `failed`: refused, provider_error, timeout, unavailable, invalid_output, output_too_long, busy,
+   * source_missing, source_unreadable, consent_required ou internal_error. */
+  error_code: string | null;
+  sources_used: string[];
+  saved_material_ids: string[];
+  ai_generated: true;
+  created_at: string;
+  finished_at: string | null;
+  expires_at: string;
+};
+export type DocumentResult = { title: string; sections: { heading: string; text: string }[] };
+export type ExamReviewResult = DocumentResult & { checklist: string[] };
+export type FlashcardsResult = { cards: { front: string; back: string }[] };
+export type MindmapNode = { label: string; children: MindmapNode[] };
+export type MindmapResult = { root: MindmapNode };
+export type ExerciseItem = { statement: string; choices: string[]; answer_index: number; explanation: string };
+export type ExercisesResult = { items: ExerciseItem[] };
+export type GenerationResult = DocumentResult | ExamReviewResult | FlashcardsResult | MindmapResult | ExercisesResult;
+export type GenerationDetail = GenerationOut & { result: GenerationResult | null };
+export type GenerationPage = { items: GenerationOut[]; next_cursor: string | null };
+export type GenerationSaved = { materials: AiMaterial[]; flashcards: number };
+
+// Gravação de aula
+export type RecordingStatus = "created" | "queued" | "transcribing" | "summarizing" | "ready" | "failed";
+export type RetentionDays = 7 | 30 | 90;
+export type RecordingIn = {
+  subject_id: string;
+  title?: string | null;
+  consent_recording: true;
+  /** Versão do texto atual (`AiConsent.text_version`). */
+  consent_version: string;
+  retention_days?: RetentionDays;
+};
+export type RecordingPatch = { title?: string; retention_days?: RetentionDays };
+export type RecordingNote = { t_ms: number; text: string };
+export type RecordingOut = {
+  id: string;
+  subject_id: string;
+  title: string;
+  status: RecordingStatus;
+  duration_ms: number | null;
+  retention_days: RetentionDays;
+  /** Nulo até o envio do áudio. */
+  delete_after: string | null;
+  error_code: string | null;
+  /** Falhou por um motivo que uma nova tentativa pode resolver. */
+  retryable: boolean;
+  created_at: string;
+};
+export type LessonItem = { text: string; refs: number[]; needs_review: boolean };
+export type LessonCard = { front: string; back: string; refs: number[]; needs_review: boolean };
+export type LessonOutput = {
+  summary: LessonItem;
+  concepts: LessonItem[];
+  formulas: LessonItem[];
+  examples: LessonItem[];
+  important_points: LessonItem[];
+  review_questions: LessonItem[];
+  flashcards: LessonCard[];
+};
+export type RecordingOutput = LessonOutput & {
+  /** A transcrição passou do limite: o resumo cobre só a parte inicial. */
+  truncated: boolean;
+  ai_generated: true;
+};
+export type RecordingDetail = RecordingOut & { notes: RecordingNote[]; output: RecordingOutput | null };
+export type RecordingPart =
+  | "summary"
+  | "concepts"
+  | "formulas"
+  | "examples"
+  | "important_points"
+  | "review_questions"
+  | "flashcards"
+  | "transcript";
+export type RecordingSaveIn = { subject_id: string; parts: RecordingPart[] };
+export type RecordingPage = { items: RecordingOut[]; next_cursor: string | null };
+export type TranscriptSegment = {
+  idx: number;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  confidence: number | null;
+  /** Pede conferência no áudio. */
+  low_confidence: boolean;
+};
+export type TranscriptPage = { items: TranscriptSegment[]; next_cursor: string | null };

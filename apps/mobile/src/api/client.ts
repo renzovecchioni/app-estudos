@@ -5,6 +5,10 @@ export class ApiError extends Error {
     public status: number,
     message: string,
     public network = false,
+    /** `detail` quando a API o manda como objeto (`{ code, ... }`: consentimento, cota); senão ausente. */
+    public detail?: unknown,
+    /** Segundos do cabeçalho `Retry-After`, quando vem (429 de cota, 503 de fila cheia). */
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -93,13 +97,16 @@ export async function renewAccessToken(used: string): Promise<string | null> {
 
 async function errorFrom(res: Response): Promise<ApiError> {
   let message = `Erro ${res.status}`;
+  let detail: unknown;
   try {
     const data = await res.json();
     if (typeof data?.detail === "string") message = data.detail;
+    else if (data?.detail !== null && typeof data?.detail === "object") detail = data.detail;
   } catch {
     // corpo vazio ou não-JSON: mantém a mensagem genérica
   }
-  return new ApiError(res.status, message);
+  const seconds = Number(res.headers?.get?.("Retry-After"));
+  return new ApiError(res.status, message, false, detail, Number.isFinite(seconds) && seconds > 0 ? seconds : undefined);
 }
 
 export async function api<T>(path: string, init: Init = {}): Promise<T> {

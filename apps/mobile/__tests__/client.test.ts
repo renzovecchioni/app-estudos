@@ -151,6 +151,34 @@ test("o signal de cancelamento chega ao fetch e o cancelamento não vira erro de
   expect(err.name).toBe("AbortError");
 });
 
+// --- corpo de erro estruturado (cota, consentimento) -------------------------------------------
+
+test("detail em objeto e Retry-After chegam ao ApiError; detail em texto continua a mensagem", async () => {
+  const body = { code: "quota_exceeded", used: 40, limit: 40 };
+  globalThis.fetch = jest.fn(async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: (h: string) => (h.toLowerCase() === "retry-after" ? "120" : null) },
+    json: async () => ({ detail: body }),
+  })) as never;
+  const err = (await api("/ai/conversations").catch((e) => e)) as ApiError;
+  expect(err).toBeInstanceOf(ApiError);
+  expect(err.status).toBe(429);
+  expect(err.detail).toEqual(body);
+  expect(err.retryAfter).toBe(120);
+  expect(err.message).toBe("Erro 429");
+
+  globalThis.fetch = jest.fn(async () => ({
+    ok: false,
+    status: 404,
+    json: async () => ({ detail: "Não encontrado" }),
+  })) as never;
+  const plain = (await api("/x").catch((e) => e)) as ApiError;
+  expect(plain.message).toBe("Não encontrado");
+  expect(plain.detail).toBeUndefined();
+  expect(plain.retryAfter).toBeUndefined();
+});
+
 // --- token para o WebSocket -------------------------------------------------------------------
 
 test("renewAccessToken renova uma vez só, mesmo junto com uma chamada que levou 401", async () => {

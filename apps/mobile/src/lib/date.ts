@@ -53,3 +53,26 @@ export function messageTime(iso: string, now: Date = new Date()): string {
   const day = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
   return `${day}${d.getFullYear() === now.getFullYear() ? "" : `/${d.getFullYear()}`} ${time}`;
 }
+
+/**
+ * "26/12/2026 às 00:00" no fuso `timeZone` (o do perfil: é nele que o dia e o mês de cota viram).
+ * Fuso desconhecido (ou sem `Intl` com fusos) cai no fuso do aparelho.
+ */
+export function formatDateTimeIn(iso: string, timeZone?: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  };
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("pt-BR", { ...options, timeZone }).formatToParts(new Date(iso));
+  } catch {
+    parts = new Intl.DateTimeFormat("pt-BR", options).formatToParts(new Date(iso));
+  }
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("day")}/${get("month")}/${get("year")} às ${get("hour")}:${get("minute")}`;
+}

@@ -8,3 +8,6 @@ export function formatDuration(seconds: number): string {
 
 /** "1 seguidor", "2 seguidores": o número vem na frente do texto. */
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Inteiro com ponto de milhar ("1.500.000"), sem depender de `Intl` no aparelho. */
+export const formatInt = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
