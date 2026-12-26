@@ -22,12 +22,13 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 ### Cotas (`ai/quota.py`)
 - Padrões provisórios: 40 mensagens/dia, 10 gerações/dia, 1.500.000 tokens/mês, 600 minutos de gravação/mês, 3 trabalhos na fila. Dia e mês no fuso do usuário.
 - Reservar (com `pg_advisory_xact_lock` por usuário e commit), chamar **sem transação nem conexão**, acertar. Reserva sem acerto deixa de contar em 15 min (gravação: 6 h). Estourou: 429 com `Retry-After`.
-- Cobrança: falha sem uso informado (timeout do provedor, conexão, 429, 5xx) devolve tudo; resposta cobrada e inútil conta os tokens no mês e devolve a mensagem ou geração do dia.
+- Cobrança: falha sem uso informado (timeout do provedor, conexão, 429, 5xx) devolve tudo no chat, na geração e nos tokens do resumo de aula, **mas não os minutos de gravação**: eles são cobrados quando a transcrição rodou (mesmo que o resumo falhe) ou estourou o prazo, e, em `duration_mismatch`, pelos declarados; voltam quando a falha é da preparação (áudio ausente, `duration_unknown`, prazo de leitura) ou do transcritor nas 3 tentativas. Resposta cobrada e inútil conta os tokens no mês e devolve a mensagem ou geração do dia.
 - Gravação usa **uma** reserva: a transcrição acerta os minutos e o resumo acerta os tokens. O reparo de JSON tem reserva própria.
 - `cost_micros` só é preenchido com `AI_PRICES_JSON`. Preço e plano pago continuam em aberto.
 
 ### Contexto (`ai/context.py`) e privacidade
-- Entra só: matéria e assunto, questão escolhida, materiais escolhidos (notas e texto de PDF, até 3 e 8.000 caracteres), histórico (opt-in, adulto) e preferências **declaradas**. Nunca nome, `username`, e-mail, nascimento, bio, posts, mensagens ou dados de outros.
+- Entra só: matéria e assunto, questão escolhida, materiais escolhidos (notas e texto de PDF, até 3 e 8.000 caracteres), histórico (opt-in, adulto) e preferências **declaradas**. O servidor nunca acrescenta por conta própria nome, `username`, e-mail, nascimento, bio, posts, mensagens ou dados de outros.
+- **Exceção: o que o aluno escolhe enviar pode ter conteúdo de terceiros.** Em um post de questão da Rede, "Perguntar ao Tutor" preenche o campo com o enunciado e as alternativas escritos por outro usuário (`questionDraft`), que vão ao provedor externo quando o aluno toca em enviar. O mesmo vale para o que ele colar e para o que copiar para a própria biblioteca (posts e mensagens salvos) e depois escolher como material. O texto do aceite ("o app não envia […] posts, mensagens nem dados de outras pessoas") não menciona essa exceção e precisa ser ajustado antes de usuários reais.
 - Texto de usuário, material, PDF e transcrição vai delimitado e é tratado como dado. Saída de IA é texto puro no app, com o selo "Gerado por IA".
 - Nenhum prompt, resposta, transcrição ou nome de arquivo vai para log; o engine usa `hide_parameters` e um `handle_error` que corta a mensagem do banco.
 - O que é de outro usuário responde 404.
