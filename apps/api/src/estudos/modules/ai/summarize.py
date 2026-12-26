@@ -65,7 +65,7 @@ from estudos.modules.ai.recordings import (
     get_owned,
 )
 from estudos.modules.ai.schemas import GenerationSavedOut, RecordingSaveIn
-from estudos.modules.ai.sharing import AI_LABEL
+from estudos.modules.ai.sharing import AI_LABEL, FOREIGN_KEY_VIOLATION
 from estudos.modules.ai.tiers import tier_for
 from estudos.modules.materials.models import Flashcard, Material
 from estudos.modules.materials.schemas import MaterialOut
@@ -82,7 +82,6 @@ MAX_TRANSCRIPT_CHARS = 120_000
 LABEL_TRANSCRIPT = "transcrição da aula e notas do aluno"
 NOT_READY = "O resumo desta gravação ainda não está pronto"
 ALREADY_SAVED = "Esta gravação já foi salva nesta matéria"
-_FOREIGN_KEY_VIOLATION = "23503"  # SQLSTATE do Postgres
 _LISTS = ("concepts", "formulas", "examples", "important_points", "review_questions")
 
 ProviderFactory = Callable[[], LLMProvider]
@@ -398,6 +397,19 @@ def _transcript_notes(segments: Sequence[RecordingSegment]) -> list[str]:
     return notes
 
 
+async def _get_savable(
+    session: AsyncSession, user: User, recording_id: UUID, parts: Sequence[Part]
+) -> tuple[Recording, list[RecordingSegment]]:
+    """A gravação, travada, e os trechos se a transcrição foi pedida (404 e 409)."""
+    row = await get_owned(session, user, recording_id, lock=True)
+    segments = await _segments(session, row.id) if "transcript" in parts else []
+    ready = row.status == "ready" and row.output is not None
+    only_transcript = set(parts) == {"transcript"}
+    if not ready and not (row.status == "failed" and only_transcript and segments):
+        raise HTTPException(status.HTTP_409_CONFLICT, NOT_READY)
+    return row, segments
+
+
 async def _claim_save(session: AsyncSession, recording_id: UUID, subject_id: UUID) -> None:
     """Registra o salvamento; o segundo na mesma matéria é 409. Só a chave de `recording_saves`
     quer dizer "já salva". Referência que sumiu depois da conferência é o 404 de matéria
@@ -411,7 +423,7 @@ async def _claim_save(session: AsyncSession, recording_id: UUID, subject_id: UUI
     except IntegrityError as exc:
         if getattr(exc.orig.__cause__, "constraint_name", None) == SAVES_PK:
             raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
-        if exc.orig.sqlstate == _FOREIGN_KEY_VIOLATION:
+        if exc.orig.sqlstate == FOREIGN_KEY_VIOLATION:
             raise subject_not_found() from None
         raise
 
@@ -419,8 +431,11 @@ async def _claim_save(session: AsyncSession, recording_id: UUID, subject_id: UUI
 async def save(
     session: AsyncSession, user: User, recording_id: UUID, body: RecordingSaveIn
 ) -> GenerationSavedOut:
-    """Leva as partes escolhidas para a matéria, uma vez só por matéria. Seção vazia é pulada."""
-    row = await _get_ready(session, user, recording_id)
+    """Leva as partes escolhidas para a matéria, uma vez só por matéria. Seção vazia é pulada.
+
+    Da gravação que falhou só sai a transcrição, se ela existir: pode ser a única cópia da aula.
+    """
+    row, segments = await _get_savable(session, user, recording_id, body.parts)
     await get_visible_subject(session, user, body.subject_id)
     notes: list[tuple[str, str, bool]] = []  # título, corpo e se é texto da IA
     cards: list[Flashcard] = []
@@ -439,7 +454,7 @@ async def save(
             continue
         title = f"{_TITLES[part]}: {row.title}"
         if part == "transcript":
-            pages = _transcript_notes(await _segments(session, row.id))
+            pages = _transcript_notes(segments)
             for number, page in enumerate(pages, start=1):
                 suffix = f" ({number}/{len(pages)})" if len(pages) > 1 else ""
                 notes.append((title + suffix, page, False))

@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from estudos.modules.ai.consent import CONSENT_VERSION
+
 # `user`: qualquer usuario autenticado, sobre os proprios dados. `owner`: so o dono do recurso do
 # caminho (para os outros, 404).
 Actor = Literal["user", "owner"]
@@ -57,6 +59,8 @@ AI_ROUTES: list[AiRoute] = [
     AiRoute("GET", "/ai/usage", actor="user", needs_consent=False),
     AiRoute("GET", "/ai/consent", actor="user", needs_consent=False),
     AiRoute("PUT", "/ai/consent", actor="user", needs_consent=False, body={"accept": True}),
+    # So muda o historico de um aceite ativo: nunca reativa um aceite revogado.
+    AiRoute("PATCH", "/ai/consent", actor="user", needs_consent=True, body={"use_history": False}),
     AiRoute("DELETE", "/ai/consent", actor="user", needs_consent=False),
     AiRoute("GET", "/ai/preferences", actor="user", needs_consent=False),
     AiRoute(
@@ -121,7 +125,7 @@ AI_ROUTES: list[AiRoute] = [
         body={
             "subject_id": "00000000-0000-4000-8000-000000000001",
             "consent_recording": True,
-            "consent_version": "2026-12",
+            "consent_version": CONSENT_VERSION,
         },
         provider="transcriber",
     ),

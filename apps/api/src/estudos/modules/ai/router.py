@@ -17,6 +17,7 @@ from estudos.modules.ai import (
 from estudos.modules.ai.consent import ConsentedUser
 from estudos.modules.ai.deps import LLMDep, StorageDep
 from estudos.modules.ai.schemas import (
+    ConsentHistoryIn,
     ConsentIn,
     ConsentOut,
     ConversationDetail,
@@ -67,7 +68,7 @@ def _consent_out(user, row) -> ConsentOut:
         terms_version=row.terms_version if row else None,
         accepted_at=row.accepted_at if row else None,
         revoked_at=row.revoked_at if row else None,
-        use_history=bool(row and row.use_history and policy.can_use_history(user)),
+        use_history=consent.effective_use_history(user, row),
         can_use_history=policy.can_use_history(user),
         text_version=consent.CONSENT_VERSION,
         text=consent.CONSENT_TEXT_PT,
@@ -86,6 +87,17 @@ async def put_consent(body: ConsentIn, user: CurrentUser, session: SessionDep):
     if body.use_history and not policy.can_use_history(user):
         raise consent.history_denied()
     return _consent_out(user, await consent.accept(session, user, use_history=body.use_history))
+
+
+@router.patch("/consent", response_model=ConsentOut, dependencies=[_consent_write])
+async def patch_consent(body: ConsentHistoryIn, user: ConsentedUser, session: SessionDep):
+    """Muda só o histórico de um aceite ativo. Uma tela desatualizada não reativa o que foi revogado
+    em outro aparelho: aí é 403 `consent_required`."""
+    if body.use_history and not policy.can_use_history(user):
+        raise consent.history_denied()
+    return _consent_out(
+        user, await consent.set_history(session, user, use_history=body.use_history)
+    )
 
 
 @router.delete("/consent", status_code=status.HTTP_204_NO_CONTENT, dependencies=[_consent_write])

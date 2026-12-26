@@ -92,6 +92,7 @@ async def save_to_subject(
         "origin": "post",
         "source_post_id": post.id,
         "source_label": handle or "@estudante",
+        "ai_generated": post.ai_generated,  # a copia continua marcada como feita por IA
     }
     try:
         return await copy_files_to_materials(session, storage, viewer, originals, common, text)

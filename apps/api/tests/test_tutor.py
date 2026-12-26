@@ -653,6 +653,23 @@ async def test_request_sent_to_provider_has_no_identity_or_other_users_data(
     assert not any(str(note.id) in source for source in body["sources_used"])
 
 
+async def test_sources_say_when_only_part_of_the_material_was_read(
+    client, aluna, catalog, fake_llm
+):
+    note = Material(
+        user_id=await _user_id(),
+        subject_id=UUID(catalog["subject_id"]),
+        kind="note",
+        title="Longa",
+        body="x" * 8001,
+    )
+    await _add(note)
+    conversation_id = await _conversation(client, aluna)
+    fake_llm.script.append("ok")
+    body = await _send(client, aluna, conversation_id, material_ids=[str(note.id)])
+    assert body["sources_used"] == ["1 material (só a parte inicial)"]
+
+
 async def _topic(question: Question) -> Topic:
     async with SessionLocal() as s:
         return await s.get(Topic, question.topic_id)

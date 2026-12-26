@@ -15,6 +15,7 @@ from estudos.core.jobs import Job
 from estudos.core.ratelimit import reset_all
 from estudos.core.storage import get_storage
 from estudos.modules.ai import policy, quota
+from estudos.modules.ai.consent import CONSENT_VERSION
 from estudos.modules.ai.models import AiUsage, Recording, RecordingSegment
 from estudos.modules.ai.providers import registry
 from estudos.modules.ai.providers.base import ProviderUnavailable
@@ -65,7 +66,7 @@ async def _post(client, who, **body):
     base = {
         "subject_id": who["subject_id"],
         "consent_recording": True,
-        "consent_version": "2026-12",
+        "consent_version": CONSENT_VERSION,
     }
     body = {k: v for k, v in (base | body).items() if v is not ...}
     return await client.post("/recordings", json=body, headers=auth(who))
@@ -161,7 +162,7 @@ async def test_create_requires_explicit_consent_and_records_time_and_version(cli
     assert body["duration_ms"] is body["delete_after"] is body["error_code"] is None
     row = await _row(body["id"])
     assert before <= row.consent_at <= datetime.now(UTC)
-    assert row.consent_version == "2026-12" and row.language == "pt"
+    assert row.consent_version == CONSENT_VERSION and row.language == "pt"
     assert await _get(client, aluna, body["id"]) == body
     assert await _count(AiUsage) == await _count(Job) == 0  # criar não gasta cota
 

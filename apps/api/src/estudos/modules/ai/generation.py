@@ -35,7 +35,12 @@ from estudos.core.pagination import decode_cursor, encode_cursor
 from estudos.core.storage import Storage
 from estudos.modules.ai import consent, preferences, quota
 from estudos.modules.ai.attachments import AttachmentError, material_pdf_text
-from estudos.modules.ai.context import MAX_MATERIAL_CHARS, TRUNCATION_NOTE, build_context
+from estudos.modules.ai.context import (
+    MAX_MATERIAL_CHARS,
+    TRUNCATION_NOTE,
+    build_context,
+    source_labels,
+)
 from estudos.modules.ai.generation_schemas import (
     MAX_COUNT,
     OUTPUT_MODELS,
@@ -136,8 +141,9 @@ async def _materials_are_readable(session: AsyncSession, user: User, ids: Sequen
     )
 
 
-async def _transcript(session: AsyncSession, user: User, recording_id: UUID) -> str:
-    """Texto da gravação pronta do próprio usuário; qualquer outra é o mesmo 404."""
+async def _transcript(session: AsyncSession, user: User, recording_id: UUID) -> tuple[str, bool]:
+    """Texto da gravação pronta do próprio usuário e se ele foi cortado; qualquer outra é o mesmo
+    404."""
     found = await session.scalar(
         select(Recording.id).where(
             Recording.id == recording_id,
@@ -154,8 +160,8 @@ async def _transcript(session: AsyncSession, user: User, recording_id: UUID) -> 
     )
     text = "\n".join(f"[?] {line}" if low else line for line, low in segments)
     if len(text) > MAX_TRANSCRIPT_CHARS:
-        text = f"{text[:MAX_TRANSCRIPT_CHARS]}\n{TRUNCATION_NOTE}"
-    return text
+        return f"{text[:MAX_TRANSCRIPT_CHARS]}\n{TRUNCATION_NOTE}", True
+    return text, False
 
 
 async def _build_request(
@@ -179,14 +185,11 @@ async def _build_request(
         pdf_text=pdf_text,
     )
     parts = [context.text]
-    materials = sum(used.startswith("material:") for used in context.sources_used)
-    sources = [used for used in context.sources_used if not used.startswith("material:")]
-    if materials:
-        sources.append("1 material" if materials == 1 else f"{materials} materiais")
+    sources = source_labels(context)
     if source.recording_id is not None:
-        transcript = await _transcript(session, user, source.recording_id)
+        transcript, cut = await _transcript(session, user, source.recording_id)
         parts.append(wrap_material(LABEL_TRANSCRIPT, transcript))
-        sources.append("gravação")
+        sources.append("gravação (parte inicial)" if cut else "gravação")
     if source.free_text:
         parts.append(wrap_material(LABEL_FREE_TEXT, source.free_text))
         sources.append("texto")

@@ -611,6 +611,40 @@ async def test_transcript_saved_without_ai_badge_but_origin_recording(client, an
     assert note["body"] == "Força é massa vezes aceleração.\n[?] ruído ao fundo\nUse o SI."
 
 
+async def test_transcript_of_a_failed_recording_can_be_saved(client, ana, llm):
+    """O resumo falhou, mas a transcrição pode ser a única cópia da aula."""
+    rid = await _transcribed(client, ana)
+    llm.script.append(ProviderRefused())
+    assert await _work()
+    assert (await _row(rid)).status == "failed"
+    bia = await _consented(client, "bia")
+    reset_all()
+    assert (await _save(client, bia, rid, ["transcript"])).status_code == 404
+    for parts in (["summary"], ["transcript", "summary"], ["flashcards"]):
+        assert (await _save(client, ana, rid, parts)).status_code == 409  # não há resumo
+    assert (await _patch_output(client, ana, rid, output())).status_code == 409
+    assert await _count(Material) == await _count(RecordingSave) == 0
+
+    r = await _save(client, ana, rid, ["transcript"])
+    assert r.status_code == 200, r.text
+    [note] = r.json()["materials"]
+    assert (note["origin"], note["ai_generated"]) == ("recording", False)
+    assert note["body"] == "Força é massa vezes aceleração.\n[?] ruído ao fundo\nUse o SI."
+    again = await _save(client, ana, rid, ["transcript"])
+    assert (again.status_code, again.json()["detail"]) == (409, summarize.ALREADY_SAVED)
+    assert (await _row(rid)).status == "failed" and await _count(Material) == 1
+
+
+async def test_transcript_is_not_savable_while_processing_or_without_segments(client, ana, llm):
+    rid = await _transcribed(client, ana)
+    assert (await _save(client, ana, rid, ["transcript"])).status_code == 409  # resumindo
+    await _exec(update(Recording).values(status="failed", error_code="audio_unreadable"))
+    await _exec(delete(RecordingSegment))
+    r = await _save(client, ana, rid, ["transcript"])
+    assert (r.status_code, r.json()["detail"]) == (409, summarize.NOT_READY)
+    assert await _count(Material) == await _count(RecordingSave) == 0
+
+
 async def test_long_transcript_is_split_into_notes_that_lose_nothing(client, ana, llm):
     rid = await _ready(client, ana, llm)
     texts = [f"{i:03d}" + "y" * 900 for i in range(50)] + ["z" * 45_000]

@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from estudos.core.text import PlainText
+
 # O que o cliente pode criar (`MaterialIn`): nunca mapa mental, exercicios nem origem de IA.
 InputKind = Literal["note", "link", "pdf", "image"]
 # So nas SAIDAS e no filtro de listagem: os tipos e origens gerados pelo servidor (Fase 6).
@@ -33,9 +35,9 @@ class MaterialIn(BaseModel):
 
     subject_id: UUID
     kind: InputKind
-    title: str = Field(min_length=1, max_length=200)
-    body: str | None = Field(default=None, max_length=20000)
-    url: str | None = Field(default=None, max_length=2000)
+    title: PlainText = Field(min_length=1, max_length=200)
+    body: PlainText | None = Field(default=None, max_length=20000)
+    url: PlainText | None = Field(default=None, max_length=2000)
     file_id: UUID | None = None
 
     @field_validator("title")
@@ -86,8 +88,8 @@ class MaterialOut(BaseModel):
 
 class FlashcardIn(BaseModel):
     subject_id: UUID
-    front: str = Field(min_length=1, max_length=500)
-    back: str = Field(min_length=1, max_length=2000)
+    front: PlainText = Field(min_length=1, max_length=500)
+    back: PlainText = Field(min_length=1, max_length=2000)
 
     @field_validator("front", "back")
     @classmethod

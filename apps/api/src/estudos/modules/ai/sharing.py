@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.modules.ai.models import AiMessage
 from estudos.modules.materials.models import Material
-from estudos.modules.subjects.service import get_visible_subject
+from estudos.modules.subjects.service import get_visible_subject, subject_not_found
 from estudos.modules.users.models import User
 
 AI_MESSAGE_NOT_FOUND = "Mensagem não encontrada"
@@ -23,6 +23,7 @@ ALREADY_SAVED = "Esta resposta já está nesta matéria"
 AI_LABEL = "Gerado por IA"
 TITLE_MAX = 200  # tamanho da coluna `materials.title`
 _DEFAULT_TITLE_CHARS = 80
+FOREIGN_KEY_VIOLATION = "23503"  # SQLSTATE do Postgres
 
 
 async def get_own_assistant_message(
@@ -82,9 +83,17 @@ async def save_to_subject(
     session.add(material)
     try:
         await session.commit()
-    except IntegrityError:
-        # Outra requisicao salvou a mesma resposta nesta materia ao mesmo tempo.
+    except IntegrityError as exc:
         await session.rollback()
+        # A mensagem ou a materia foi apagada depois da conferencia: o 404 de sempre.
+        constraint = getattr(exc.orig.__cause__, "constraint_name", None)
+        if constraint == "fk_materials_source_ai_message":
+            raise HTTPException(status.HTTP_404_NOT_FOUND, AI_MESSAGE_NOT_FOUND) from None
+        if constraint != "uq_materials_ai_message_per_subject":
+            if exc.orig.sqlstate == FOREIGN_KEY_VIOLATION:
+                raise subject_not_found() from None
+            raise
+        # Outra requisicao salvou a mesma resposta nesta materia ao mesmo tempo.
         raise HTTPException(status.HTTP_409_CONFLICT, ALREADY_SAVED) from None
     await session.refresh(material)
     return material

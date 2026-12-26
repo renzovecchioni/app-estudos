@@ -154,7 +154,7 @@ async def test_put_consent_is_idempotent_and_records_version_and_time(client, an
     r = await _put(client, ana)
     assert r.status_code == 200, r.text
     assert r.json()["accepted"] is True
-    assert r.json()["terms_version"] == CONSENT_VERSION == "2026-12"
+    assert r.json()["terms_version"] == CONSENT_VERSION == "2026-12-26"
     assert r.json()["accepted_at"] == "2026-12-24T15:00:00Z"
     assert r.json()["use_history"] is False
 
@@ -181,6 +181,82 @@ async def test_put_consent_with_outdated_terms_version_records_the_new_acceptanc
         "2026-12-25T15:00:00Z",
     )
     assert await _count() == 1
+
+
+async def _set_version(version: str) -> None:
+    async with SessionLocal() as s:
+        row = await s.scalar(select(AiConsent))
+        row.terms_version = version
+        await s.commit()
+
+
+async def test_acceptance_of_an_older_text_does_not_count(client, ana, probe):
+    """O texto mudou: quem aceitou o antigo precisa ler e aceitar o novo."""
+    await _birth(client, ana, ADULT)
+    await _put(client, ana, use_history=True)
+    await _set_version("2026-12")
+
+    r = await client.get(probe, headers=auth(ana))
+    assert (r.status_code, r.json()) == (403, {"detail": {"code": "consent_required"}})
+    got = (await client.get("/ai/consent", headers=auth(ana))).json()
+    assert (got["accepted"], got["use_history"], got["revoked_at"]) == (False, False, None)
+    assert (got["terms_version"], got["text_version"]) == ("2026-12", CONSENT_VERSION)
+    async with SessionLocal() as s:
+        user = await s.scalar(select(User))
+        row = await s.get(AiConsent, user.id)
+        assert consent_module.effective_use_history(user, row) is False
+
+    assert (await _put(client, ana)).json()["accepted"] is True
+    assert (await client.get(probe, headers=auth(ana))).status_code == 200
+
+
+# --- so o historico (PATCH) ----------------------------------------------------------------
+
+
+async def _patch(client, tokens, **body):
+    return await client.patch("/ai/consent", json=body, headers=auth(tokens))
+
+
+async def test_patch_changes_only_the_history_of_an_active_consent(client, ana, at):
+    await _birth(client, ana, ADULT)
+    accepted = (await _put(client, ana)).json()
+    at(NOW + timedelta(hours=2))
+    on = await _patch(client, ana, use_history=True)
+    assert (on.status_code, on.json()) == (200, accepted | {"use_history": True})
+    off = await _patch(client, ana, use_history=False)
+    assert (off.status_code, off.json()) == (200, accepted)
+
+
+@pytest.mark.parametrize("state", ["nunca", "revogado", "versao_antiga"])
+async def test_patch_never_reactivates_a_consent(client, ana, state):
+    """Uma tela desatualizada nao pode desfazer a revogacao feita em outro aparelho."""
+    await _birth(client, ana, ADULT)
+    if state != "nunca":
+        await _put(client, ana)
+    if state == "revogado":
+        await client.delete("/ai/consent", headers=auth(ana))
+    if state == "versao_antiga":
+        await _set_version("2026-12")
+    before = (await client.get("/ai/consent", headers=auth(ana))).json()
+    for value in (True, False):
+        r = await _patch(client, ana, use_history=value)
+        assert (r.status_code, r.json()) == (403, {"detail": {"code": "consent_required"}})
+    assert (await client.get("/ai/consent", headers=auth(ana))).json() == before
+    assert before["accepted"] is False
+
+
+async def test_patch_history_is_denied_to_a_minor(client, ana):
+    await _birth(client, ana, MINOR)
+    await _put(client, ana)
+    r = await _patch(client, ana, use_history=True)
+    assert (r.status_code, r.json()) == (403, {"detail": {"code": "history_not_allowed"}})
+    assert (await _patch(client, ana, use_history=False)).status_code == 200
+
+
+async def test_patch_body_is_only_use_history(client, ana):
+    await _put(client, ana)
+    for body in ({}, {"use_history": None}, {"use_history": False, "accept": True}):
+        assert (await _patch(client, ana, **body)).status_code == 422, body
 
 
 async def test_put_accept_false_or_missing_is_422(client, ana):
@@ -357,6 +433,15 @@ def test_consent_text_states_what_the_code_does():
     assert "Revogar" in text and "não apaga" in text
     assert "Apagar seus dados de IA é uma ação separada" in text
     assert "histórico" in text and "18 anos" in text
+
+
+def test_consent_text_admits_third_party_content_the_student_sends():
+    """ "Perguntar ao Tutor" num post da Rede e post salvo levam texto de outra pessoa."""
+    assert "não acrescenta por conta própria" in CONSENT_TEXT_PT
+    assert "O app não envia" not in CONSENT_TEXT_PT
+    [line] = [li for li in CONSENT_TEXT_PT.splitlines() if "questão da Rede" in li]
+    for part in ("post salvo", "texto colado", "provedor", "outras pessoas"):
+        assert part in line
 
 
 def test_consent_text_has_no_unaccented_portuguese_words():

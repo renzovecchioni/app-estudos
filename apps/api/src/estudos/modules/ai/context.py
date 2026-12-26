@@ -9,7 +9,11 @@ estilos e o nivel vao no `system`, ver `prompts`).
 
 Nunca entram: nome, `username`, e-mail, nascimento, bio, fuso, foto, posts, comentarios,
 mensagens nem dados de outros usuarios. Todo texto de usuario ou material vai dentro de
-`prompts.wrap_material`. `sources_used` so lista rotulos fixos do que de fato entrou.
+`prompts.wrap_material`. `sources_used` so lista rotulos fixos do que de fato entrou; o app mostra
+`source_labels`, que tambem diz quando so parte dos materiais coube.
+
+O que o ALUNO escolhe (texto colado, post salvo como material) pode ter conteudo de terceiros: o
+texto do aceite avisa.
 """
 
 from collections.abc import Awaitable, Callable, Sequence
@@ -62,6 +66,17 @@ class ContextBundle:
 
     text: str
     sources_used: list[str] = field(default_factory=list)
+    materials_truncated: bool = False  # material cortado, ou de fora, pelo teto de caracteres
+
+
+def source_labels(bundle: ContextBundle) -> list[str]:
+    """Rótulos legíveis das fontes ("matéria", "2 materiais"), sem ids."""
+    materials = sum(source.startswith("material:") for source in bundle.sources_used)
+    labels = [s for s in bundle.sources_used if not s.startswith("material:")]
+    if materials:
+        label = "1 material" if materials == 1 else f"{materials} materiais"
+        labels.append(f"{label} (só a parte inicial)" if bundle.materials_truncated else label)
+    return labels
 
 
 def _not_found() -> HTTPException:
@@ -108,9 +123,10 @@ def _question_blocks(question: Question, reveal: bool) -> tuple[list[str], list[
 
 async def _material_blocks(
     session: AsyncSession, user: User, ids: list[UUID], pdf_text: PdfText | None
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], bool]:
+    """Blocos, fontes e se o teto cortou algum material ou o deixou de fora."""
     if not ids:
-        return [], []
+        return [], [], False
     found = {
         m.id: m
         for m in await session.scalars(
@@ -122,11 +138,13 @@ async def _material_blocks(
 
     blocks: list[str] = []
     sources: list[str] = []
+    truncated = False
     remaining = MAX_MATERIAL_CHARS
     for material_id in ids:
-        if remaining <= 0:
-            break
         material = found[material_id]
+        if remaining <= 0:
+            truncated = truncated or material.kind in ("note", "pdf")
+            continue
         text: str | None = None
         if material.kind == "note":
             text = material.body
@@ -142,9 +160,10 @@ async def _material_blocks(
         remaining -= len(shown)
         if len(shown) < len(text):
             shown = f"{shown}\n{TRUNCATION_NOTE}"
+            truncated = True
         blocks.append(wrap_material(f"material: {material.title}", shown))
         sources.append(f"material:{material.id}")
-    return blocks, sources
+    return blocks, sources, truncated
 
 
 async def _history_block(session: AsyncSession, user: User, subject: Subject) -> str | None:
@@ -228,7 +247,7 @@ async def build_context(
         blocks += q_blocks
         sources += q_sources
 
-    m_blocks, m_sources = await _material_blocks(session, user, ids, pdf_text)
+    m_blocks, m_sources, truncated = await _material_blocks(session, user, ids, pdf_text)
     blocks += m_blocks
     sources += m_sources
 
@@ -245,4 +264,6 @@ async def build_context(
         if preferences.notes:
             blocks.append(wrap_material(LABEL_PREFERENCES, preferences.notes))
 
-    return ContextBundle(text="\n\n".join(blocks), sources_used=sources)
+    return ContextBundle(
+        text="\n\n".join(blocks), sources_used=sources, materials_truncated=truncated
+    )

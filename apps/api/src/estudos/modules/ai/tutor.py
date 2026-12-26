@@ -40,7 +40,7 @@ from estudos.modules.ai.attachments import (
     material_pdf_text,
     read_attachments,
 )
-from estudos.modules.ai.context import TRUNCATION_NOTE, ContextBundle, build_context
+from estudos.modules.ai.context import TRUNCATION_NOTE, ContextBundle, build_context, source_labels
 from estudos.modules.ai.deps import provider_errors_to_http
 from estudos.modules.ai.models import AiConversation, AiMessage, AiMessageFile, AiUsage
 from estudos.modules.ai.prompts import neutralize, tutor_system, wrap_material
@@ -331,10 +331,7 @@ def _user_blocks(text: str, context: ContextBundle, loaded: LoadedAttachments) -
 
 def _sources(context: ContextBundle, loaded: LoadedAttachments) -> list[str]:
     """Rótulos legíveis para o app mostrar ("usei: matéria, 2 materiais"), sem ids."""
-    materials = sum(source.startswith("material:") for source in context.sources_used)
-    sources = [s for s in context.sources_used if not s.startswith("material:")]
-    if materials:
-        sources.append("1 material" if materials == 1 else f"{materials} materiais")
+    sources = source_labels(context)
     if loaded.images:
         sources.append("foto" if len(loaded.images) == 1 else f"{len(loaded.images)} fotos")
     if loaded.pdf_text:

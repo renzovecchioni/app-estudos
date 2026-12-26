@@ -3,14 +3,16 @@
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from estudos.core.db import SessionLocal
 from estudos.modules.activity.models import ActivityDay
+from estudos.modules.ai import sharing
 from estudos.modules.ai.models import AiMessage
 from estudos.modules.attempts.models import Attempt
 from estudos.modules.materials.models import Material
 from estudos.modules.social.models import Post
+from estudos.modules.subjects.models import Subject
 from tests.conftest import auth
 from tests.test_follows import MINOR, make_user
 from tests.test_posts_create import POST_OUT_KEYS, publish
@@ -129,6 +131,30 @@ async def test_two_saves_at_once_create_one_material(client, fake_llm):
 
     assert sorted(r.status_code for r in results) == [200, 409, 409, 409]
     assert len(await _materials(ana["id"])) == 1
+
+
+@pytest.mark.parametrize("gone", ["message", "subject"])
+async def test_message_or_subject_deleted_while_saving_is_404(client, fake_llm, monkeypatch, gone):
+    ana = await _consented(client)
+    message = await _answer(client, fake_llm, ana)
+    subject_id = await _own_subject(client, ana)
+    check = sharing.get_visible_subject
+
+    async def then_deleted(session, user, id_):
+        """Some logo depois da conferência e antes da gravação."""
+        found = await check(session, user, id_)
+        row = (AiMessage, message["id"]) if gone == "message" else (Subject, subject_id)
+        async with SessionLocal() as s:
+            await s.execute(delete(row[0]).where(row[0].id == UUID(row[1])))
+            await s.commit()
+        return found
+
+    with monkeypatch.context() as m:
+        m.setattr(sharing, "get_visible_subject", then_deleted)
+        r = await _save(client, ana, message["id"], subject_id)
+    after = await _save(client, ana, message["id"], subject_id)
+    assert (r.status_code, r.json()) == (404, after.json())
+    assert after.status_code == 404 and await _count(Material) == 0
 
 
 async def test_two_messages_with_identical_text_can_both_be_saved_in_one_subject(client, fake_llm):

@@ -702,6 +702,28 @@ async def test_busy_pdf_queue_retries_later_without_failing_or_charging(
     assert "texto do pdf" in serialize(llm.requests[0])
 
 
+async def test_sources_say_when_material_or_recording_was_cut(client, aluna, llm, monkeypatch):
+    subject_id = await _subject(client, aluna)
+    r = await client.post(
+        "/materials",
+        json={"subject_id": subject_id, "kind": "note", "title": "Longa", "body": "x" * 8001},
+        headers=auth(aluna),
+    )
+    recording = await _recording(aluna, subject_id, text="y" * 200)
+
+    async def sources(**source) -> list[str]:
+        generation_id = await _create(client, aluna, subject_id, **source)
+        llm.script.append(json.dumps(DOCUMENT))
+        await run_once(SessionLocal, "w1")
+        return (await _get(client, aluna, generation_id))["sources_used"]
+
+    label = "1 material (só a parte inicial)"
+    assert await sources(material_ids=[r.json()["id"]]) == ["matéria", label, "texto"]
+    assert await sources(recording_id=recording) == ["matéria", "gravação", "texto"]
+    monkeypatch.setattr(generation, "MAX_TRANSCRIPT_CHARS", 100)
+    assert await sources(recording_id=recording) == ["matéria", "gravação (parte inicial)", "texto"]
+
+
 async def test_busy_until_the_last_attempt_fails_instead_of_staying_stuck(
     client, aluna, llm, monkeypatch
 ):

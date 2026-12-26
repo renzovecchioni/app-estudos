@@ -285,6 +285,7 @@ async def test_material_text_capped_at_8000_chars_total_and_3_items():
     assert bundle.text.count("3") == 0  # sem orcamento: nem entra
     assert bundle.text.count(context.TRUNCATION_NOTE) == 1
     assert bundle.sources_used == [f"material:{first.id}", f"material:{second.id}"]
+    assert context.source_labels(bundle) == ["2 materiais (só a parte inicial)"]
     assert context.MAX_MATERIAL_CHARS == 8000 and context.MAX_MATERIALS == 3
 
 
@@ -298,6 +299,24 @@ async def test_three_materials_fit_when_the_total_is_within_the_cap():
     assert [bundle.text.count(ch) for ch in "123"] == [2000, 2000, 2000]
     assert context.TRUNCATION_NOTE not in bundle.text
     assert len(bundle.sources_used) == 3
+    assert context.source_labels(bundle) == ["3 materiais"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "label"), [("note", "1 material (só a parte inicial)"), ("link", "1 material")]
+)
+async def test_material_dropped_by_the_cap_is_told_even_without_a_cut(kind, label):
+    user = await _user(birth_date=ADULT)
+    subject, _ = await _subject(user, "Geografia")
+    whole = await _material(user, subject, "note", body="1" * 8000)
+    extra = {"body": "fica de fora"} if kind == "note" else {"url": "https://a.com"}
+    other = await _material(user, subject, kind, **extra)
+
+    bundle = await _build(user, subject_id=subject.id, material_ids=[whole.id, other.id])
+
+    assert "fica de fora" not in bundle.text
+    # O link nunca seria lido: não é o teto que o deixa de fora.
+    assert context.source_labels(bundle) == ["matéria", label]
 
 
 async def test_more_than_three_distinct_materials_is_422_and_duplicates_collapse():

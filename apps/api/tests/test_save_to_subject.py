@@ -16,7 +16,7 @@ from estudos.core.storage import get_storage
 from estudos.modules.files.models import File
 from estudos.modules.files.service import in_use
 from estudos.modules.materials.models import Material
-from estudos.modules.social.models import PostAttachment
+from estudos.modules.social.models import Post, PostAttachment
 from estudos.modules.users.models import User
 from tests.conftest import auth
 from tests.imagens import GPS, make_jpeg, make_jpeg_with_metadata, make_png
@@ -484,3 +484,22 @@ async def test_client_cannot_forge_the_origin_of_a_material(client, people, cata
     assert r.json()["origin"] == "own" and r.json()["source_label"] is None
     [row] = await materials_of(ana["id"])
     assert row.source_post_id is None and row.source_position is None
+
+
+# --- selo de IA -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("flagged", [True, False])
+@pytest.mark.parametrize("attached", [True, False])
+async def test_copy_keeps_the_ai_flag_of_the_post(client, people, flagged, attached):
+    ana, bia = people
+    sid = await own_subject(client, bia)
+    files = [await upload(client, ana, PNG)] if attached else []
+    post_id = await new_post(client, ana, attachment_file_ids=files)
+    async with SessionLocal() as s:
+        await s.execute(update(Post).where(Post.id == UUID(post_id)).values(ai_generated=flagged))
+        await s.commit()
+    r = await save_to(client, bia, post_id, sid)
+    assert r.status_code == 201, r.text
+    [m] = r.json()
+    assert (m["kind"], m["ai_generated"]) == ("image" if attached else "note", flagged)

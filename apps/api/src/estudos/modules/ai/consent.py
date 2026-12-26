@@ -3,6 +3,9 @@
 Revogar bloqueia novos usos e NAO apaga conteudo (apagar e `DELETE /ai/data`). A linha de
 `ai_consents` e unica por usuario; `use_history` guardado so vale com o consentimento ativo e
 com `can_use_history(user)`: quem virou menor depois de ligar passa a `false` (ver `load`).
+
+Ativo = aceito, nao revogado e na versao ATUAL do texto: mudar `CONSENT_TEXT_PT` pede
+`CONSENT_VERSION` nova, e todos precisam aceitar de novo antes do proximo uso.
 """
 
 from typing import Annotated
@@ -18,7 +21,7 @@ from estudos.modules.ai.models import AiConsent
 from estudos.modules.users import clock
 from estudos.modules.users.models import User
 
-CONSENT_VERSION = "2026-12"
+CONSENT_VERSION = "2026-12-26"
 
 CONSENT_TEXT_PT = (
     "Para usar a IA do app, saiba como ela funciona.\n"
@@ -26,8 +29,11 @@ CONSENT_TEXT_PT = (
     "contexto) é enviado a um provedor externo de IA (Anthropic) para gerar a resposta.\n"
     "- O áudio de uma aula gravada é transcrito no servidor do app; só o texto transcrito vai ao "
     "provedor externo.\n"
-    "- O app não envia seu nome, e-mail, data de nascimento, posts, mensagens nem dados de outras "
-    "pessoas.\n"
+    "- O app não acrescenta por conta própria seu nome, e-mail, data de nascimento, posts, "
+    "mensagens nem dados de outras pessoas.\n"
+    "- O que você escolhe enviar vai como está ao provedor externo. Uma questão da Rede, um "
+    "post salvo como material ou um texto colado podem ter conteúdo escrito por outras pessoas: "
+    "confira antes de enviar.\n"
     "- As respostas são geradas por IA e podem conter erros: confira antes de confiar.\n"
     "- Revogar o consentimento bloqueia novos usos da IA e não apaga o que já foi criado. "
     "Apagar seus dados de IA é uma ação separada.\n"
@@ -35,11 +41,13 @@ CONSENT_TEXT_PT = (
     "data de nascimento informada, e você pode desligar quando quiser."
 )
 
-_CONSENT_REQUIRED = {"code": "consent_required"}
+
+def consent_required() -> HTTPException:
+    return HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "consent_required"})
 
 
 def is_active(row: AiConsent | None) -> bool:
-    return row is not None and row.revoked_at is None
+    return row is not None and row.revoked_at is None and row.terms_version == CONSENT_VERSION
 
 
 def effective_use_history(user: User, row: AiConsent | None) -> bool:
@@ -60,7 +68,7 @@ async def get_row(session: AsyncSession, user_id, *, lock: bool = False) -> AiCo
 async def load(session: AsyncSession, user: User, *, lock: bool = False) -> AiConsent | None:
     """Le a linha e corrige `use_history` de quem virou menor depois de ligar.
 
-    E o UNICO lugar que corrige a coluna: `GET`, `PUT` e `DELETE /ai/consent` passam por aqui.
+    E o UNICO lugar que corrige a coluna: todas as rotas de `/ai/consent` passam por aqui.
     A trava `ConsentedUser` nao grava; quem monta contexto usa `effective_use_history`.
     """
     row = await get_row(session, user.id, lock=lock)
@@ -95,6 +103,15 @@ async def accept(session: AsyncSession, user: User, *, use_history: bool) -> AiC
     return row
 
 
+async def set_history(session: AsyncSession, user: User, *, use_history: bool) -> AiConsent:
+    """Liga ou desliga o historico de um aceite ATIVO; nunca aceita nem reativa (403)."""
+    row = await load(session, user, lock=True)
+    if not is_active(row):  # revogado por outro aparelho enquanto este pedido chegava
+        raise consent_required()
+    row.use_history = use_history
+    return row
+
+
 async def revoke(session: AsyncSession, user: User) -> None:
     row = await load(session, user, lock=True)
     if row is None:
@@ -111,7 +128,7 @@ async def require_consent(user: CurrentUser, session: SessionDep) -> User:
     """
     row = await get_row(session, user.id)
     if not is_active(row):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, detail=_CONSENT_REQUIRED)
+        raise consent_required()
     return user
 
 

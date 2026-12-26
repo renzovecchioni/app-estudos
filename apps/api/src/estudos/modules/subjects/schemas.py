@@ -2,9 +2,11 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from estudos.core.text import PlainText
+
 
 class SubjectIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: PlainText = Field(min_length=1, max_length=120)
 
 
 class SubjectOut(BaseModel):
@@ -18,7 +20,7 @@ class SubjectOut(BaseModel):
 
 
 class TopicIn(BaseModel):
-    name: str = Field(min_length=1, max_length=160)
+    name: PlainText = Field(min_length=1, max_length=160)
 
 
 class TopicOut(BaseModel):

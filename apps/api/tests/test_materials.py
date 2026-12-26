@@ -1,3 +1,4 @@
+import json
 from uuid import UUID, uuid4
 
 import pytest
@@ -250,3 +251,21 @@ async def test_file_row_is_unchanged_when_material_rejected(client, ana, catalog
     assert r.status_code == 422
     async with SessionLocal() as s:
         assert await s.scalar(select(File).where(File.id == UUID(file_id))) is not None
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\ud800b"], ids=["nul", "surrogate"])
+async def test_text_postgres_refuses_is_422(client, ana, catalog, bad):
+    sid = catalog["subject_id"]
+    text = json.dumps(bad)
+    headers = auth(ana) | {"Content-Type": "application/json"}
+    for path, fields in (
+        ("/materials", f'"kind": "note", "title": {text}, "body": "x"'),
+        ("/materials", f'"kind": "note", "title": "x", "body": {text}'),
+        ("/flashcards", f'"front": {text}, "back": "x"'),
+        ("/flashcards", f'"front": "x", "back": {text}'),
+        ("/subjects", f'"name": {text}'),
+        (f"/subjects/{sid}/topics", f'"name": {text}'),
+    ):
+        body = f'{{"subject_id": "{sid}", {fields}}}'
+        r = await client.post(path, content=body, headers=headers)
+        assert r.status_code == 422, (path, fields, r.text)

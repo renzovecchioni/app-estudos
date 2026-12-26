@@ -47,8 +47,16 @@ class ConsentIn(BaseModel):
     use_history: bool = False
 
 
+class ConsentHistoryIn(BaseModel):
+    """So o historico: aceitar os termos e `PUT /ai/consent`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    use_history: bool
+
+
 class ConsentOut(BaseModel):
-    accepted: bool  # consentimento ativo (existe e nao foi revogado)
+    accepted: bool  # consentimento ativo (nao revogado e da versao atual do texto)
     terms_version: str | None  # versao que o usuario aceitou
     accepted_at: datetime | None
     revoked_at: datetime | None
