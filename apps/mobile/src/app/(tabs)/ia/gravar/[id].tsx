@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import {
-  aiCodeText,
   aiErrorMessage,
   isRecordingActive,
   useDeleteRecording,
@@ -14,6 +13,7 @@ import { ApiError } from "@/api/client";
 import { useSubjectCards } from "@/api/learn";
 import { useMe } from "@/api/productivity";
 import { ProcessingSteps } from "@/features/ia/ProcessingSteps";
+import { RecordingFailed } from "@/features/ia/RecordingFailed";
 import { RecordingReady } from "@/features/ia/RecordingReady";
 import { durationText, RECORDING_STATUS_LABEL } from "@/features/ia/recordingText";
 import { RetentionSection } from "@/features/ia/RetentionSection";
@@ -102,24 +102,15 @@ export default function RecordingScreen() {
     );
   } else if (r.status === "failed") {
     body = (
-      <View style={styles.block}>
-        <Text variant="heading" accessibilityRole="header">
-          Falhou
-        </Text>
-        <Text accessibilityRole="alert">{aiCodeText(r.error_code)}</Text>
-        {r.retryable ? (
-          <>
-            <Text variant="caption">
-              Tentar de novo gasta a cota outra vez. A transcrição que já ficou pronta é reaproveitada, sem cobrar os
-              minutos de novo.
-            </Text>
-            <Button label="Tentar de novo" disabled={retry.isPending} onPress={() => retry.mutate(id)} />
-          </>
-        ) : (
-          <Text variant="caption">Esta falha se repete: não adianta tentar de novo. Apague a gravação e grave outra vez.</Text>
-        )}
-        <ErrorText>{retryError && retryError.code !== "consent_required" ? retryError.text : null}</ErrorText>
-      </View>
+      <RecordingFailed
+        id={id}
+        errorCode={r.error_code}
+        retryable={r.retryable}
+        retrying={retry.isPending}
+        retryError={retryError && retryError.code !== "consent_required" ? retryError.text : null}
+        onRetry={() => retry.mutate(id)}
+        timezone={timezone}
+      />
     );
   } else if (r.output) {
     body = <RecordingReady id={id} subjectId={r.subject_id} output={r.output} timezone={timezone} />;

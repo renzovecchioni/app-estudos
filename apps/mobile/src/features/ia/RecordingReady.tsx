@@ -28,17 +28,12 @@ export function RecordingReady({ id, subjectId, output, timezone }: Props) {
   const router = useRouter();
   const edit = useEditOutput(id);
   const [tab, setTab] = useState<Tab>("summary");
-  const [cited, setCited] = useState<number[]>([]);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const lesson = toLessonOutput(output);
   const toReview = reviewCount(lesson);
   const editError = edit.isError ? aiErrorMessage(edit.error, { timezone }).text : null;
-  const openSegments = (refs: number[]) => {
-    setCited(refs);
-    setTab("transcript");
-  };
 
   return (
     <View style={styles.wrap}>
@@ -80,9 +75,9 @@ export function RecordingReady({ id, subjectId, output, timezone }: Props) {
             onChange={setTab}
           />
           {tab === "summary" ? (
-            <OutputView output={output} onOpenSegments={openSegments} />
+            <OutputView recordingId={id} output={output} timezone={timezone} />
           ) : (
-            <TranscriptView recordingId={id} cited={cited} onClearCited={() => setCited([])} timezone={timezone} />
+            <TranscriptView recordingId={id} timezone={timezone} />
           )}
         </>
       )}

@@ -1,11 +1,9 @@
 import { TriangleAlert } from "lucide-react-native";
-import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { aiErrorMessage, flattenTranscript, useTranscript } from "@/api/ai";
 import type { TranscriptSegment } from "@/api/types";
 import { Button } from "@/ui/Button";
-import { Card } from "@/ui/Card";
 import { ErrorState } from "@/ui/ErrorState";
 import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
@@ -14,32 +12,17 @@ import { tokens } from "@/ui/tokens";
 import { formatElapsed } from "./recording";
 import { segmentLabel } from "./recordingText";
 
-type Props = {
-  recordingId: string;
-  /** Trechos que o aluno abriu a partir de um item do resumo (índices do servidor). */
-  cited: number[];
-  onClearCited: () => void;
-  timezone?: string;
-};
+type Props = { recordingId: string; timezone?: string };
 
 /**
  * A transcrição, trecho a trecho, com o texto exatamente como o servidor o guardou. Trecho de baixa
  * confiança NUNCA some nem é corrigido: ganha a marca "Baixa confiança" (ícone e texto) e um pedido de
- * conferência no áudio. Trechos citados por um item do resumo aparecem no topo, e as páginas seguintes
- * são lidas até achá-los.
+ * conferência no áudio. As páginas seguintes vêm sob pedido ("Carregar mais trechos").
  */
-export function TranscriptView({ recordingId, cited, onClearCited, timezone }: Props) {
+export function TranscriptView({ recordingId, timezone }: Props) {
   const query = useTranscript(recordingId, true);
   const segments = flattenTranscript(query.data);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
-  const loaded = new Set(segments.map((s) => s.idx));
-  const missing = cited.filter((idx) => !loaded.has(idx));
-
-  // Um trecho citado pode estar numa página que ainda não veio: continua lendo até achar ou acabar.
-  useEffect(() => {
-    if (missing.length > 0 && hasNextPage && !isFetchingNextPage) void fetchNextPage({ cancelRefetch: false });
-  }, [missing.length, segments.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
-
   if (query.isError && segments.length === 0)
     return <ErrorState message={aiErrorMessage(query.error, { timezone }).text} onRetry={() => query.refetch()} />;
   if (query.isPending) return <Text accessibilityLiveRegion="polite">Carregando a transcrição…</Text>;
@@ -47,8 +30,6 @@ export function TranscriptView({ recordingId, cited, onClearCited, timezone }: P
     return <Text tone="muted">Esta gravação não tem trechos transcritos.</Text>;
 
   const doubtful = segments.filter((s) => s.low_confidence).length;
-  const byIdx = new Map(segments.map((s) => [s.idx, s]));
-  const stillLoading = missing.length > 0 && (hasNextPage || isFetchingNextPage);
 
   return (
     <View style={styles.wrap}>
@@ -64,23 +45,6 @@ export function TranscriptView({ recordingId, cited, onClearCited, timezone }: P
           ? "Nenhum trecho de baixa confiança."
           : `${doubtful} ${doubtful === 1 ? "trecho de baixa confiança" : "trechos de baixa confiança"}`}
       </Text>
-
-      {cited.length > 0 ? (
-        <Card style={styles.cited} testID="cited-segments">
-          <Text variant="heading">Trechos citados pelo item</Text>
-          {cited.map((idx) => {
-            const segment = byIdx.get(idx);
-            return segment ? (
-              <Segment key={idx} segment={segment} />
-            ) : stillLoading ? (
-              <Text key={idx} variant="caption">{`${segmentLabel(idx)}: carregando…`}</Text>
-            ) : (
-              <Text key={idx} variant="caption">{`${segmentLabel(idx)} não está na transcrição.`}</Text>
-            );
-          })}
-          <Button label="Fechar trechos citados" variant="ghost" onPress={onClearCited} />
-        </Card>
-      ) : null}
 
       <View style={styles.list}>
         {segments.map((segment) => (
@@ -102,7 +66,7 @@ export function TranscriptView({ recordingId, cited, onClearCited, timezone }: P
   );
 }
 
-function Segment({ segment }: { segment: TranscriptSegment }) {
+export function Segment({ segment }: { segment: TranscriptSegment }) {
   const { colors } = useTheme();
   const doubtful = segment.low_confidence;
   return (
@@ -128,7 +92,6 @@ function Segment({ segment }: { segment: TranscriptSegment }) {
 const styles = StyleSheet.create({
   wrap: { gap: tokens.space.sm },
   list: { gap: tokens.space.sm },
-  cited: { gap: tokens.space.sm },
   segment: { gap: tokens.space.xs, padding: tokens.space.sm, borderRadius: tokens.radius.option },
   flag: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: tokens.space.xs },
 });

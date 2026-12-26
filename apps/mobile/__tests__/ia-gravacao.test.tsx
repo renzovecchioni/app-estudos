@@ -293,10 +293,31 @@ describe("processamento", () => {
 
   test("falha que se repete não oferece tentar de novo", async () => {
     stored.r1 = recording({ status: "failed", error_code: "no_speech", retryable: false });
+    segments = []; // nada foi transcrito: não há o que ler
     await renderScreen(<RecordingScreen />);
     expect(await screen.findByText("O áudio não tem nenhuma fala reconhecível.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
     expect(screen.getByText(/Apague a gravação e grave outra vez/)).toBeTruthy();
+  });
+
+  test("falha no resumo com a transcrição pronta mostra a transcrição e não manda apagar", async () => {
+    stored.r1 = recording({ status: "failed", error_code: "output_too_long", retryable: false, duration_ms: 125_000 });
+    await renderScreen(<RecordingScreen />);
+    // Cada trecho continua legível, inclusive o de baixa confiança, com a marca.
+    for (const s of SEGMENTS) expect(await screen.findByText(s.text)).toBeTruthy();
+    expect(screen.getAllByText("Baixa confiança")).toHaveLength(1);
+    // Texto próprio: nada de "trecho menor" (o aluno não escolhe isso aqui) nem de apagar a aula.
+    expect(screen.getByText(/O resumo desta aula não foi gerado porque passou do limite de tamanho/)).toBeTruthy();
+    expect(screen.queryByText(/Tente com um trecho menor/)).toBeNull();
+    expect(screen.queryByText(/Apague a gravação e grave outra vez/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+  });
+
+  test("falha que pode ser repetida mostra a transcrição junto do botão", async () => {
+    stored.r1 = recording({ status: "failed", error_code: "timeout", retryable: true });
+    await renderScreen(<RecordingScreen />);
+    expect(await screen.findByText(SEGMENTS[0].text)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).toBeTruthy();
   });
 
   test("tentar de novo recusado (cota) mostra o motivo e mantém o botão", async () => {
@@ -429,8 +450,12 @@ describe("resumo da aula", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Ver o trecho citado: Trecho 2" }));
     expect(await screen.findByText("Trechos citados pelo item")).toBeTruthy();
-    const panel = screen.getByTestId("cited-segments");
-    expect(within(panel).getByText(SEGMENTS[1].text)).toBeTruthy();
+    // Os trechos aparecem logo abaixo do item tocado, sem trocar de aba: nada a rolar para achá-los.
+    const panel = within(screen.getByTestId("item-concepts-1")).getByTestId("cited-segments");
+    expect(screen.getByRole("tab", { name: "Resumo" }).props.accessibilityState.selected).toBe(true);
+    expect(screen.getByText("A aula apresentou a probabilidade condicional.")).toBeTruthy();
+    expect(screen.getAllByTestId("cited-segments")).toHaveLength(1);
+    expect(await within(panel).findByText(SEGMENTS[1].text)).toBeTruthy();
     expect(within(panel).getByText("Baixa confiança")).toBeTruthy();
     expect(within(panel).queryByText(SEGMENTS[0].text)).toBeNull();
     // Fechar os trechos citados volta só à lista.
@@ -444,7 +469,7 @@ describe("resumo da aula", () => {
     await screen.findByText("Probabilidade condicional é P(A|B).");
     await fireEvent.press(screen.getByRole("button", { name: "Ver os trechos citados: Trecho 1, Trecho 3" }));
     await screen.findByText("Trechos citados pelo item");
-    const panel = screen.getByTestId("cited-segments");
+    const panel = within(screen.getByTestId("item-concepts-0")).getByTestId("cited-segments");
     // O trecho 3 (idx 2) só vem na terceira página.
     await waitFor(() => expect(within(panel).getByText(SEGMENTS[2].text)).toBeTruthy());
     expect(within(panel).getByText(SEGMENTS[0].text)).toBeTruthy();
@@ -570,5 +595,75 @@ describe("retenção", () => {
     // Tocar no prazo que já vale não envia nada.
     await press("Guardar por 90 dias");
     expect(called("PATCH", "/recordings/r1")).toHaveLength(1);
+  });
+});
+
+describe("retenção curta", () => {
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+
+  test("encurtar para um prazo que já passou pede confirmação e avisa que apaga agora", async () => {
+    // Enviada há 27 dias (vence em 3): 7 dias já passaram, e o servidor apagaria na próxima limpeza.
+    stored.r1 = ready({ retention_days: 30, delete_after: inDays(3) });
+    await renderScreen(<RecordingScreen />);
+    await screen.findByText(/Guardada por 30 dias/);
+    await press("Guardar por 7 dias");
+    // O primeiro toque não envia nada.
+    expect(called("PATCH", "/recordings/r1")).toHaveLength(0);
+    expect(await screen.findByText(/prazo de 7 dias já passou/)).toBeTruthy();
+    expect(screen.getByText(/serão apagados agora/)).toBeTruthy();
+
+    await press("Manter o prazo atual");
+    expect(called("PATCH", "/recordings/r1")).toHaveLength(0);
+    expect(screen.queryByText(/prazo de 7 dias já passou/)).toBeNull();
+
+    await press("Guardar por 7 dias");
+    await press("Apagar agora");
+    await waitFor(() => expect(called("PATCH", "/recordings/r1")).toHaveLength(1));
+    expect(called("PATCH", "/recordings/r1")[0].body).toEqual({ retention_days: 7 });
+  });
+
+  test("encurtar para um prazo que ainda não passou envia direto", async () => {
+    stored.r1 = ready({ retention_days: 30, delete_after: inDays(20) });
+    await renderScreen(<RecordingScreen />);
+    await screen.findByText(/Guardada por 30 dias/);
+    await press("Guardar por 7 dias"); // 20 - 23 = -3 dias: passou
+    expect(called("PATCH", "/recordings/r1")).toHaveLength(0);
+    await press("Manter o prazo atual");
+    await press("Guardar por 90 dias"); // alongar nunca pede confirmação
+    await waitFor(() => expect(called("PATCH", "/recordings/r1")).toHaveLength(1));
+  });
+});
+
+describe("página da transcrição que falha", () => {
+  test("erro 4xx na segunda página não repete o pedido sem parar; o botão tenta de novo", async () => {
+    pageSize = 1;
+    const base = apiMock.getMockImplementation()!;
+    let failing = true;
+    apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
+      if (failing && path.startsWith("/recordings/r1/transcript?cursor=")) {
+        calls.push({ method: "GET", path });
+        await new Promise((resolve) => setTimeout(resolve, 5)); // a rede real nunca responde na hora
+        throw new ApiError(403, "Proibido");
+      }
+      return base(path, init);
+    });
+    await renderScreen(<RecordingScreen />);
+    await screen.findByText("Probabilidade condicional é P(A|B).");
+    // O item cita o trecho 3, que está numa página que não vem.
+    await fireEvent.press(screen.getByRole("button", { name: "Ver os trechos citados: Trecho 1, Trecho 3" }));
+    await screen.findByText("Trechos citados pelo item");
+    await waitFor(() => expect(screen.getByText(/Não foi possível carregar o resto/)).toBeTruthy());
+    const settled = called("GET", "/recordings/r1/transcript?cursor=0").length;
+    expect(settled).toBeGreaterThanOrEqual(1);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 300))));
+    expect(called("GET", "/recordings/r1/transcript?cursor=0")).toHaveLength(settled);
+    // Não fica "carregando…" para sempre.
+    expect(screen.queryByText("Trecho 3: carregando…")).toBeNull();
+    expect(screen.getByText("Trecho 3 não está disponível agora. Use Carregar mais trechos para tentar de novo.")).toBeTruthy();
+
+    // O botão é a nova tentativa, uma por toque.
+    failing = false;
+    await press("Carregar mais trechos");
+    await waitFor(() => expect(within(screen.getByTestId("cited-segments")).getByText(SEGMENTS[2].text)).toBeTruthy());
   });
 });

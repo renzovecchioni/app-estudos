@@ -1,4 +1,5 @@
 import { TriangleAlert } from "lucide-react-native";
+import { useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import type { LessonCard, LessonItem, RecordingOutput } from "@/api/types";
@@ -8,31 +9,40 @@ import { Text } from "@/ui/Text";
 import { useTheme } from "@/ui/theme";
 import { tokens } from "@/ui/tokens";
 
+import { CitedSegments } from "./CitedSegments";
 import { ITEM_SECTIONS } from "./lessonOutput";
 import { segmentLabel } from "./recordingText";
 
-type Props = {
-  output: RecordingOutput;
-  /** Abre a transcrição nos trechos que sustentam o item. */
-  onOpenSegments: (refs: number[]) => void;
+type Props = { recordingId: string; output: RecordingOutput; timezone?: string };
+/** O que cada item precisa para mostrar os trechos que cita logo abaixo de si. */
+type Cite = {
+  recordingId: string;
+  timezone?: string;
+  openId: string | null;
+  onToggle: (id: string) => void;
 };
 
-/** O resumo da aula, só leitura. Cada item mostra se pede conferência e de quais trechos veio. */
-export function OutputView({ output, onOpenSegments }: Props) {
+/**
+ * O resumo da aula, só leitura. Cada item mostra se pede conferência e de quais trechos veio; tocar em
+ * "Citado em" abre os trechos logo abaixo do item (um item aberto por vez).
+ */
+export function OutputView({ recordingId, output, timezone }: Props) {
+  const [openId, setOpenId] = useState<string | null>(null);
+  const cite: Cite = { recordingId, timezone, openId, onToggle: (id) => setOpenId((now) => (now === id ? null : id)) };
   const filled = ITEM_SECTIONS.filter(({ key }) => output[key].length > 0);
   return (
     <View style={styles.wrap}>
       <Text variant="heading" accessibilityRole="header">
         Resumo
       </Text>
-      <Item id="summary" item={output.summary} onOpenSegments={onOpenSegments} />
+      <Item id="summary" item={output.summary} cite={cite} />
       {filled.map(({ key, title }) => (
         <View key={key} style={styles.wrap}>
           <Text variant="heading" accessibilityRole="header">
             {title}
           </Text>
           {output[key].map((item, i) => (
-            <Item key={i} id={`${key}-${i}`} item={item} onOpenSegments={onOpenSegments} />
+            <Item key={i} id={`${key}-${i}`} item={item} cite={cite} />
           ))}
         </View>
       ))}
@@ -42,7 +52,7 @@ export function OutputView({ output, onOpenSegments }: Props) {
             Flashcards
           </Text>
           {output.flashcards.map((card, i) => (
-            <CardItem key={i} id={`flashcards-${i}`} card={card} onOpenSegments={onOpenSegments} />
+            <CardItem key={i} id={`flashcards-${i}`} card={card} cite={cite} />
           ))}
         </View>
       ) : null}
@@ -50,17 +60,17 @@ export function OutputView({ output, onOpenSegments }: Props) {
   );
 }
 
-function Item({ id, item, onOpenSegments }: { id: string; item: LessonItem; onOpenSegments: Props["onOpenSegments"] }) {
+function Item({ id, item, cite }: { id: string; item: LessonItem; cite: Cite }) {
   return (
-    <Evidence id={id} flagged={item.needs_review} refs={item.refs} onOpenSegments={onOpenSegments}>
+    <Evidence id={id} flagged={item.needs_review} refs={item.refs} cite={cite}>
       <Text>{item.text}</Text>
     </Evidence>
   );
 }
 
-function CardItem({ id, card, onOpenSegments }: { id: string; card: LessonCard; onOpenSegments: Props["onOpenSegments"] }) {
+function CardItem({ id, card, cite }: { id: string; card: LessonCard; cite: Cite }) {
   return (
-    <Evidence id={id} flagged={card.needs_review} refs={card.refs} onOpenSegments={onOpenSegments}>
+    <Evidence id={id} flagged={card.needs_review} refs={card.refs} cite={cite}>
       <Text variant="label">{`Frente: ${card.front}`}</Text>
       <Text>{`Verso: ${card.back}`}</Text>
     </Evidence>
@@ -72,13 +82,13 @@ function Evidence({
   id,
   flagged,
   refs,
-  onOpenSegments,
+  cite,
   children,
 }: {
   id: string;
   flagged: boolean;
   refs: number[];
-  onOpenSegments: Props["onOpenSegments"];
+  cite: Cite;
   children: React.ReactNode;
 }) {
   const { colors } = useTheme();
@@ -104,9 +114,13 @@ function Evidence({
           <Chip
             label={refs.map((r) => segmentLabel(r)).join(", ")}
             accessibilityLabel={`Ver ${refs.length === 1 ? "o trecho citado" : "os trechos citados"}: ${refs.map((r) => segmentLabel(r)).join(", ")}`}
-            onPress={() => onOpenSegments(refs)}
+            active={cite.openId === id}
+            onPress={() => cite.onToggle(id)}
           />
         </View>
+      ) : null}
+      {cite.openId === id ? (
+        <CitedSegments recordingId={cite.recordingId} refs={refs} timezone={cite.timezone} onClose={() => cite.onToggle(id)} />
       ) : null}
     </Card>
   );
