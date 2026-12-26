@@ -315,7 +315,7 @@ describe("preparo", () => {
     await press("Começar a gravar");
     await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith("/ia/gravar/gravando"));
     expect(creates).toEqual([
-      { subject_id: "s1", consent_recording: true, consent_version: "2026-12", retention_days: 30 },
+      { subject_id: "s1", consent_recording: true, consent_version: "2026-12-26", retention_days: 30 },
     ]);
     expect(peekHandoff()).toEqual({ id: "r1", subjectName: "Probabilidade", minutesLeft: 555 });
     // A autorização vale para uma gravação: a próxima pede de novo.

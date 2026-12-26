@@ -3,6 +3,7 @@ import { StyleSheet } from "react-native";
 
 import { aiErrorMessage, useConsent, useDeleteAiData, useRevokeConsent } from "@/api/ai";
 import { useMe } from "@/api/productivity";
+import { BackToHub } from "@/features/ia/BackToHub";
 import { HistoryToggle } from "@/features/ia/HistoryToggle";
 import { TwoTapButton } from "@/features/ia/TwoTapButton";
 import { formatDateTimeIn } from "@/lib/date";
@@ -24,6 +25,7 @@ export default function PrivacidadeScreen() {
   if (consent.isError)
     return (
       <Screen>
+        <BackToHub />
         <Text variant="title">Privacidade e dados</Text>
         <ErrorState message={aiErrorMessage(consent.error, { timezone }).text} onRetry={() => consent.refetch()} />
       </Screen>
@@ -31,6 +33,7 @@ export default function PrivacidadeScreen() {
   if (!consent.data)
     return (
       <Screen>
+        <BackToHub />
         <Text variant="title">Privacidade e dados</Text>
         <Text>Carregando…</Text>
       </Screen>
@@ -50,6 +53,7 @@ export default function PrivacidadeScreen() {
 
   return (
     <Screen scroll>
+      <BackToHub />
       <Text variant="title">Privacidade e dados</Text>
 
       <Card style={styles.card}>

@@ -27,8 +27,7 @@ jest.mock("expo-secure-store", () => ({
 }));
 jest.mock("expo-web-browser", () => ({ openBrowserAsync: jest.fn(async () => ({})) }));
 jest.mock("@/api/client", () => ({
-  ...jest.requireActual("@/api/client"),
-  api: jest.fn(),
+  ...require("./helpers/client").mockClient(),
   getAccessToken: jest.fn(),
   renewAccessToken: jest.fn(),
 }));

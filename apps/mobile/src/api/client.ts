@@ -16,6 +16,7 @@ export class ApiError extends Error {
 
 type Init = {
   method?: string;
+  /** Vai como JSON. Arquivo (`FormData`) é com `uploadWithProgress`. */
   body?: unknown;
   /** Cancela a requisição (o TanStack Query passa o `signal` da consulta). */
   signal?: AbortSignal;
@@ -32,15 +33,13 @@ export function onSessionExpired(cb: () => void): void {
 }
 
 async function rawFetch(path: string, init: Init, access?: string): Promise<Response> {
-  // FormData (upload): o fetch define o Content-Type com o limite do multipart; não serializa.
-  const isForm = typeof FormData !== "undefined" && init.body instanceof FormData;
-  const headers: Record<string, string> = isForm ? {} : { "Content-Type": "application/json" };
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (access) headers.Authorization = `Bearer ${access}`;
   try {
     return await fetch(`${baseUrl()}${path}`, {
       method: init.method ?? "GET",
       headers,
-      body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
       signal: init.signal,
     });
   } catch (e) {
@@ -187,7 +186,7 @@ function sendForm(path: string, form: FormData, access: string | undefined, opts
 }
 
 /**
- * `POST` multipart com progresso, para arquivo grande. Usa `XMLHttpRequest` porque o `fetch` não informa
+ * `POST` multipart, o único caminho de envio de arquivo. Usa `XMLHttpRequest` porque o `fetch` não informa
  * o progresso do envio e, no nativo, o do Expo não aceita a parte `{ uri }` do FormData. Aqui o
  * arquivo vai direto do disco. Renova o token como `api()`: um 401 depois do envio reenvia uma vez.
  */

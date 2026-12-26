@@ -9,6 +9,7 @@ import {
   useSavePreferences,
 } from "@/api/ai";
 import type { AiPreferences, EducationLevel, LearningStyle } from "@/api/types";
+import { BackToHub } from "@/features/ia/BackToHub";
 import { StylePicker } from "@/features/ia/StylePicker";
 import { Button } from "@/ui/Button";
 import { Card } from "@/ui/Card";
@@ -31,6 +32,7 @@ export default function PreferenciasScreen() {
   if (prefs.isError)
     return (
       <Screen>
+        <BackToHub />
         <Text variant="title">Preferências de aprendizado</Text>
         <ErrorState message={aiErrorMessage(prefs.error).text} onRetry={() => prefs.refetch()} />
       </Screen>
@@ -38,6 +40,7 @@ export default function PreferenciasScreen() {
   if (!prefs.data)
     return (
       <Screen>
+        <BackToHub />
         <Text variant="title">Preferências de aprendizado</Text>
         <Text>Carregando…</Text>
       </Screen>
@@ -87,6 +90,7 @@ function Form({ initial }: { initial: AiPreferences }) {
 
   return (
     <Screen scroll>
+      <BackToHub />
       <Text variant="title">Preferências de aprendizado</Text>
       <Text variant="caption">
         Você declara o que prefere; o app não adivinha seu estilo. Suas preferências são enviadas ao provedor

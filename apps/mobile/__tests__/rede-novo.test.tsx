@@ -15,7 +15,7 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: async () => {},
   deleteItemAsync: async () => {},
 }));
-jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
+jest.mock("@/api/client", () => require("./helpers/client").mockClient());
 jest.mock("@/lib/upload", () => ({
   ...jest.requireActual("@/lib/upload"),
   pickPdf: jest.fn(),

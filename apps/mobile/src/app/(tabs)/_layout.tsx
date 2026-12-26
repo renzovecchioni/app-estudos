@@ -45,6 +45,9 @@ export default function TabsLayout() {
 
   return (
     <Tabs
+      // Voltar desfaz só as abas visitadas. O padrão põe a Rede embaixo de qualquer aba: quem abre o Tutor pela
+      // `sessao` (fora das abas) cairia na Rede em vez de retornar à sessão.
+      backBehavior="history"
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.ink,

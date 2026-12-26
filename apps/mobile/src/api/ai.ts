@@ -190,8 +190,8 @@ export const useConsent = () =>
   useQuery({ queryKey: aiKeys.consent, queryFn: () => api<AiConsent>("/ai/consent"), retry: retryTransient });
 
 /**
- * Aceita os termos (idempotente). Também liga ou desliga o histórico de quem já aceitou: o PUT é o
- * mesmo. `use_history=true` para menor restrito dá 403 (`history_not_allowed`).
+ * Aceita os termos (idempotente). Só o cartão do aceite usa: o histórico de quem já aceitou muda com
+ * `useSetHistory`. `use_history=true` para menor restrito dá 403 (`history_not_allowed`).
  */
 export function useAcceptConsent() {
   const queryClient = useQueryClient();
@@ -199,6 +199,20 @@ export function useAcceptConsent() {
     mutationFn: (useHistory: boolean) =>
       api<AiConsent>("/ai/consent", { method: "PUT", body: { accept: true, use_history: useHistory } }),
     onSuccess: (consent) => queryClient.setQueryData(aiKeys.consent, consent),
+  });
+}
+
+/**
+ * Liga ou desliga só o histórico. Nunca aceita os termos: se o aceite foi revogado em outro aparelho a API
+ * responde 403, e o consentimento é relido para a tela mostrar o estado real.
+ */
+export function useSetHistory() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (useHistory: boolean) =>
+      api<AiConsent>("/ai/consent", { method: "PATCH", body: { use_history: useHistory } }),
+    onSuccess: (consent) => queryClient.setQueryData(aiKeys.consent, consent),
+    onError: () => void queryClient.invalidateQueries({ queryKey: aiKeys.consent }),
   });
 }
 
@@ -405,10 +419,12 @@ export type CreateGenerationVars = {
 export function useCreateGeneration() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ request }: CreateGenerationVars): Promise<GenerationCreated> => {
+    mutationFn: async ({ request, replaces }: CreateGenerationVars): Promise<GenerationCreated> => {
       const since = Date.now();
       const cached = queryClient.getQueryData<InfiniteData<GenerationPage>>(aiKeys.generations);
       const known = new Set(flattenGenerations(cached).map((g) => g.id));
+      // A falha que esta tentativa substitui pode não estar na lista em memória e ser recente e igual ao pedido.
+      if (replaces) known.add(replaces);
       try {
         return await api<GenerationCreated>("/ai/generations", { method: "POST", body: request });
       } catch (error) {

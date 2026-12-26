@@ -8,8 +8,9 @@ import PrivacidadeScreen from "@/app/(tabs)/ia/privacidade";
 import { consent as makeConsent, me, preferences as makePreferences, usage } from "./helpers/ai";
 import { renderScreen, router } from "./helpers/render";
 
+let mockCanGoBack = true;
 jest.mock("expo-router", () => ({
-  useRouter: () => require("./helpers/render").router,
+  useRouter: () => ({ ...require("./helpers/render").router, canGoBack: () => mockCanGoBack }),
   useFocusEffect: (effect: () => void) => require("./helpers/render").useFocusEffect(effect),
 }));
 jest.mock("expo-secure-store", () => ({
@@ -25,19 +26,20 @@ type Init = { method?: string; body?: Record<string, unknown> };
 
 let consent: AiConsent;
 let prefs: AiPreferences;
-let putConsent: (body: Record<string, unknown>) => AiConsent | Promise<AiConsent>;
+let patchConsent: (body: Record<string, unknown>) => AiConsent | Promise<AiConsent>;
 
 beforeEach(() => {
   apiMock.mockReset();
-  router.push.mockReset();
+  Object.values(router).forEach((fn) => fn.mockReset());
+  mockCanGoBack = true;
   consent = makeConsent();
   prefs = makePreferences();
-  putConsent = (body) => ({ ...consent, use_history: Boolean(body.use_history) });
+  patchConsent = (body) => ({ ...consent, use_history: Boolean(body.use_history) });
   apiMock.mockImplementation(async (path: string, init: Init = {}) => {
     const method = init.method ?? "GET";
     if (path === "/ai/consent" && method === "GET") return consent;
-    if (path === "/ai/consent" && method === "PUT") {
-      consent = await putConsent(init.body ?? {});
+    if (path === "/ai/consent" && method === "PATCH") {
+      consent = await patchConsent(init.body ?? {});
       return consent;
     }
     if (path === "/ai/consent" && method === "DELETE") {
@@ -107,7 +109,7 @@ describe("privacidade", () => {
   });
 
   test("o interruptor do histórico chama a API e reverte no 403 com a mensagem", async () => {
-    putConsent = () => {
+    patchConsent = () => {
       throw new ApiError(403, "Erro 403", false, { code: "history_not_allowed" });
     };
     await renderScreen(<PrivacidadeScreen />);
@@ -115,8 +117,8 @@ describe("privacidade", () => {
     expect(toggle.props.value).toBe(false);
 
     await fireEvent(toggle, "valueChange", true);
-    await waitFor(() => expect(calls("/ai/consent", "PUT")).toHaveLength(1));
-    expect(calls("/ai/consent", "PUT")[0][1].body).toEqual({ accept: true, use_history: true });
+    await waitFor(() => expect(calls("/ai/consent", "PATCH")).toHaveLength(1));
+    expect(calls("/ai/consent", "PATCH")[0][1].body).toEqual({ use_history: true });
     expect(
       await screen.findByText("O histórico de erros só pode ser usado por maiores de 18 anos com data de nascimento informada."),
     ).toBeTruthy();
@@ -128,8 +130,20 @@ describe("privacidade", () => {
     await fireEvent(await screen.findByLabelText("Usar meu histórico de erros"), "valueChange", true);
     await waitFor(() => expect(screen.getByLabelText("Usar meu histórico de erros").props.value).toBe(true));
     await fireEvent(screen.getByLabelText("Usar meu histórico de erros"), "valueChange", false);
-    await waitFor(() => expect(calls("/ai/consent", "PUT")).toHaveLength(2));
-    expect(calls("/ai/consent", "PUT")[1][1].body).toEqual({ accept: true, use_history: false });
+    await waitFor(() => expect(calls("/ai/consent", "PATCH")).toHaveLength(2));
+    expect(calls("/ai/consent", "PATCH")[1][1].body).toEqual({ use_history: false });
+  });
+
+  test("revogado em outro aparelho: mexer no histórico não reaceita e a tela mostra o estado real", async () => {
+    await renderScreen(<PrivacidadeScreen />);
+    const toggle = await screen.findByLabelText("Usar meu histórico de erros");
+    consent = makeConsent({ accepted: false, revoked_at: "2026-12-26T10:00:00Z" });
+    patchConsent = () => {
+      throw new ApiError(403, "Erro 403", false, { code: "consent_required" });
+    };
+    await fireEvent(toggle, "valueChange", true);
+    expect(await screen.findByText("O consentimento não está ativo.")).toBeTruthy();
+    expect(calls("/ai/consent", "PUT")).toHaveLength(0);
   });
 
   test("menor restrito não vê o interruptor e lê o porquê", async () => {
@@ -137,7 +151,7 @@ describe("privacidade", () => {
     await renderScreen(<PrivacidadeScreen />);
     await screen.findByRole("button", { name: "Revogar consentimento" });
     expect(screen.queryByLabelText("Usar meu histórico de erros")).toBeNull();
-    expect(screen.getByText(/Disponível para maiores de 18 anos com data de nascimento informada/)).toBeTruthy();
+    expect(screen.getByText(/Usar meu histórico de erros: disponível só para maiores de 18 anos com data de nascimento informada/)).toBeTruthy();
   });
 
   test("sem consentimento ativo o histórico não aparece (ligar reaceitaria os termos)", async () => {
@@ -219,5 +233,30 @@ describe("preferências", () => {
     await fireEvent.press(await screen.findByRole("button", { name: "Salvar preferências" }));
     expect(await screen.findByText("Sem conexão com a internet. Verifique e tente de novo.")).toBeTruthy();
     expect(screen.queryByText("Preferências salvas.")).toBeNull();
+  });
+});
+
+describe.each([
+  ["privacidade", PrivacidadeScreen, "/ai/consent", "Apagar meus dados de IA"],
+  ["preferências", PreferenciasScreen, "/ai/preferences", "Salvar preferências"],
+] as const)("Voltar em %s", (_name, Screen, path, loaded) => {
+  test("volta à tela anterior; sem anterior, vai ao hub", async () => {
+    await renderScreen(<Screen />);
+    await screen.findByRole("button", { name: loaded });
+    await fireEvent.press(screen.getByRole("button", { name: "Voltar" }));
+    expect(router.back).toHaveBeenCalledTimes(1);
+    mockCanGoBack = false;
+    await fireEvent.press(screen.getByRole("button", { name: "Voltar" }));
+    expect(router.replace).toHaveBeenCalledWith("/ia");
+  });
+
+  test("também há saída quando a leitura falha", async () => {
+    apiMock.mockImplementation(async (p: string) => {
+      if (p === path) throw new ApiError(400, "Erro 400"); // 5xx seria repetido antes
+      return me();
+    });
+    await renderScreen(<Screen />);
+    expect(await screen.findByRole("button", { name: "Tentar de novo" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Voltar" })).toBeTruthy();
   });
 });

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, waitFor } from "@testing-library/react-native";
-import { Slot, router } from "expo-router";
+import { Slot, Stack, router } from "expo-router";
 import { renderRouter, screen } from "expo-router/testing-library";
 
 import { ApiError, api } from "@/api/client";
@@ -348,6 +348,74 @@ describe("navegação entre abas", () => {
     expect(iaStack()).toEqual(["index", "tutor/index"]);
     await press("Voltar");
     await at("/ia");
+  });
+});
+
+/** Como no app (`RootRoutes`): `sessao` fica ao lado das abas numa pilha raiz, não dentro delas. */
+describe("da sessão de questões para o Tutor", () => {
+  const stackRoot = () => (
+    <QueryClientProvider client={client}>
+      <ThemeProvider scheme="light">
+        <Stack screenOptions={{ headerShown: false }} />
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+  const QUEUE = JSON.stringify(["q1", "q2"].map((questionId) => ({ questionId, topicName: "Condicional", kind: "new", subjectId: "s1" })));
+  type State = { routes: { name: string }[] };
+  const rootStack = () => {
+    const state = view.getRouterState() as unknown as { routes: { state?: State }[] };
+    return state.routes[0].state!.routes.map((r) => r.name);
+  };
+
+  /** Aprender > sessão > responde a 1ª de 2 questões > Perguntar ao Tutor. */
+  const askFromSession = async () => {
+    view = await renderRouter({ ...routes, _layout: stackRoot }, { initialUrl: "/aprender/s1" });
+    await screen.findByRole("button", { name: "Criar com IA" });
+    await act(async () => router.push({ pathname: "/sessao", params: { queue: QUEUE } }));
+    await fireEvent.press(await screen.findByText("0,48"));
+    await screen.findByText("Errado");
+    await fireEvent.press(await screen.findByRole("button", { name: "Perguntar ao Tutor" }));
+  };
+  const backInSession = async () => {
+    await at("/sessao");
+    expect(rootStack()).toEqual(["(tabs)", "sessao"]); // sem outra instância das abas por cima
+    // A sessão é a mesma, respondida e no meio do caminho.
+    expect(await screen.findByText("Questão 1 de 2")).toBeTruthy();
+    expect(screen.getByText("Errado")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Próxima" })).toBeTruthy();
+  };
+
+  test("Voltar do Tutor retorna à sessão no ponto em que estava, inclusive depois de conversar", async () => {
+    await askFromSession();
+    await at("/ia/tutor");
+    await press("Voltar");
+    await backInSession();
+
+    await press("Perguntar ao Tutor");
+    await at("/ia/tutor");
+    await fireEvent.press(await screen.findByRole("button", { name: "Matéria Probabilidade", selected: true }));
+    await press("Conversar sobre esta questão");
+    await at("/ia/tutor/c9");
+    await press("Voltar");
+    await at("/ia/tutor");
+    await press("Voltar");
+    await backInSession();
+    await press("Fechar");
+    await at("/aprender/s1");
+  });
+
+  test("sem o aceite: passa pelos termos, segue com a questão, e o voltar do sistema chega à sessão", async () => {
+    accepted = false;
+    await askFromSession();
+    await at("/ia");
+    await screen.findByText("Antes de usar a IA");
+    await press("Aceitar e continuar");
+    await at("/ia/tutor");
+    expect(screen).toHaveSearchParams({ question_id: "q1", subject_id: "s1" });
+    await press("Voltar");
+    await at("/ia");
+    await act(async () => router.back());
+    await backInSession();
   });
 });
 

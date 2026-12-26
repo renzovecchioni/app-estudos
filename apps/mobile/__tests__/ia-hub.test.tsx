@@ -158,6 +158,9 @@ test("o cartão de consentimento diz que o envio vai a um provedor externo e o �
   await screen.findByRole("button", { name: "Aceitar e continuar" });
   expect(screen.getByText(/provedor externo de IA \(Anthropic\)/)).toBeTruthy();
   expect(screen.getByText(/áudio de aulas é transcrito no servidor do app/)).toBeTruthy();
+  // O que ela escolhe enviar (questão da Rede, post salvo, texto colado) pode ser de outra pessoa.
+  expect(screen.getByText(/questão da Rede, um post salvo ou um texto colado.*conteúdo de outras pessoas/)).toBeTruthy();
+  expect(screen.queryByText(/Os termos mudaram/)).toBeNull();
   // O histórico é opcional e começa desligado.
   const toggle = screen.getByLabelText("Usar meu histórico de erros");
   expect(toggle.props.value).toBe(false);
@@ -165,6 +168,14 @@ test("o cartão de consentimento diz que o envio vai a um provedor externo e o �
   await fireEvent.press(screen.getByRole("button", { name: "Aceitar e continuar" }));
   await waitFor(() => expect(calls("/ai/consent", "PUT")).toHaveLength(1));
   expect(calls("/ai/consent", "PUT")[0][1].body).toEqual({ accept: true, use_history: true });
+});
+
+test("quem aceitou uma versão antiga do texto é avisado de que ele mudou", async () => {
+  consent = makeConsent({ accepted: false, terms_version: "2026-12" });
+  await renderScreen(<IaScreen />);
+  expect(await screen.findByText(/Os termos mudaram desde o seu aceite/)).toBeTruthy();
+  expect(screen.queryByText(/Você revogou o consentimento/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Aceitar e continuar" })).toBeTruthy();
 });
 
 test("o texto completo do aceite aparece como texto puro, sem link", async () => {
@@ -179,7 +190,7 @@ test("menor restrito não vê a opção de histórico e entende por quê", async
   await renderScreen(<IaScreen />);
   await screen.findByRole("button", { name: "Aceitar e continuar" });
   expect(screen.queryByLabelText("Usar meu histórico de erros")).toBeNull();
-  expect(screen.getByText(/Disponível para maiores de 18 anos com data de nascimento informada/)).toBeTruthy();
+  expect(screen.getByText(/Usar meu histórico de erros: disponível só para maiores de 18 anos com data de nascimento informada/)).toBeTruthy();
   await fireEvent.press(screen.getByRole("button", { name: "Aceitar e continuar" }));
   await waitFor(() => expect(calls("/ai/consent", "PUT")).toHaveLength(1));
   expect(calls("/ai/consent", "PUT")[0][1].body).toEqual({ accept: true, use_history: false });

@@ -38,6 +38,8 @@ export function ConsentCard({ consent }: { consent: AiConsent }) {
       <Text variant="heading">Antes de usar a IA</Text>
       {consent.revoked_at ? (
         <Text>Você revogou o consentimento. Aceite de novo para voltar a usar a IA.</Text>
+      ) : consent.terms_version && consent.terms_version !== consent.text_version ? (
+        <Text>Os termos mudaram desde o seu aceite. Leia e aceite de novo para continuar usando a IA.</Text>
       ) : null}
       <Text>
         O que você envia à IA (perguntas, fotos, PDFs e materiais) vai a um provedor externo de IA (Anthropic)
@@ -45,6 +47,11 @@ export function ConsentCard({ consent }: { consent: AiConsent }) {
       </Text>
       <Text>
         O áudio de aulas é transcrito no servidor do app; só o texto transcrito vai ao provedor externo.
+      </Text>
+      <Text>
+        O app não acrescenta por conta própria posts, mensagens nem dados de outras pessoas. Mas o que você
+        escolhe enviar, como uma questão da Rede, um post salvo ou um texto colado, vai como está ao provedor e
+        pode ter conteúdo de outras pessoas.
       </Text>
       <Text>As respostas são geradas por IA e podem conter erros: confira antes de confiar.</Text>
       <Button

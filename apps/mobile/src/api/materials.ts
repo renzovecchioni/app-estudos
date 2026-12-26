@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import * as WebBrowser from "expo-web-browser";
 
-import { absoluteUrl, api } from "./client";
+import { absoluteUrl, api, uploadWithProgress } from "./client";
 import type { Flashcard, Material, MaterialKind } from "./types";
 
 function query(params: Record<string, string | undefined>): string {
@@ -70,9 +70,10 @@ export function useDeleteFlashcard() {
 
 export type UploadedFile = { id: string; mime: string; size_bytes: number };
 
+/** Envia um arquivo (`toFormData`). Nunca por `api()`: o `fetch` do Expo recusa a parte `{ uri }` no aparelho. */
 export const useUploadFile = () =>
   useMutation({
-    mutationFn: (body: FormData) => api<UploadedFile>("/files", { method: "POST", body }),
+    mutationFn: (body: FormData) => uploadWithProgress<UploadedFile>("/files", body),
   });
 
 /** Apaga um arquivo enviado e ainda sem uso (204; 404 uniforme; 409 se já estiver em uso). */

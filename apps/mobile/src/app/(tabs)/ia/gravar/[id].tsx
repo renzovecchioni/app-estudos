@@ -104,6 +104,8 @@ export default function RecordingScreen() {
     body = (
       <RecordingFailed
         id={id}
+        subjectId={r.subject_id}
+        deleteAfter={r.delete_after}
         errorCode={r.error_code}
         retryable={r.retryable}
         retrying={retry.isPending}

@@ -298,6 +298,7 @@ describe("processamento", () => {
     expect(await screen.findByText("O áudio não tem nenhuma fala reconhecível.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
     expect(screen.getByText(/Apague a gravação e grave outra vez/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Salvar transcrição" })).toBeNull();
   });
 
   test("falha no resumo com a transcrição pronta mostra a transcrição e não manda apagar", async () => {
@@ -311,6 +312,23 @@ describe("processamento", () => {
     expect(screen.queryByText(/Tente com um trecho menor/)).toBeNull();
     expect(screen.queryByText(/Apague a gravação e grave outra vez/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
+  });
+
+  test.each([false, true])("falha com transcrição: avisa que ela também vence e deixa salvá-la (repetível: %s)", async (retryable) => {
+    stored.r1 = recording({ status: "failed", error_code: retryable ? "timeout" : "output_too_long", retryable, delete_after: DELETE_AFTER });
+    await renderScreen(<RecordingScreen />);
+    await screen.findByText(SEGMENTS[0].text);
+    expect(screen.queryByText(/só sai daqui se você apagar/)).toBeNull();
+    expect(screen.getByText(/A transcrição será apagada junto com a gravação em 25\/01\/2027/)).toBeTruthy();
+
+    await press("Salvar transcrição");
+    expect(await screen.findByText("Salvar transcrição na matéria")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Parte / })).toBeNull(); // só há uma parte
+    await press("Salvar em Probabilidade");
+    expect(await screen.findByText("Salvo em Probabilidade: 1 nota.")).toBeTruthy();
+    expect(called("POST", "/recordings/r1/save").map((c) => c.body)).toEqual([{ subject_id: "s1", parts: ["transcript"] }]);
+    await press("Salvar em Probabilidade");
+    expect(await screen.findByText(/Esta gravação já foi salva nesta matéria/)).toBeTruthy();
   });
 
   test("falha que pode ser repetida mostra a transcrição junto do botão", async () => {

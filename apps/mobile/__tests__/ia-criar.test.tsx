@@ -1056,6 +1056,23 @@ describe("resposta do POST perdida na rede", () => {
     }
   });
 
+  test("Tentar de novo sem a lista em memória não confunde a falha antiga, recente e igual, com a nova", async () => {
+    await failedFromForm();
+    stored.n1 = { ...stored.n1, kind: "summary", created_at: new Date().toISOString() };
+    lostResponse = "not_created";
+    jest.useFakeTimers();
+    try {
+      await renderScreen(<GenerationScreen />);
+      await press("Tentar de novo");
+      await tick(2000);
+      expect(await screen.findByText(/pode ter sido criado/)).toBeTruthy();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+      expect(recallRequest("n1")).toBeTruthy(); // o pedido continua guardado para outra tentativa
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("desmontar a tela no meio do POST não perde o pedido guardado nem a limpeza da falha antiga", async () => {
     await failedFromForm();
     let release!: () => void;

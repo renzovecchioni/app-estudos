@@ -203,7 +203,7 @@ function QuestionStep({ item, position, isLast, onClose, onAnswered, onNext }: S
       ) : null}
       {saveFailed ? <ErrorText>Não foi possível atualizar as questões salvas.</ErrorText> : null}
 
-      {result ? <AskTutorButton ask={{ questionId: item.questionId, subjectId: item.subjectId }} /> : null}
+      {result ? <AskTutorButton ask={{ questionId: item.questionId, subjectId: item.subjectId }} returnHere /> : null}
 
       {result ? <Button label={isLast ? "Concluir" : "Próxima"} onPress={onNext} /> : null}
     </Screen>

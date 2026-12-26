@@ -16,12 +16,12 @@ export const usage = (over: Partial<AiUsage> = {}): AiUsage => ({
 
 export const consent = (over: Partial<AiConsent> = {}): AiConsent => ({
   accepted: true,
-  terms_version: "2026-12",
+  terms_version: "2026-12-26",
   accepted_at: "2026-12-20T12:00:00Z",
   revoked_at: null,
   use_history: false,
   can_use_history: true,
-  text_version: "2026-12",
+  text_version: "2026-12-26",
   text:
     "Para usar a IA do app, saiba como ela funciona.\n- O que você envia é enviado a um provedor externo de IA (Anthropic).\n" +
     "- O áudio de uma aula gravada é transcrito no servidor do app.",

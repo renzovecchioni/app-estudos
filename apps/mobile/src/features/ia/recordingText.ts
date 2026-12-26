@@ -29,7 +29,7 @@ export const segmentLabel = (idx: number): string => `Trecho ${idx + 1}`;
 
 /**
  * Falha ao salvar na matéria. O 409 é quase sempre "já salva": a rota só aceita uma vez por matéria (e a
- * tela só a oferece com a gravação pronta). O texto cru do servidor nunca é mostrado.
+ * tela só a oferece com o que salvar). O texto cru do servidor nunca é mostrado.
  */
 export function saveErrorText(error: unknown, timezone?: string): string {
   if (error instanceof ApiError && !error.network) {

@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, Switch, View } from "react-native";
 
-import { aiErrorMessage, useAcceptConsent } from "@/api/ai";
+import { aiErrorMessage, useSetHistory } from "@/api/ai";
 import { useMe } from "@/api/productivity";
 import type { AiConsent } from "@/api/types";
-import { ADULT_ONLY_TEXT } from "@/lib/participation";
 import { ErrorText } from "@/ui/ErrorState";
 import { Text } from "@/ui/Text";
 import { tokens } from "@/ui/tokens";
@@ -15,7 +14,12 @@ type SwitchProps = { value: boolean; onChange: (on: boolean) => void; canUse: bo
 
 /** Interruptor do histórico, só visual. Para menor restrito ou sem data de nascimento não há interruptor. */
 export function HistorySwitch({ value, onChange, canUse }: SwitchProps) {
-  if (!canUse) return <Text variant="caption">{ADULT_ONLY_TEXT}</Text>;
+  if (!canUse)
+    return (
+      <Text variant="caption">
+        {`${HISTORY_LABEL}: disponível só para maiores de 18 anos com data de nascimento informada. O resto da IA não depende disso.`}
+      </Text>
+    );
   return (
     <View style={styles.box}>
       <View style={styles.row}>
@@ -31,11 +35,11 @@ export function HistorySwitch({ value, onChange, canUse }: SwitchProps) {
 }
 
 /**
- * Liga ou desliga o histórico de quem JÁ aceitou. O PUT é o do aceite; se a API recusar (403), o
- * interruptor volta e a mensagem aparece.
+ * Liga ou desliga o histórico de quem JÁ aceitou. Nunca reaceita os termos; se a API recusar (403),
+ * o interruptor volta e a mensagem aparece.
  */
 export function HistoryToggle({ consent }: { consent: AiConsent }) {
-  const accept = useAcceptConsent();
+  const setHistory = useSetHistory();
   const me = useMe();
   const [value, setValue] = useState(consent.use_history);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +49,7 @@ export function HistoryToggle({ consent }: { consent: AiConsent }) {
     setError(null);
     setValue(on);
     try {
-      await accept.mutateAsync(on);
+      await setHistory.mutateAsync(on);
     } catch (e) {
       setValue(!on);
       setError(aiErrorMessage(e, { timezone: me.data?.timezone }).text);

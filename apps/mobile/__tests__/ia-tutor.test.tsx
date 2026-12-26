@@ -1,10 +1,12 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
 
 import { ApiError, api } from "@/api/client";
 import type { ConversationOut, SentTutorMessage, TutorMessageIn, TutorMessageOut } from "@/api/types";
 import TutorChatScreen from "@/app/(tabs)/ia/tutor/[id]";
 import TutorListScreen from "@/app/(tabs)/ia/tutor/index";
 import { takeDraft } from "@/features/ia/tutorDrafts";
+import { tokens } from "@/ui/tokens";
 
 import { conversation, consent, me as makeMe, tutorMessage, usage } from "./helpers/ai";
 import { renderScreen } from "./helpers/render";
@@ -367,6 +369,9 @@ describe("conversa", () => {
     await fireEvent.press(sendButton());
 
     expect(await screen.findByText(/Você usou 40 de 40 mensagens do Tutor de hoje/)).toBeTruthy();
+    // O aviso tem a mesma margem do resto da conversa (antes encostava nas bordas da tela).
+    const box = StyleSheet.flatten(screen.getByTestId("tutor-notice").props.style);
+    expect(box.paddingHorizontal).toBe(tokens.space.md);
     expect(screen.getByText(/27\/12\/2026 às 12:00/)).toBeTruthy(); // 03:00 UTC = 12:00 em Toquio
     // O texto digitado volta ao campo (nao se perde) e nao fica uma bolha falha esperando retry inutil.
     expect(field().props.value).toBe("Quero outra dica");

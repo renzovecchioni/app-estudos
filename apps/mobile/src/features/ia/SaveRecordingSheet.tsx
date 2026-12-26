@@ -19,7 +19,8 @@ type Props = {
   visible: boolean;
   onClose: () => void;
   recordingId: string;
-  output: LessonOutput;
+  /** `null` na gravação que falhou: só há a transcrição para salvar. */
+  output: LessonOutput | null;
   /** A matéria da aula vem primeiro na lista. */
   subjectId: string;
   timezone?: string;
@@ -34,8 +35,9 @@ export function SaveRecordingSheet({ visible, onClose, recordingId, output, subj
   const cards = useSubjectCards();
   const save = useSaveRecording();
   const { reset } = save;
-  const options = [...AI_PARTS.filter((p) => hasContent(output, p)), "transcript" as const];
-  const [parts, setParts] = useState<RecordingPart[]>(() => AI_PARTS.filter((p) => hasContent(output, p)));
+  const aiParts: RecordingPart[] = output ? AI_PARTS.filter((p) => hasContent(output, p)) : [];
+  const options: RecordingPart[] = [...aiParts, "transcript"];
+  const [parts, setParts] = useState<RecordingPart[]>(output ? aiParts : ["transcript"]);
 
   useEffect(() => {
     if (!visible) reset();
@@ -52,22 +54,26 @@ export function SaveRecordingSheet({ visible, onClose, recordingId, output, subj
       <View style={styles.overlay}>
         <Pressable accessibilityLabel="Fechar" style={styles.backdrop} onPress={onClose} />
         <View style={[styles.sheet, { backgroundColor: colors.background }]}>
-          <Text variant="heading">Salvar na matéria</Text>
+          <Text variant="heading">{output ? "Salvar na matéria" : "Salvar transcrição na matéria"}</Text>
           <Text variant="caption">
-            Escolha o que levar para a biblioteca. Itens marcados para verificar vão com a marca [conferir]. A
+            {output
+              ? "Escolha o que levar para a biblioteca. Itens marcados para verificar vão com a marca [conferir]. A "
+              : "Escolha a matéria. A "}
             transcrição é salva como nota, sem o selo de IA, porque é o texto do áudio.
           </Text>
-          <View style={styles.chips}>
-            {options.map((part) => (
-              <Chip
-                key={part}
-                label={`${parts.includes(part) ? "✓ " : ""}${PART_LABEL[part]}`}
-                accessibilityLabel={`Parte ${PART_LABEL[part]}`}
-                active={parts.includes(part)}
-                onPress={() => toggle(part)}
-              />
-            ))}
-          </View>
+          {output ? (
+            <View style={styles.chips}>
+              {options.map((part) => (
+                <Chip
+                  key={part}
+                  label={`${parts.includes(part) ? "✓ " : ""}${PART_LABEL[part]}`}
+                  accessibilityLabel={`Parte ${PART_LABEL[part]}`}
+                  active={parts.includes(part)}
+                  onPress={() => toggle(part)}
+                />
+              ))}
+            </View>
+          ) : null}
           {ordered.length === 0 ? <Text variant="caption">Escolha ao menos uma parte.</Text> : null}
           <ScrollView contentContainerStyle={styles.list}>
             {cards.isError ? <ErrorState onRetry={() => cards.refetch()} /> : null}
@@ -87,7 +93,7 @@ export function SaveRecordingSheet({ visible, onClose, recordingId, output, subj
           </ScrollView>
           {savedIn ? (
             <Text variant="label" accessibilityLiveRegion="polite">
-              {`Salvo em ${savedIn}: ${plural(save.data?.materials.length ?? 0, "nota", "notas")} e ${plural(save.data?.flashcards ?? 0, "flashcard", "flashcards")}.`}
+              {`Salvo em ${savedIn}: ${plural(save.data?.materials.length ?? 0, "nota", "notas")}${output ? ` e ${plural(save.data?.flashcards ?? 0, "flashcard", "flashcards")}` : ""}.`}
             </Text>
           ) : null}
           <ErrorText>{save.isError ? saveErrorText(save.error, timezone) : null}</ErrorText>

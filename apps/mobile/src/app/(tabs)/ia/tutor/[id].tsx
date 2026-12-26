@@ -287,7 +287,11 @@ export default function TutorChatScreen() {
             }}
           />
         )}
-        <ErrorText>{chat.notice}</ErrorText>
+        {chat.notice ? (
+          <View testID="tutor-notice" style={styles.notice}>
+            <ErrorText>{chat.notice}</ErrorText>
+          </View>
+        ) : null}
         <AttachmentTray attachments={attachments} />
         <ModeChips
           disabled={chat.busy || !!attachBlock || (!text.trim() && !hasContext && sentFiles.length === 0)}
@@ -362,6 +366,7 @@ const styles = StyleSheet.create({
     paddingTop: tokens.space.md,
   },
   title: { paddingHorizontal: tokens.space.md, paddingVertical: tokens.space.sm, gap: tokens.space.xs },
+  notice: { paddingHorizontal: tokens.space.md, paddingVertical: tokens.space.sm },
   list: { flex: 1 },
   listContent: { paddingHorizontal: tokens.space.md },
   center: { flex: 1, justifyContent: "center", padding: tokens.space.md },

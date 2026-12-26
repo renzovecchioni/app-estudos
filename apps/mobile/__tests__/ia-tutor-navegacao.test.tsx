@@ -22,7 +22,7 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: async () => {},
 }));
 jest.mock("@/lib/reminders", () => ({ remindersSupported: false, syncReminder: jest.fn() }));
-jest.mock("@/api/client", () => ({ ...jest.requireActual("@/api/client"), api: jest.fn() }));
+jest.mock("@/api/client", () => require("./helpers/client").mockClient());
 jest.mock("@/lib/upload", () => ({ ...jest.requireActual("@/lib/upload"), pickPhoto: jest.fn() }));
 
 const apiMock = api as jest.Mock;
