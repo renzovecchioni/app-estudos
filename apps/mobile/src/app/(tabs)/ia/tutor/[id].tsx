@@ -1,12 +1,13 @@
 import { MessagesSquare } from "lucide-react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { aiErrorMessage, useConsent, useConversation, useDeleteConversation } from "@/api/ai";
 import { ApiError } from "@/api/client";
 import { useSubjectCards } from "@/api/learn";
+import { useDeleteFile } from "@/api/materials";
 import { useMe } from "@/api/productivity";
 import type { TutorMessageIn, TutorMessageOut } from "@/api/types";
 import { AttachmentTray } from "@/features/ia/AttachmentTray";
@@ -20,15 +21,24 @@ import { attachmentsBlock, tutorAttachmentIssue } from "@/features/ia/attachment
 import { stashShare } from "@/features/ia/aiShare";
 import { privacyHref, tutorHref } from "@/features/ia/routes";
 import { MODE_CHIPS, TUTOR_DISCLAIMER, TUTOR_TEXT_MAX, nextHintLevel, textLength, type ChipMode } from "@/features/ia/tutor";
-import { takeDraft, takeDraftAttachments } from "@/features/ia/tutorDrafts";
+import {
+  dropDraftFiles,
+  keepDraftFiles,
+  markMounted,
+  markUnmounted,
+  takeDraft,
+  takeDraftAttachments,
+  takeStaleDraftFileIds,
+} from "@/features/ia/tutorDrafts";
 import { useConsentGate } from "@/features/ia/useConsentGate";
 import { useTutorChat, type LastAnswer, type PendingMessage } from "@/features/ia/useTutorChat";
 import type { AttachmentItem } from "@/features/rede/composer";
+import { PrivateProfileNotice } from "@/features/rede/PrivateProfileNotice";
 import { RestrictedBanner } from "@/features/rede/RestrictedBanner";
 import { SaveToSubjectSheet } from "@/features/rede/SaveToSubjectSheet";
 import { newAiPostHref } from "@/features/rede/routes";
 import { useAttachments } from "@/features/rede/useAttachments";
-import { canParticipate } from "@/lib/participation";
+import { canPublish } from "@/lib/participation";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { ErrorState, ErrorText } from "@/ui/ErrorState";
@@ -99,6 +109,24 @@ export default function TutorChatScreen() {
     onConsentRequired: gate,
   });
 
+  // Sair sem o botão Voltar (voltar do sistema, gesto, navegar embora): os anexos já enviados e sem uso ficam
+  // guardados para esta conversa e a próxima tela do Tutor apaga os de outras conversas (ver `tutorDrafts`).
+  const pendingRef = useRef(chat.pending);
+  pendingRef.current = chat.pending;
+  const deleteFile = useDeleteFile();
+  const deleteRef = useRef(deleteFile.mutate);
+  deleteRef.current = deleteFile.mutate;
+  useEffect(() => {
+    dropDraftFiles(id); // a bandeja desta tela está viva (o que ficou guardado já foi lido ao montar)
+    markMounted(id);
+    takeStaleDraftFileIds(id).forEach((fileId) => deleteRef.current(fileId, { onError: () => {} }));
+    return () => {
+      markUnmounted(id);
+      const failed = pendingRef.current?.state === "failed" ? pendingRef.current.attachments : [];
+      keepDraftFiles(id, [...trayRef.current.items, ...failed]);
+    };
+  }, [id]);
+
   const messages = useMemo(() => conversation.data?.messages ?? [], [conversation.data]);
   const detail = conversation.data;
   const hasContext = messages.length > 0 || !!detail?.question_id || !!detail?.subject_id;
@@ -148,7 +176,8 @@ export default function TutorChatScreen() {
     stashShare(message.id, message.content);
     router.push(newAiPostHref(message.id), { withAnchor: true });
   }
-  const canShare = !!me.data && canParticipate(me.data);
+  // A mesma regra de `rede/novo.tsx`: perfil privado não publica (o aviso abaixo explica e leva ao perfil).
+  const canShare = !!me.data && canPublish(me.data);
   const lastAssistantId = [...messages].reverse().find((m) => m.role === "assistant")?.id;
   const subjectName = cards.data?.find((c) => c.subject_id === detail?.subject_id)?.name ?? null;
 
@@ -240,7 +269,12 @@ export default function TutorChatScreen() {
                     <Text variant="caption">Só o começo do PDF foi lido (o limite é de 20.000 caracteres).</Text>
                   ) : null}
                   {/* Quem não pode publicar vê por quê, uma vez, na última resposta (no lugar de Compartilhar). */}
-                  {message.id === lastAssistantId ? <RestrictedBanner crossTab /> : null}
+                  {message.id === lastAssistantId ? (
+                    <>
+                      <RestrictedBanner crossTab />
+                      <PrivateProfileNotice crossTab />
+                    </>
+                  ) : null}
                 </TutorBubble>
               );
             }}

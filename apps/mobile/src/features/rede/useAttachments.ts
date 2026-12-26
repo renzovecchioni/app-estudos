@@ -5,6 +5,10 @@ import { PickError, toFormData, type PickedFile } from "@/lib/upload";
 
 import { MAX_ATTACHMENTS, attachmentErrorMessage, type AttachmentItem } from "./composer";
 
+/** Maior `n` das chaves "anexo-n" da lista (0 se vazia). */
+const highestKey = (list: AttachmentItem[]) =>
+  list.reduce((max, a) => Math.max(max, Number(/^anexo-(\d+)$/.exec(a.key)?.[1] ?? 0)), 0);
+
 /**
  * Anexos de uma publicação ou mensagem: cada arquivo sobe na hora por `POST /files` e a tela guarda o `file_id`.
  * Remover da lista (ou cancelar o rascunho) também APAGA o arquivo no servidor (`DELETE /files/{id}`),
@@ -22,7 +26,9 @@ export function useAttachments(
   const upload = useUploadFile();
   const deleteFile = useDeleteFile();
   const ref = useRef<AttachmentItem[]>(options.initial ?? []);
-  const counter = useRef(0);
+  // O contador parte do maior número já usado: itens restaurados (rascunho) trazem as chaves de outra tela,
+  // e uma chave repetida faria `patch` e `remove` mexerem em dois anexos de uma vez.
+  const counter = useRef(highestKey(options.initial ?? []));
   const [items, setItems] = useState<AttachmentItem[]>(ref.current);
   const [pickError, setPickError] = useState<string | null>(null);
 

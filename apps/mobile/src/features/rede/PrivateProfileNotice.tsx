@@ -15,9 +15,10 @@ export const PRIVATE_PROFILE_TEXT = "Seu perfil é privado. Para publicar, deixe
 /**
  * Aviso para quem pode participar (comentar, seguir) mas não publicar. Fica separado do
  * `RestrictedBanner`, que cobre quem não pode nem participar. "Editar perfil" leva ao seletor de
- * visibilidade (Privado, Só seguidores, Público).
+ * visibilidade (Privado, Só seguidores, Público). `crossTab`: o aviso aparece fora da aba Você (ex.: aba IA):
+ * abrir a edição por outra aba exige `withAnchor`, senão a aba Você fica presa nela.
  */
-export function PrivateProfileNotice() {
+export function PrivateProfileNotice({ crossTab = false }: { crossTab?: boolean }) {
   const router = useRouter();
   const { colors } = useTheme();
   const me = useMe();
@@ -25,7 +26,13 @@ export function PrivateProfileNotice() {
   return (
     <Card color={colors.pastel.yellow} style={styles.card}>
       <Text tone="onPastel">{PRIVATE_PROFILE_TEXT}</Text>
-      <Button label="Editar perfil" variant="ghost" onPress={() => router.push("/voce/editar-perfil")} />
+      <Button
+        label="Editar perfil"
+        variant="ghost"
+        onPress={() =>
+          crossTab ? router.push("/voce/editar-perfil", { withAnchor: true }) : router.push("/voce/editar-perfil")
+        }
+      />
     </Card>
   );
 }

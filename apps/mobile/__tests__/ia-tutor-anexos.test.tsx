@@ -6,12 +6,15 @@ import type { ConversationOut, Material, Me, SentTutorMessage, TutorMessageIn, T
 import TutorChatScreen from "@/app/(tabs)/ia/tutor/[id]";
 import TutorListScreen from "@/app/(tabs)/ia/tutor/index";
 import { tutorAttachmentIssue } from "@/features/ia/attachments";
+import { PRIVATE_PROFILE_TEXT } from "@/features/rede/PrivateProfileNotice";
+import { saveDraft, takeStaleDraftFileIds } from "@/features/ia/tutorDrafts";
 import type { AttachmentItem } from "@/features/rede/composer";
 import * as upload from "@/lib/upload";
 
 import { consent, conversation, me as makeMe, tutorMessage, usage } from "./helpers/ai";
 import { renderScreen } from "./helpers/render";
 
+let mockRouteId = "c1";
 const mockRouter = {
   replace: jest.fn(),
   push: jest.fn(),
@@ -23,7 +26,7 @@ jest.mock("expo-router", () => {
   const React = require("react");
   return {
     useRouter: () => mockRouter,
-    useLocalSearchParams: () => ({ id: "c1" }),
+    useLocalSearchParams: () => ({ id: mockRouteId }),
     useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
   };
 });
@@ -121,6 +124,8 @@ beforeEach(() => {
   [pickImage, pickPdf, pickPhoto].forEach((fn) => fn.mockReset());
   Object.values(mockRouter).forEach((fn) => fn.mockClear());
   mockRouter.canGoBack.mockReturnValue(true);
+  mockRouteId = "c1";
+  takeStaleDraftFileIds("-"); // o guardado de anexos e memoria do modulo: nada passa de um teste para o outro
   conv = {};
   stored = [];
   mimes = {};
@@ -149,6 +154,7 @@ beforeEach(() => {
     if (path === "/ai/conversations") return { items: [], next_cursor: null };
     if (path === "/ai/conversations/c1" && method === "GET")
       return { ...conversation({ message_count: stored.length, ...conv }), messages: [...stored] };
+    if (path === "/ai/conversations/c2" && method === "GET") return { ...conversation({ id: "c2" }), messages: [] };
     if (path === "/ai/conversations/c1/messages" && method === "POST") return onSend(init!.body as TutorMessageIn);
     if (/^\/ai\/messages\/.+\/save-to-subject$/.test(path) && method === "POST") return onSave(path.split("/")[3]);
     throw new Error(`rota inesperada ${method} ${path}`);
@@ -548,6 +554,134 @@ describe("anexos sobrevivem ao reenvio sem novo upload", () => {
   });
 });
 
+// --- anexos que nao foram enviados: sair da tela ------------------------------------------------
+
+describe("sair da tela com anexos ainda nao enviados", () => {
+  /** Abre a conversa `to` (a tela anterior ja saiu): outra tela do Tutor montando. */
+  async function openOther(to: string) {
+    mockRouteId = to;
+    const view = await renderScreen(<TutorChatScreen />);
+    await screen.findByLabelText("Escreva sua pergunta");
+    return view;
+  }
+
+  test("sair sem passar pelo botao (voltar do sistema) guarda a bandeja e reabrir a devolve, sem apagar", async () => {
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("fica.jpg"));
+    await screen.findByLabelText("Remover anexo fica.jpg");
+    await first.unmount(); // o botao Voltar da tela NAO foi tocado
+    expect(deletes()).toEqual([]);
+
+    await openChat();
+    expect(await screen.findByLabelText("Remover anexo fica.jpg")).toBeTruthy();
+    expect(deletes()).toEqual([]);
+    await type("agora sim");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(sendsOf()[0].file_ids).toEqual(["f1"]); // o mesmo arquivo que ja estava no servidor
+    expect(uploads()).toHaveLength(1);
+  });
+
+  test("a bandeja de uma conversa abandonada nao fica vazando: abrir OUTRA conversa apaga os arquivos dela", async () => {
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("a.jpg"));
+    await attach(pickPhoto, "Tirar foto", image("b.jpg"));
+    await screen.findByLabelText("Remover anexo b.jpg");
+    await first.unmount();
+    expect(deletes()).toEqual([]); // ainda pode ser reaberta
+
+    await openOther("c2");
+    await waitFor(() => expect(deletes().sort()).toEqual(["/files/f1", "/files/f2"]));
+    expect(screen.queryByLabelText("Remover anexo a.jpg")).toBeNull();
+  });
+
+  test("arquivo que foi na mensagem nunca e apagado, nem ao sair e abrir outra conversa", async () => {
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("enviada.jpg"));
+    await type("oi");
+    await screen.findByLabelText("Remover anexo enviada.jpg");
+    await fireEvent.press(sendButton());
+    await screen.findByText("Resposta 1");
+    await first.unmount();
+    await openOther("c2");
+    await act(async () => {});
+    expect(deletes()).toEqual([]);
+  });
+
+  test("uma conversa que continua aberta nao perde a bandeja quando outra abre", async () => {
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("viva.jpg"));
+    await screen.findByLabelText("Remover anexo viva.jpg");
+    await openOther("c2");
+    await act(async () => {});
+    expect(deletes()).toEqual([]);
+    expect(first.getByLabelText("Remover anexo viva.jpg")).toBeTruthy(); // continua na tela da conversa 1
+  });
+
+  test("mensagem que falhou com anexos e a tela some: os anexos voltam a bandeja ao reabrir", async () => {
+    onSend = async () => {
+      throw new ApiError(502, "x", false, { code: "provider_error" });
+    };
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("falhou.jpg"));
+    await type("oi");
+    await screen.findByLabelText("Remover anexo falhou.jpg");
+    await fireEvent.press(sendButton());
+    await screen.findByText("Não enviada");
+    await first.unmount();
+    expect(deletes()).toEqual([]);
+    onSend = async (body) => saveAndAnswer(body);
+    await openChat();
+    expect(await screen.findByLabelText("Remover anexo falhou.jpg")).toBeTruthy();
+  });
+});
+
+describe("chaves dos anexos restaurados", () => {
+  test("rascunho restaurado + arquivo novo: remover um nao mexe no outro e file_ids nao repete", async () => {
+    // O rascunho guardado ao sair (termos revogados) traz o item com a chave que ele tinha na tela anterior.
+    const old: AttachmentItem = {
+      key: "anexo-1",
+      picked: { uri: "file:///velho.jpg", name: "velho.jpg", mimeType: "image/jpeg" },
+      name: "velho.jpg",
+      mime: "image/jpeg",
+      status: "done",
+      fileId: "velho",
+    };
+    saveDraft("c1", "", [old]);
+    await openChat();
+    expect(await screen.findByLabelText("Remover anexo velho.jpg")).toBeTruthy();
+    await attach(pickPhoto, "Tirar foto", image("novo.jpg"));
+    await screen.findByLabelText("Remover anexo novo.jpg");
+    // Os dois estao na bandeja, cada um com o seu arquivo.
+    expect(screen.getByLabelText("Remover anexo velho.jpg")).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText("Remover anexo velho.jpg"));
+    await waitFor(() => expect(deletes()).toEqual(["/files/velho"]));
+    expect(screen.getByLabelText("Remover anexo novo.jpg")).toBeTruthy();
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(sendsOf()[0].file_ids).toEqual(["f1"]);
+  });
+
+  test("os dois juntos: file_ids leva cada id uma vez so", async () => {
+    const old: AttachmentItem = {
+      key: "anexo-1",
+      picked: { uri: "file:///velho.jpg", name: "velho.jpg", mimeType: "image/jpeg" },
+      name: "velho.jpg",
+      mime: "image/jpeg",
+      status: "done",
+      fileId: "velho",
+    };
+    saveDraft("c1", "", [old]);
+    await openChat();
+    await attach(pickPhoto, "Tirar foto", image("novo.jpg"));
+    await screen.findByLabelText("Remover anexo novo.jpg");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(sendsOf()[0].file_ids).toEqual(["velho", "f1"]);
+  });
+});
+
 // --- contexto ----------------------------------------------------------------------------------
 
 describe("contexto: materia, material de apoio e historico", () => {
@@ -715,6 +849,24 @@ describe("acoes da resposta: salvar e compartilhar", () => {
     expect(maybeButton("Compartilhar na Rede")).toBeNull();
     // Salvar na propria biblioteca continua livre.
     expect(button("Salvar resposta na matéria")).toBeTruthy();
+  });
+
+  test("perfil privado (o padrao de quem acabou de entrar): sem Compartilhar, com a explicacao e o caminho", async () => {
+    me = makeMe({ profile_visibility: "private" }); // adulto, com username, mas privado: `canPublish` falso
+    await openChat({ messages: answered() });
+    expect(await screen.findByText(PRIVATE_PROFILE_TEXT)).toBeTruthy();
+    expect(maybeButton("Compartilhar na Rede")).toBeNull();
+    expect(screen.queryByText(/Para publicar, comentar e seguir/)).toBeNull(); // nao e menor nem sem username
+    await fireEvent.press(button("Editar perfil"));
+    expect(mockRouter.push).toHaveBeenCalledWith("/voce/editar-perfil", { withAnchor: true });
+    expect(mockRouter.push).toHaveBeenCalledTimes(1);
+  });
+
+  test("perfil so para seguidores ja pode publicar: Compartilhar aparece e nao ha aviso", async () => {
+    me = makeMe({ profile_visibility: "followers" });
+    await openChat({ messages: answered() });
+    expect(await screen.findByRole("button", { name: "Compartilhar na Rede" })).toBeTruthy();
+    expect(screen.queryByText(PRIVATE_PROFILE_TEXT)).toBeNull();
   });
 
   test("o aviso leva a editar o perfil pela aba Voce (withAnchor)", async () => {
