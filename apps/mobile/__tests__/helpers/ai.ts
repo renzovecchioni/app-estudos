@@ -72,6 +72,7 @@ export const tutorMessage = (over: Partial<TutorMessageOut> = {}): TutorMessageO
   ai_generated: false,
   model: null,
   files: [],
+  client_id: null,
   created_at: "2026-12-26T10:00:00Z",
   ...over,
 });

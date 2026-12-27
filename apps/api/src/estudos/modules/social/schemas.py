@@ -76,6 +76,8 @@ class PostIn(BaseModel):
     # Resposta do Tutor (do proprio autor) que originou o post: e a UNICA forma de marcar o post
     # como gerado por IA. A flag `ai_generated` mandada no corpo e descartada em `_drop_flag`.
     ai_message_id: UUID | None = None
+    # Chave de idempotencia: repetir a mesma devolve o post ja criado, sem ler o resto do corpo.
+    client_id: UUID | None = None
 
     @model_validator(mode="before")
     @classmethod

@@ -715,6 +715,70 @@ async def test_concurrent_posts_with_the_same_file_attach_once(client, slow_comm
         assert await s.scalar(select(func.count()).select_from(PostAttachment)) == 1
 
 
+# --- idempotencia (`client_id`) --------------------------------------------------------------
+
+
+async def test_repeated_client_id_returns_same_post(client):
+    ana = await author(client)
+    await seed_posts(ana["id"], 29)  # a vaga do dia e uma so: a repeticao nao passa pelo teto
+    fields = {"client_id": str(uuid4()), "attachment_file_ids": [await upload(client, ana)]}
+    first, again = await publish(client, ana, **fields), await publish(client, ana, **fields)
+    assert (first.status_code, again.status_code) == (201, 201), again.text
+    assert again.json() == first.json()
+    assert await count_posts(ana["id"]) == 30
+
+
+async def test_simultaneous_client_id_creates_one_post(client, slow_commit):
+    ana = await author(client)
+    fields = {"client_id": str(uuid4()), "attachment_file_ids": [await upload(client, ana)]}
+    results = await asyncio.gather(*[publish(client, ana, **fields) for _ in range(3)])
+    assert [r.status_code for r in results] == [201] * 3, [r.text for r in results]
+    assert len({r.json()["id"] for r in results}) == 1
+    assert await count_posts(ana["id"]) == 1
+
+
+async def test_client_id_of_another_author_is_independent(client):
+    ana, bia = await author(client, "ana"), await author(client, "bia")
+    key = str(uuid4())
+    mine = await publish(client, ana, body="da ana", client_id=key)
+    theirs = await publish(client, bia, body="da bia", client_id=key)
+    assert (mine.status_code, theirs.status_code) == (201, 201)
+    assert theirs.json()["id"] != mine.json()["id"] and theirs.json()["body"] == "da bia"
+
+
+async def test_repeat_of_a_deleted_post_is_404_and_of_a_hidden_one_is_under_review(client):
+    ana = await author(client)
+    deleted, hidden = str(uuid4()), str(uuid4())
+    pid = (await publish(client, ana, client_id=deleted)).json()["id"]
+    await client.delete(f"/posts/{pid}", headers=auth(ana))
+    assert (await publish(client, ana, client_id=deleted)).status_code == 404
+
+    pid = (await publish(client, ana, client_id=hidden)).json()["id"]
+    async with SessionLocal() as s:
+        await s.execute(update(Post).where(Post.id == UUID(pid)).values(hidden_at=NOW))
+        await s.commit()
+    r = await publish(client, ana, client_id=hidden)
+    assert (r.status_code, r.json()["id"], r.json()["status"]) == (201, pid, "em_analise")
+    assert await count_posts(ana["id"]) == 2
+
+
+async def test_repeat_after_losing_permission_is_403(client):
+    ana = await author(client)
+    key = str(uuid4())
+    assert (await publish(client, ana, client_id=key)).status_code == 201
+    async with SessionLocal() as s:
+        await s.execute(update(User).where(User.username == "ana").values(birth_date=None))
+        await s.commit()
+    assert (await publish(client, ana, client_id=key)).status_code == 403
+
+
+async def test_posts_without_client_id_are_never_merged(client):
+    ana = await author(client)
+    ids = {(await publish(client, ana)).json()["id"] for _ in range(2)}
+    assert len(ids) == 2
+    assert (await publish(client, ana, client_id="abc")).status_code == 422
+
+
 async def test_rate_limit_is_six_per_minute(client):
     ana = await author(client)
     for _ in range(6):

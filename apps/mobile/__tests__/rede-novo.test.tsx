@@ -108,8 +108,10 @@ function serve(server: Server = {}) {
   });
 }
 
-const posts = () =>
+const sentPosts = () =>
   apiMock.mock.calls.filter(([p, i]) => p === "/posts" && i?.method === "POST").map(([, i]) => i.body as PostIn);
+/** O corpo sem a chave de idempotência, que é sorteada (ver "Nova publicação: idempotência"). */
+const posts = () => sentPosts().map(({ client_id: _key, ...body }) => body);
 
 const deletes = () =>
   apiMock.mock.calls.filter(([p, i]) => String(p).startsWith("/files/") && i?.method === "DELETE").map(([p]) => p);
@@ -905,6 +907,38 @@ describe("Nova publicação: envio", () => {
     await screen.findByText("Muitas requisicoes");
     await type("Texto da publicação", "xy");
     expect(screen.queryByText("Muitas requisicoes")).toBeNull();
+  });
+});
+
+describe("Nova publicação: idempotência", () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const failOnce = () => {
+    let calls = 0;
+    return () => (++calls === 1 ? new ApiError(0, "Sem conexão com o servidor", true) : created());
+  };
+
+  test("tentar de novo sem mudar nada repete o mesmo client_id", async () => {
+    await open({ post: failOnce() });
+    await type("Texto da publicação", "oi");
+    await fireEvent.press(publish());
+    await screen.findByText(/Sem conexão com a internet/);
+    await fireEvent.press(publish());
+    await waitFor(() => expect(mockRouter.back).toHaveBeenCalledTimes(1));
+    expect(sentPosts()).toHaveLength(2);
+    expect(sentPosts()[0].client_id).toMatch(UUID);
+    expect(sentPosts()[1]).toEqual(sentPosts()[0]);
+  });
+
+  test("editar depois da falha é outra publicação: client_id novo (senão a edição se perderia)", async () => {
+    await open({ post: failOnce() });
+    await type("Texto da publicação", "oi");
+    await fireEvent.press(publish());
+    await screen.findByText(/Sem conexão com a internet/);
+    await type("Texto da publicação", "oi, pessoal");
+    await fireEvent.press(publish());
+    await waitFor(() => expect(sentPosts()).toHaveLength(2));
+    expect(sentPosts()[1].client_id).toMatch(UUID);
+    expect(sentPosts()[1].client_id).not.toBe(sentPosts()[0].client_id);
   });
 });
 

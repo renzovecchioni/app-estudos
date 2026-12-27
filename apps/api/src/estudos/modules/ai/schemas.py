@@ -156,6 +156,8 @@ class MessageIn(BaseModel):
     hint_level: Annotated[int, Field(ge=1, le=3)] | None = None
     file_ids: _IdList = []
     material_ids: _IdList = []
+    # Chave de idempotência: repetir a mesma devolve a troca já gravada, sem ler o resto do corpo.
+    client_id: UUID | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -183,6 +185,7 @@ class MessageOut(BaseModel):
     ai_generated: bool  # verdadeiro nas mensagens do assistente
     model: str | None
     files: list[MessageFileOut]
+    client_id: UUID | None  # o do envio, só na pergunta: o app reconhece a própria mensagem
     created_at: datetime
 
 
@@ -197,6 +200,9 @@ class ChatUsageOut(BaseModel):
 
 
 class SentMessageOut(BaseModel):
+    """Na repetição de um `client_id` as mensagens e o uso são os gravados; `sources_used` vem vazio
+    e `truncated`/`pdf_truncated` falsos, porque o servidor não os guarda."""
+
     user_message: MessageOut
     assistant_message: MessageOut
     sources_used: list[str]

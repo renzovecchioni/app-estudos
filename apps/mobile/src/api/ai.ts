@@ -113,6 +113,7 @@ const CODE_TEXT: Record<string, string> = {
     "Não deu para confirmar se o pedido chegou. Ele pode ter sido criado: confira em Seus rascunhos antes de tentar de novo.",
   maybe_recording:
     "Não deu para confirmar o cadastro da gravação com o servidor. Nada foi gravado nem cobrado. Confira a conexão e tente de novo.",
+  in_progress: "A IA ainda está respondendo esta mensagem. Espere um pouco e tente de novo.",
   invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 
@@ -302,10 +303,10 @@ export function useCreateConversation() {
 }
 
 /**
- * Envia uma mensagem e devolve a resposta inteira (sem streaming). A rota NÃO tem chave de
- * idempotência: reenviar o mesmo corpo grava de novo. Por isso quem repete depois de um erro de rede
- * confere antes se a conversa já tem a mensagem (ver `useTutorChat`). Ao dar certo, a pergunta e a
- * resposta entram no cache da conversa e a lista e o uso são relidos.
+ * Envia uma mensagem e devolve a resposta inteira (sem streaming). Reenviar o mesmo `client_id` devolve
+ * a troca já gravada, ou 409 `in_progress` enquanto a primeira ainda está no modelo (ver
+ * `useTutorChat`). Ao dar certo, a pergunta e a resposta entram no cache da conversa e a lista e o uso
+ * são relidos.
  */
 export function useSendTutorMessage(conversationId: string) {
   const queryClient = useQueryClient();

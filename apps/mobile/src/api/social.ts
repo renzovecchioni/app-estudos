@@ -322,6 +322,7 @@ const invalidateBlockedInCommunities = (queryClient: QueryClient) =>
 
 // --- escrita -----------------------------------------------------------------------------------
 
+/** Repetir o mesmo `client_id` devolve a publicação já criada, sem criar outra. */
 export function useCreatePost() {
   const queryClient = useQueryClient();
   return useMutation({

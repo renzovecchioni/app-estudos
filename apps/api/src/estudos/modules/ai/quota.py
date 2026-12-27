@@ -5,6 +5,11 @@
 na mesma transacao do resultado. Quem devolve a cota e depois levanta erro precisa dar
 `await session.commit()` antes, senao o rollback da sessao desfaz a devolucao.
 
+`client_id` (opcional) e a chave de idempotencia do pedido: por usuario, no maximo uma reserva
+aberta ou acertada com a mesma chave (`uq_ai_usage_user_client`). `failed` e `released` nao contam,
+entao a chamada que falhou pode ser repetida. A reserva devolvida perde a chave: se a chamada dela
+ainda terminar e for acertada, nao colide com a que a substituiu.
+
 Reserva sem acerto final deixa de contar depois de `RESERVATION_TTL` (15 min) ou, em `recording`,
 de `RECORDING_RESERVATION_TTL` (6 h): a entrada unica da gravacao fica aberta enquanto a aula e
 transcrita e resumida. A manutencao do worker (`retention.purge_expired`) fecha as vencidas, com os
@@ -64,6 +69,20 @@ class QuotaExceeded(HTTPException):
             {"code": "quota_exceeded", "which": which, **meter.model_dump(mode="json")},
             headers={"Retry-After": str(max(1, wait))},
         )
+
+
+class RequestInProgress(HTTPException):
+    """409: o pedido com este `client_id` ainda esta no provedor."""
+
+    def __init__(self) -> None:
+        super().__init__(status.HTTP_409_CONFLICT, {"code": "in_progress"})
+
+
+class ClientIdReused(HTTPException):
+    """409: o `client_id` ja foi acertado. Quem chama procura antes o resultado gravado."""
+
+    def __init__(self) -> None:
+        super().__init__(status.HTTP_409_CONFLICT, {"code": "client_id_reused"})
 
 
 def estimate_tokens(text_chars: int, request: LLMRequest) -> int:
@@ -168,6 +187,30 @@ async def _meters(session: AsyncSession, user: User, now: datetime) -> dict[str,
     }
 
 
+async def _claim_client_id(
+    session: AsyncSession, user_id: UUID, client_id: UUID, now: datetime
+) -> None:
+    """Libera a chave se a reserva dela venceu; levanta se o pedido ainda roda ou ja terminou."""
+    usage = await session.scalar(
+        select(AiUsage)
+        .where(
+            AiUsage.user_id == user_id,
+            AiUsage.client_id == client_id,
+            AiUsage.status.in_(("reserved", "settled")),
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if usage is None:
+        return
+    if usage.status == "settled":
+        raise ClientIdReused
+    if usage.created_at >= now - RESERVATION_TTL:
+        raise RequestInProgress
+    usage.status, usage.client_id = "released", None
+    await session.flush()
+
+
 async def reserve(
     session: AsyncSession,
     user: User,
@@ -178,14 +221,18 @@ async def reserve(
     minutes: int = 0,
     ref_type: str | None = None,
     ref_id: UUID | None = None,
+    client_id: UUID | None = None,
 ) -> Reservation:
-    """Reserva a cota e faz commit; `QuotaExceeded` (429) se nao couber."""
+    """Reserva a cota e faz commit; `QuotaExceeded` (429) se nao couber. Com `client_id` repetido,
+    `RequestInProgress` ou `ClientIdReused` (409), conferidos antes da cota."""
     est_tokens, minutes = _count(est_tokens), _count(minutes)
     # Uma reserva por vez por usuario: a soma abaixo ja ve a anterior. O commit solta a trava.
     await session.execute(
         select(func.pg_advisory_xact_lock(func.hashtext("ai_quota"), func.hashtext(str(user.id))))
     )
     now = clock.utcnow()
+    if client_id is not None:
+        await _claim_client_id(session, user.id, client_id, now)
     meters = await _meters(session, user, now)
 
     # O mes vem antes: com os dois esgotados, o `Retry-After` do dia mandaria voltar cedo demais.
@@ -211,6 +258,7 @@ async def reserve(
         est_minutes=minutes,
         ref_type=ref_type,
         ref_id=ref_id,
+        client_id=client_id,
         local_day=today,
         local_month=today.replace(day=1),
         created_at=now,
@@ -288,10 +336,10 @@ async def settle_failed(
 
 
 async def release(session: AsyncSession, reservation: Reservation) -> None:
-    """Devolve a reserva inteira. Nao mexe em entrada ja fechada."""
+    """Devolve a reserva inteira e solta o `client_id`. Nao mexe em entrada ja fechada."""
     usage = await _lock_unsettled(session, reservation)
     if usage is not None:
-        usage.status = "released"
+        usage.status, usage.client_id = "released", None
         await session.flush()
 
 
