@@ -251,6 +251,8 @@ let queryClient: { isFetching: () => number; isMutating: () => number } | undefi
 async function settle() {
   await wait(60);
   for (let i = 0; i < 50 && (queryClient?.isFetching() || queryClient?.isMutating()); i++) await wait(20);
+  // O TanStack Query entrega o resultado à tela num `setTimeout(0)` depois de zerar os contadores.
+  await wait(20);
 }
 const heading = (name: string) => screen.queryByRole("header", { name }) !== null;
 const isDisabled = (el: { props: { accessibilityState?: { disabled?: boolean } } }) => !!el.props.accessibilityState?.disabled;
