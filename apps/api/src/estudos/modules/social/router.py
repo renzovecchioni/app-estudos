@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from estudos.core.deps import CurrentUser, SessionDep
-from estudos.core.ratelimit import rate_limit
+from estudos.core.ratelimit import rate_limit, user_rate_limit
 from estudos.core.storage import get_storage
 from estudos.modules.materials.schemas import MaterialOut
 from estudos.modules.profiles.service import visible_profile
@@ -170,7 +170,9 @@ async def list_profile_posts(
     return {"items": items, "next_cursor": next_cursor}
 
 
-@feed_router.get("", response_model=FeedPage)
+@feed_router.get(
+    "", response_model=FeedPage, dependencies=[Depends(user_rate_limit("feed", 60, 60))]
+)
 async def get_feed(
     user: CurrentUser,
     session: SessionDep,

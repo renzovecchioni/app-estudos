@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -58,8 +59,14 @@ async def register(session: AsyncSession, data: RegisterIn) -> TokenOut:
     return await _issue_tokens(session, user.id)
 
 
-async def login(session: AsyncSession, email: str, password: str) -> TokenOut:
+async def login(
+    session: AsyncSession, email: str, password: str, before_verify: Callable[[], None]
+) -> TokenOut:
+    """`before_verify` pode recusar o pedido (limite de falhas). Ele roda depois da consulta ao
+    banco e nada entre ele, a verificacao da senha e o `AuthError` pode ter `await`: e o que
+    impede pedidos simultaneos de passar do limite."""
     user = await session.scalar(select(User).where(User.email == normalize_email(email)))
+    before_verify()
     # verify_password roda mesmo sem usuario, para nao revelar se o e-mail existe pelo tempo
     if not verify_password(password, user.password_hash if user else None) or user is None:
         raise AuthError

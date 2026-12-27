@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from estudos.core.deps import SessionDep
-from estudos.core.ratelimit import rate_limit
+from estudos.core.ratelimit import FailureLimit, rate_limit
 from estudos.modules.auth import service
 from estudos.modules.auth.schemas import LoginIn, RefreshIn, TokenOut
 from estudos.modules.users.schemas import RegisterIn
@@ -9,6 +9,10 @@ from estudos.modules.users.schemas import RegisterIn
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _INVALID = HTTPException(status.HTTP_401_UNAUTHORIZED, "Credenciais invalidas")
+
+# Alem do limite por IP: 20 senhas erradas em 15 min travam o e-mail (existente ou nao), de
+# qualquer IP. So falhas contam e pedido bloqueado nao conta, entao o bloqueio nao se estende.
+login_failures = FailureLimit(20, 15 * 60)
 
 
 @router.post(
@@ -26,9 +30,13 @@ async def register(body: RegisterIn, session: SessionDep):
 
 @router.post("/login", response_model=TokenOut, dependencies=[Depends(rate_limit("login", 10, 60))])
 async def login(body: LoginIn, session: SessionDep):
+    email = service.normalize_email(body.email)
     try:
-        return await service.login(session, body.email, body.password)
+        return await service.login(
+            session, email, body.password, before_verify=lambda: login_failures.check(email)
+        )
     except service.AuthError:
+        login_failures.fail(email)
         raise _INVALID from None
 
 

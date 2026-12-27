@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from estudos.core.deps import CurrentUser, SessionDep
-from estudos.core.ratelimit import rate_limit
+from estudos.core.ratelimit import rate_limit, user_rate_limit
 from estudos.modules.profiles import service
 from estudos.modules.profiles.models import Block
 from estudos.modules.profiles.schemas import (
@@ -121,7 +121,11 @@ async def list_following(
     return {"items": people, "next_cursor": next_cursor}
 
 
-@profiles_router.get("/{username}", response_model=PublicProfile)
+@profiles_router.get(
+    "/{username}",
+    response_model=PublicProfile,
+    dependencies=[Depends(user_rate_limit("profile_lookup", 60, 60))],
+)
 async def get_public_profile(username: str, user: CurrentUser, session: SessionDep):
     return await service.public_profile(session, user, username)
 
