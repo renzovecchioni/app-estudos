@@ -76,7 +76,10 @@ def test_load_refuses_any_other_database(path, refused):
     assert f"'{refused}'" in str(err.value) and "segredo" not in str(err.value)
 
 
-@pytest.mark.parametrize("args", [["load_seed.py"], ["load_test.py", "feed"]])
+@pytest.mark.parametrize(
+    "args",
+    [["load_seed.py"], ["load_test.py", "feed"], ["load_seed_explain.py"], ["explain_queries.py"]],
+)
 def test_load_scripts_refuse_before_opening_a_connection(args):
     """Porta 1, onde nada escuta: a recusa tem de vir do guard."""
     r = subprocess.run(

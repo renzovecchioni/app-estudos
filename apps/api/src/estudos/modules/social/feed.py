@@ -7,7 +7,7 @@ resultado vira `PostOut` por `build_post_outs`, UMA chamada por pagina.
 
 from datetime import timedelta
 
-from sqlalchemy import and_, exists, or_, select, tuple_
+from sqlalchemy import Select, and_, any_, exists, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from estudos.core.pagination import decode_cursor, encode_cursor
@@ -64,15 +64,34 @@ def _in_my_communities(viewer: User):
     return and_(labelled, ~author_banned_from_community())
 
 
+def _any_of(query: Select):
+    """`ANY(ARRAY(query))`: a subconsulta roda uma vez e o resultado serve de chave de indice."""
+    return any_(func.array(query.scalar_subquery()))
+
+
 async def following_feed(session: AsyncSession, viewer: User, cursor: str | None) -> FeedPage:
     """Posts dos seguidos (aceitos), das comunidades publicas de que `viewer` e membro ativo e os
     proprios, mais novos primeiro, 20 por pagina."""
     # Seguimento so vale para quem participa da rede: em menor restrito ou sem username, um
     # vinculo antigo pode ter sobrado (a idade pode ter mudado). As comunidades tem a propria
     # regra: o adulto que perdeu o username continua membro, entao segue vendo os posts delas.
-    chosen = or_(Post.author_id == viewer.id, _in_my_communities(viewer))
+    # As duas listas viram vetores (`= ANY(ARRAY(...))`) para o Postgres combinar os indices por
+    # autor e por comunidade. Com `EXISTS` dentro do `OR` ele percorria os posts um a um ate
+    # juntar uma pagina: todos, para quem segue pouca gente.
+    mine = select(Community.id).where(
+        Community.visibility == "public",
+        visible_communities(viewer),
+        membership_is(viewer, "active"),
+    )
+    chosen = or_(
+        Post.author_id == viewer.id,
+        and_(Post.community_id == _any_of(mine), ~author_banned_from_community()),
+    )
     if can_participate(viewer.birth_date, viewer.username):
-        chosen = or_(chosen, _followed_by(viewer))
+        followed = select(Follow.followee_id).where(
+            Follow.follower_id == viewer.id, Follow.status == "accepted"
+        )
+        chosen = or_(chosen, Post.author_id == _any_of(followed))
     query = select(Post).where(chosen, visible_posts(viewer))
     if cursor is not None:
         before_at, before_id = decode_cursor(cursor)

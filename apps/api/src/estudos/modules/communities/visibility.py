@@ -295,6 +295,7 @@ def author_is_adult() -> ColumnElement[bool]:
         select(User.id)
         .where(User.id == Message.author_id, adult_filter())
         .correlate(Message)
+        .offset(0)
         .exists()
     )
 
@@ -306,11 +307,14 @@ def readable_messages(viewer: User) -> ColumnElement[bool]:
     com o autor em nenhum sentido e, em comunidade publica, autor maior de idade). Nao depende
     de `Channel`, `Community` nem do autor na consulta externa.
     """
+    # `OFFSET 0` nas subconsultas: sem ele o Postgres pode troca-las por um hash de TODOS os
+    # canais ou adultos do banco, em vez de uma busca pela chave a cada mensagem.
     in_private_community = (
         select(Channel.id)
         .join(Community, Community.id == Channel.community_id)
         .where(Channel.id == Message.channel_id, Community.visibility == "private")
         .correlate(Message)
+        .offset(0)
         .exists()
     )
     return and_(
@@ -318,6 +322,7 @@ def readable_messages(viewer: User) -> ColumnElement[bool]:
         select(Channel.id)
         .where(Channel.id == Message.channel_id, readable_channels(viewer))
         .correlate(Message)
+        .offset(0)
         .exists(),
         or_(
             Message.author_id == viewer.id,
