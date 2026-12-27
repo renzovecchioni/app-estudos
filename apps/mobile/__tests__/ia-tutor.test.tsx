@@ -534,6 +534,39 @@ describe("falha incerta: repetir com o mesmo client_id nao duplica", () => {
     expect(sends).toHaveLength(1);
   });
 
+  test("Editar depois de falha incerta: sem mudar nada repete o client_id; com o texto mudado, nao", async () => {
+    onSend = async (body) => {
+      if (sends.length % 2 === 1) throw LOST;
+      return saveAndAnswer(body);
+    };
+    await openChat();
+    await type("Explique P(A|B)");
+    await fireEvent.press(sendButton());
+    await fireEvent.press(await screen.findByRole("button", { name: "Editar mensagem" }));
+    await fireEvent.press(sendButton()); // o mesmo conteudo: nao pode ser cobrado de novo
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(sends[1]).toEqual(sends[0]);
+
+    await type("E P(B|A)?");
+    await fireEvent.press(sendButton());
+    await fireEvent.press(await screen.findByRole("button", { name: "Editar mensagem" }));
+    await type("E P(B|A), por quê?");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText("Resposta 2")).toBeTruthy();
+    expect(new Set(sends.map((b) => b.client_id)).size).toBe(3);
+  });
+
+  test("client_id_reused tem texto proprio, nao 'conversa cheia'", async () => {
+    onSend = async () => {
+      throw new ApiError(409, "Erro 409", false, { code: "client_id_reused" });
+    };
+    await openChat();
+    await type("Oi");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText(/Use Editar mensagem e envie de novo/)).toBeTruthy();
+    expect(screen.queryByText(/chegou ao limite de mensagens/)).toBeNull();
+  });
+
   test("mensagem igual de outro envio nao conta como entregue", async () => {
     onSend = async (body) => {
       saveAndAnswer({ ...body, client_id: "de-outro-aparelho" });

@@ -91,10 +91,14 @@ export function useAttachments(
     if (item?.status === "done" && item.fileId) discardRemote(item.fileId);
   }
 
-  /** Cancelar o rascunho: apaga todos os arquivos já enviados (NÃO usar quando a publicação falha). */
-  function discardAll() {
-    const sent = ref.current.flatMap((a) => (a.status === "done" && a.fileId ? [a.fileId] : []));
-    update(() => []);
+  /**
+   * Cancelar o rascunho: apaga todos os arquivos já enviados (NÃO usar quando a publicação falha).
+   * Os de `keep` ficam na lista e no servidor.
+   */
+  function discardAll(keep?: ReadonlySet<string>) {
+    const kept = (a: AttachmentItem) => !!a.fileId && !!keep?.has(a.fileId);
+    const sent = ref.current.flatMap((a) => (a.status === "done" && a.fileId && !kept(a) ? [a.fileId] : []));
+    update((list) => list.filter(kept));
     sent.forEach(discardRemote);
   }
 

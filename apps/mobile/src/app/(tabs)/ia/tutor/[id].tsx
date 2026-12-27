@@ -140,10 +140,12 @@ export default function TutorChatScreen() {
   const goBack = () => {
     // Anexos que subiram e não foram usados (na bandeja ou na mensagem que falhou) saem do servidor: senão
     // ficam contando no teto de arquivos sem uso. Em uso (mensagem que chegou mesmo assim), o servidor recusa
-    // a exclusão (409) e nada se perde.
-    if (chat.pending?.state === "failed") attachments.restore(chat.pending.attachments);
-    attachments.getItems().forEach((a) => a.fileId && discardedIds.current.add(a.fileId));
-    attachments.discardAll();
+    // a exclusão (409) e nada se perde. Os de um envio incerto não: o servidor pode estar prestes a usá-los,
+    // então o cleanup de desmontar os guarda como rascunho desta conversa.
+    const keep = chat.uncertainFileIds();
+    if (chat.pending?.state === "failed" && !chat.pending.uncertain) attachments.restore(chat.pending.attachments);
+    attachments.getItems().forEach((a) => a.fileId && !keep.has(a.fileId) && discardedIds.current.add(a.fileId));
+    attachments.discardAll(keep);
     if (router.canGoBack()) router.back();
     else router.replace(tutorHref());
   };

@@ -71,6 +71,23 @@ async def _reserve(user, kind="chat", *, tier="capable", **extra) -> quota.Reser
         return await quota.reserve(s, user, kind, tier=tier, **extra)
 
 
+@pytest.mark.parametrize(
+    ("kind", "ttl"),
+    [("chat", quota.RESERVATION_TTL), ("recording", quota.RECORDING_RESERVATION_TTL)],
+)
+async def test_client_id_is_held_for_the_ttl_of_its_kind(user, at, kind, ttl):
+    key = uuid4()
+    await _reserve(user, kind, client_id=key)
+    at(NOW + ttl)
+    with pytest.raises(quota.RequestInProgress):
+        await _reserve(user, kind, client_id=key)
+    at(NOW + ttl + timedelta(seconds=1))
+    await _reserve(user, kind, client_id=key)
+    async with SessionLocal() as s:
+        rows = await s.execute(select(AiUsage.status, AiUsage.client_id))
+        assert {tuple(row) for row in rows} == {("released", None), ("reserved", key)}
+
+
 async def _settle(reservation, *, model="modelo", input_tokens=0, output_tokens=0, **extra) -> None:
     async with SessionLocal() as s:
         await quota.settle(

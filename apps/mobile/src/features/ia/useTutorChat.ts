@@ -22,6 +22,11 @@ export type PendingMessage = {
   /** `verifying`: relendo a conversa para ver se a resposta já chegou (sem botões). */
   state: "sending" | "verifying" | "failed" | "sent";
   error: string | null;
+  /**
+   * Algum envio desta entrada ficou sem resposta clara: o servidor ainda pode gravá-la, com os anexos.
+   * Uma falha posterior não desfaz isso (pode ter vindo antes de o servidor olhar o `client_id`).
+   */
+  uncertain: boolean;
   /** Com `sent`: id da mensagem do servidor que a substitui. */
   serverId: string | null;
 };
@@ -90,6 +95,9 @@ function isDelivered(messages: TutorMessageOut[], entry: PendingMessage): boolea
   return messages.some((m) => m.client_id === entry.body.client_id);
 }
 
+/** O conteúdo de um envio, sem a chave de idempotência. */
+const contentOf = ({ client_id: _key, ...body }: TutorMessageIn) => JSON.stringify(body);
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
@@ -113,6 +121,8 @@ export function useTutorChat({
   const messages = useMemo(() => conversation.data?.messages ?? [], [conversation.data]);
   // Um envio (ou releitura) por vez, mesmo com dois toques antes de o estado renderizar.
   const running = useRef(false);
+  // Envio incerto que voltou ao campo: se for reenviado igual, repete a chave (senão seria cobrado de novo).
+  const unresolved = useRef<PendingMessage["body"] | null>(null);
   // A releitura espera por timers: não continua depois de a tela sair.
   const alive = useRef(true);
   useEffect(() => {
@@ -134,7 +144,8 @@ export function useTutorChat({
    * "Tentar de novo". `refetch()` não rejeita: no erro devolve `isError` com os dados ANTIGOS.
    */
   const settle = useCallback(
-    async (entry: PendingMessage, failure: string, checks: number) => {
+    async (sent: PendingMessage, failure: string, checks: number) => {
+      const entry: PendingMessage = { ...sent, uncertain: true };
       setPending({ ...entry, state: "verifying", error: null });
       for (let i = 0; i < checks; i += 1) {
         if (i > 0) await sleep(VERIFY_EVERY_MS);
@@ -170,6 +181,7 @@ export function useTutorChat({
         if (info.code === "quota_exceeded") {
           // Esperar não resolve até a cota renovar: o texto volta ao campo em vez de uma bolha com retry inútil.
           setPending(null);
+          if (entry.uncertain) unresolved.current = entry.body;
           restoreText(text);
           restoreAttachments(entry.attachments);
           setNotice(info.text);
@@ -185,8 +197,10 @@ export function useTutorChat({
           await settle(entry, info.text, 1);
         } else {
           const files = attachmentFailure(error, entry.body);
-          const full = error instanceof ApiError && error.status === 409 && !files;
-          setPending({ ...entry, state: "failed", error: files ?? (full ? CONVERSATION_FULL : info.text) });
+          const full = error instanceof ApiError && info.code === "conflict" && !files;
+          // `client_id_reused`: a chave não serve mais, então o próximo envio precisa de outra.
+          const uncertain = entry.uncertain && info.code !== "client_id_reused";
+          setPending({ ...entry, uncertain, state: "failed", error: files ?? (full ? CONVERSATION_FULL : info.text) });
         }
       }
     },
@@ -208,11 +222,15 @@ export function useTutorChat({
   const submit = useCallback(
     (body: TutorMessageIn, attachments: AttachmentItem[] = []) => {
       if (pending || running.current) return false;
+      const before = unresolved.current;
+      const same = before !== null && contentOf(before) === contentOf(body);
+      unresolved.current = null;
       const entry: PendingMessage = {
-        body: { ...body, client_id: newClientId() },
+        body: { ...body, client_id: same ? before.client_id : newClientId() },
         attachments,
         state: "sending",
         error: null,
+        uncertain: same,
         serverId: null,
       };
       void exclusive(() => attempt(entry));
@@ -230,12 +248,18 @@ export function useTutorChat({
   /** Tira a mensagem que falhou da conversa e devolve o texto e os anexos ao campo. */
   const edit = useCallback(() => {
     if (!pending || pending.state !== "failed") return;
+    if (pending.uncertain) unresolved.current = pending.body;
     restoreText(pending.body.text ?? "");
     restoreAttachments(pending.attachments);
     setPending(null);
   }, [pending, restoreText, restoreAttachments]);
 
+  /** Arquivos que o servidor ainda pode anexar a um envio incerto: não apagar ao sair. */
+  const uncertainFileIds = (): Set<string> =>
+    new Set([...(unresolved.current?.file_ids ?? []), ...(pending?.uncertain ? (pending.body.file_ids ?? []) : [])]);
+
   return {
+    uncertainFileIds,
     pending: pending && !arrived ? pending : null,
     /** Há uma mensagem a caminho ou que falhou: não se envia outra antes. */
     busy: pending !== null && !arrived,

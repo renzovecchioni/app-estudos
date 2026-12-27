@@ -89,7 +89,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 
 ### App
 - Só o envio ao Tutor tem chave de idempotência. Nos outros POSTs (geração, gravação, conversa), após falha de rede incerta o app relê o servidor antes de reenviar, e uma geração idêntica recente pode ser confundida com a nova.
-- No Tutor, "Tentar de novo" repete o mesmo `client_id`; com `in_progress` o app relê a conversa por até cerca de 1 min e devolve o botão. "Editar mensagem" gera outra chave: se a original também for respondida, as duas ficam na conversa.
+- No Tutor, "Tentar de novo" repete o mesmo `client_id`; com `in_progress` o app relê a conversa por até cerca de 1 min e devolve o botão. Depois de um envio incerto, "Editar mensagem" só gera outra chave se o conteúdo mudar (aí, se a original também for respondida, as duas ficam na conversa), e Voltar não apaga os anexos: eles ficam guardados para a conversa e só são apagados quando outra conversa do Tutor é aberta.
 - Sem nova tentativa automática de rede além do que está acima; o reenvio é manual.
 - O acompanhamento (polling) para ao sair da tela, mas **não** ao ir para segundo plano (não há `focusManager` ligado ao `AppState`).
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.

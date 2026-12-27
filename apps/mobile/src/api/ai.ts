@@ -114,6 +114,7 @@ const CODE_TEXT: Record<string, string> = {
   maybe_recording:
     "Não deu para confirmar o cadastro da gravação com o servidor. Nada foi gravado nem cobrado. Confira a conexão e tente de novo.",
   in_progress: "A IA ainda está respondendo esta mensagem. Espere um pouco e tente de novo.",
+  client_id_reused: "Não foi possível repetir este envio. Use Editar mensagem e envie de novo.",
   invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 

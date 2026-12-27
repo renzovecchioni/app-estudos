@@ -205,7 +205,8 @@ async def _claim_client_id(
         return
     if usage.status == "settled":
         raise ClientIdReused
-    if usage.created_at >= now - RESERVATION_TTL:
+    ttl = RECORDING_RESERVATION_TTL if usage.kind == "recording" else RESERVATION_TTL
+    if usage.created_at >= now - ttl:
         raise RequestInProgress
     usage.status, usage.client_id = "released", None
     await session.flush()

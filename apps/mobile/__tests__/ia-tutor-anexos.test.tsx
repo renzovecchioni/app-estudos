@@ -359,7 +359,7 @@ describe("anexos: foto, galeria e PDF", () => {
     expect(mockRouter.back).toHaveBeenCalled();
   });
 
-  test("Voltar depois de a mensagem falhar tambem apaga os anexos dela (nunca usados)", async () => {
+  test("Voltar depois de uma falha DEFINITIVA tambem apaga os anexos dela (nunca usados)", async () => {
     onSend = async () => {
       throw new ApiError(502, "x", false, { code: "provider_error" });
     };
@@ -371,6 +371,33 @@ describe("anexos: foto, galeria e PDF", () => {
     await screen.findByText("Não enviada");
     await fireEvent.press(button("Voltar"));
     await waitFor(() => expect(deletes()).toEqual(["/files/f1"]));
+  });
+
+  test.each([
+    ["direto da mensagem que falhou", false],
+    ["depois de Editar mensagem", true],
+  ])("Voltar depois de uma falha INCERTA nao apaga os anexos (%s): o servidor ainda pode usa-los", async (_nome, edit) => {
+    onSend = async () => {
+      throw LOST;
+    };
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("incerta.jpg"));
+    await type("oi");
+    await screen.findByLabelText("Remover anexo incerta.jpg");
+    await fireEvent.press(sendButton());
+    await screen.findByText("Não enviada");
+    if (edit) {
+      await fireEvent.press(button("Editar mensagem"));
+      await attach(pickPhoto, "Tirar foto", image("nova.jpg")); // esta nunca foi enviada: sai do servidor
+      await screen.findByLabelText("Remover anexo nova.jpg");
+    }
+    await fireEvent.press(button("Voltar"));
+    await first.unmount();
+    expect(deletes()).toEqual(edit ? ["/files/f2"] : []);
+
+    await openChat(); // guardados como rascunho: voltam a bandeja
+    expect(await screen.findByLabelText("Remover anexo incerta.jpg")).toBeTruthy();
+    expect(screen.queryByLabelText("Remover anexo nova.jpg")).toBeNull();
   });
 
   test("Voltar depois de a resposta chegar nao apaga nada (os anexos sao da mensagem)", async () => {
