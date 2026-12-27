@@ -112,6 +112,28 @@ test("a tela do Tutor que desmonta por causa da saída não regrava os anexos", 
   expect(takeDraftAttachments("c1")).toEqual([file("f3")]);
 });
 
+test("um pedido da conta anterior recusado depois da troca não é repetido com o token da nova", async () => {
+  await tokens.set(accountA);
+  await renderScreen(<Probe />);
+  let answer!: () => void;
+  const sent: unknown[] = [];
+  globalThis.fetch = jest.fn((_url: string, init: RequestInit) => {
+    sent.push((init.headers as Record<string, string>).Authorization);
+    // O que vier depois do primeiro (renovação, reenvio) é aceito na hora: o teste falha pela asserção.
+    const json = async () => ({ access_token: "b2", refresh_token: "rb2" });
+    if (sent.length > 1) return Promise.resolve({ ok: true, status: 200, json });
+    return new Promise((resolve) => (answer = () => resolve({ ok: false, status: 401, json: async () => ({}) })));
+  }) as never;
+  const request = api("/study-sessions", { method: "POST", body: { de: "A" } }).catch((e) => e);
+  await act(async () => {});
+  await act(async () => session.signOut());
+  await act(async () => session.signIn({ access: "b", refresh: "rb" }));
+  await act(async () => answer());
+  await expect(request).resolves.toMatchObject({ status: 401 });
+  expect(sent).toEqual(["Bearer a"]);
+  expect(await tokens.get()).toEqual({ access: "b", refresh: "rb" });
+});
+
 test("test_focus_manager_follows_app_state", async () => {
   jest.useFakeTimers();
   let change!: (state: AppStateStatus) => void;

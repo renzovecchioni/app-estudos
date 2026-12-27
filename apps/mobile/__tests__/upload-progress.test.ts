@@ -1,4 +1,4 @@
-import { ApiError, UPLOAD_RESPONSE_MS, UPLOAD_STALL_MS, uploadWithProgress } from "@/api/client";
+import { ApiError, bumpSession, UPLOAD_RESPONSE_MS, UPLOAD_STALL_MS, uploadWithProgress } from "@/api/client";
 import { tokens } from "@/api/tokens";
 
 jest.mock("expo-secure-store", () => {
@@ -71,6 +71,19 @@ test("manda o formulário com o token, informa o progresso e devolve o JSON", as
   await expect(uploadWithProgress("/x", form, { onProgress: progress })).resolves.toEqual({ id: "r1" });
   expect(FakeXhr.all[0]).toMatchObject({ url: "http://api.test/x", headers: { Authorization: "Bearer a1" }, body: form });
   expect(progress.mock.calls).toEqual([[0.25]]);
+});
+
+test("401 que chega depois da troca de conta não reenvia o arquivo com o token da nova", async () => {
+  globalThis.fetch = jest.fn() as never;
+  FakeXhr.onSend = (x) => void (FakeXhr.all.length > 1 && x.reply(202, "{}"));
+  const upload = uploadWithProgress("/x", new FormData()).catch((e) => e);
+  await new Promise((r) => setTimeout(r, 0));
+  bumpSession();
+  await tokens.set({ access: "b1", refresh: "rb" });
+  FakeXhr.all[0].reply(401, "{}");
+  await expect(upload).resolves.toMatchObject({ status: 401 });
+  expect(FakeXhr.all).toHaveLength(1);
+  expect(globalThis.fetch).not.toHaveBeenCalled();
 });
 
 test("401 renova o token e reenvia uma vez", async () => {

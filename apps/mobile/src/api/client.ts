@@ -32,6 +32,11 @@ export function onSessionExpired(cb: () => void): void {
   expiredCallback = cb;
 }
 
+// Conta a sessão do aparelho: muda ao entrar, sair e expirar, nunca numa renovação. Um pedido que começou em
+// outra sessão não é repetido, senão o que a conta anterior mandou sairia com o token da nova.
+let session = 0;
+export const bumpSession = (): void => void (session += 1);
+
 async function rawFetch(path: string, init: Init, access?: string): Promise<Response> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (access) headers.Authorization = `Bearer ${access}`;
@@ -66,6 +71,7 @@ function refreshTokens(): Promise<boolean> {
 export const refreshSession = (): Promise<boolean> => refreshTokens();
 
 async function doRefresh(): Promise<boolean> {
+  const mine = session;
   const current = await tokens.get();
   if (!current) return false;
   const res = await rawFetch("/auth/refresh", {
@@ -74,10 +80,13 @@ async function doRefresh(): Promise<boolean> {
   });
   const data = res.ok ? await res.json() : undefined;
   // Saiu ou trocou de conta com a renovação no ar: a resposta é da sessão anterior e não vale.
-  if ((await tokens.get())?.refresh !== current.refresh) return false;
+  const stored = await tokens.get();
+  // Daqui até gravar ou apagar não há `await`: uma saída que comece depois fica na fila atrás desta escrita.
+  if (stored?.refresh !== current.refresh || session !== mine) return false;
   if (!res.ok) {
     // Só um token recusado encerra a sessão; erro do servidor (5xx) é passageiro.
     if (res.status === 401 || res.status === 403) {
+      bumpSession();
       await tokens.clear();
       expiredCallback();
     }
@@ -119,15 +128,18 @@ async function errorFrom(res: Response): Promise<ApiError> {
 
 export async function api<T>(path: string, init: Init = {}): Promise<T> {
   const isAuthRoute = path.startsWith("/auth/");
+  const mine = session;
   const sent = (await tokens.get())?.access;
   let res = await rawFetch(path, init, isAuthRoute ? undefined : sent);
 
-  if (res.status === 401 && !isAuthRoute) {
+  if (res.status === 401 && !isAuthRoute && session === mine) {
     // Se outra chamada já renovou enquanto esta voava, basta repetir com o token novo.
     const now = await tokens.get();
     const alreadyRenewed = now !== null && now.access !== sent;
     if (alreadyRenewed || (await refreshTokens())) {
-      res = await rawFetch(path, init, (await tokens.get())?.access);
+      const access = (await tokens.get())?.access;
+      // Saiu ou trocou de conta no meio: vale o 401 original.
+      if (session === mine) res = await rawFetch(path, init, access);
     }
   }
 
@@ -199,11 +211,12 @@ function sendForm(path: string, form: FormData, access: string | undefined, opts
  * arquivo vai direto do disco. Renova o token como `api()`: um 401 depois do envio reenvia uma vez.
  */
 export async function uploadWithProgress<T>(path: string, form: FormData, opts: UploadOptions = {}): Promise<T> {
+  const mine = session;
   const sent = (await getAccessToken()) ?? undefined;
   let res = await sendForm(path, form, sent, opts);
-  if (res.status === 401 && sent) {
+  if (res.status === 401 && sent && session === mine) {
     const renewed = await renewAccessToken(sent);
-    if (renewed && renewed !== sent) res = await sendForm(path, form, renewed, opts);
+    if (session === mine && renewed && renewed !== sent) res = await sendForm(path, form, renewed, opts);
   }
   let data: unknown;
   try {

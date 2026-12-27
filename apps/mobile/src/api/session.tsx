@@ -10,7 +10,7 @@ import { discardOldLessonAudio } from "@/lib/lessonAudio";
 import { clearPending } from "@/lib/pendingSessions";
 import { cancelReminder } from "@/lib/reminders";
 
-import { onSessionExpired } from "./client";
+import { bumpSession, onSessionExpired } from "./client";
 import { clearRequests } from "./generationRequests";
 import { tokens, type Tokens } from "./tokens";
 
@@ -48,6 +48,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const signIn = useCallback(async (t: Tokens) => {
+    bumpSession();
     await forgetStudyState();
     // De novo na entrada: um envio da conta anterior pode ter respondido depois da saída.
     queryClient.clear();
@@ -56,6 +57,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const signOut = useCallback(async () => {
+    bumpSession();
     // Primeiro a fila, depois as credenciais: nenhum envio em curso segue sem dono.
     await forgetStudyState();
     await tokens.clear();
