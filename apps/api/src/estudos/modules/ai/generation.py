@@ -43,6 +43,7 @@ from estudos.modules.ai.context import (
 )
 from estudos.modules.ai.generation_schemas import (
     MAX_COUNT,
+    MODEL_OUTPUT_MODELS,
     OUTPUT_MODELS,
     InvalidOutput,
     Kind,
@@ -94,8 +95,8 @@ MAX_TRANSCRIPT_CHARS = 60_000  # cerca de 20 mil tokens: uma aula de uma hora
 CALL_TIMEOUT_SECONDS = 180
 CALL_DEADLINE_SECONDS = 240
 
-_MAX_TOKENS = {"summary": 3000, "guide": 3000, "exam_review": 3500, "mindmap": 2500}
-_TOKENS_PER_ITEM = {"flashcards": 120, "exercises": 300, "simulado": 300}
+_MAX_TOKENS = {"summary": 6000, "guide": 6000, "exam_review": 6000, "mindmap": 5000}
+_TOKENS_PER_ITEM = {"flashcards": 150, "exercises": 450, "simulado": 450}
 _ACTIVE = ("queued", "running")
 _READABLE_KINDS = ("note", "pdf")
 
@@ -429,7 +430,7 @@ async def _produce(
         provider,
         request,
         run.charges,
-        model=OUTPUT_MODELS[kind],
+        model=MODEL_OUTPUT_MODELS[kind],
         parse=lambda raw: parse_output(kind, raw, count),
         load_user=lambda: _load_user(session, run),  # não paga o reparo de algo cancelado
         ref=(USAGE_REF, run.id),

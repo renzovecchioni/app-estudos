@@ -1,7 +1,9 @@
 """Formato da saída de cada tipo de geração: o que o modelo pode devolver e o aluno pode editar.
 
-A mesma validação vale para a resposta do modelo e para o `PATCH` do rascunho. Todo texto é puro:
-HTML e Markdown ficam como caracteres, sem interpretação. Chave desconhecida é descartada.
+A resposta do modelo e o `PATCH` do rascunho usam a mesma validação, menos nos três documentos:
+do modelo se exige menos seções e seções menores (`MODEL_OUTPUT_MODELS`), para caber no
+orçamento de tokens. Todo texto é puro: HTML e Markdown ficam como caracteres, sem
+interpretação. Chave desconhecida é descartada.
 """
 
 import json
@@ -24,6 +26,10 @@ MAX_MINDMAP_DEPTH = 4  # contando a raiz
 MAX_MINDMAP_NODES = 60
 # O documento vira uma nota: mesmo teto da nota escrita à mão (`MaterialIn.body`).
 MAX_DOCUMENT_CHARS = 20_000
+# O que o modelo pode devolver em um documento; o prompt pede o mesmo. A edição do aluno e o
+# rascunho já gravado seguem os tetos maiores de `DocumentOutput`.
+MAX_MODEL_SECTIONS = 12
+MAX_MODEL_SECTION_CHARS = 900
 MAX_REPORTED_ERRORS = 10
 
 # O Postgres recusa NUL e surrogates soltos; os outros controles não têm uso em texto puro.
@@ -69,6 +75,21 @@ class ExamReviewOutput(DocumentOutput):
 
     def as_note(self) -> str:
         return super().as_note() + "\n\nChecklist\n" + "\n".join(f"- {x}" for x in self.checklist)
+
+
+class ModelSection(Section):
+    text: clean_text(MAX_MODEL_SECTION_CHARS)
+
+
+_ModelSections = Annotated[list[ModelSection], Field(min_length=1, max_length=MAX_MODEL_SECTIONS)]
+
+
+class ModelDocumentOutput(DocumentOutput):
+    sections: _ModelSections
+
+
+class ModelExamReviewOutput(ExamReviewOutput):
+    sections: _ModelSections
 
 
 class Card(BaseModel):
@@ -135,6 +156,14 @@ OUTPUT_MODELS: dict[Kind, type[BaseModel]] = {
 }
 
 
+# A resposta do modelo (e o reparo dela) é conferida com estes; o resto usa `OUTPUT_MODELS`.
+MODEL_OUTPUT_MODELS: dict[Kind, type[BaseModel]] = OUTPUT_MODELS | {
+    "summary": ModelDocumentOutput,
+    "guide": ModelDocumentOutput,
+    "exam_review": ModelExamReviewOutput,
+}
+
+
 class InvalidOutput(Exception):
     """`errors` diz onde e o que está errado, sem repetir o texto recebido."""
 
@@ -176,7 +205,7 @@ def parse_output(kind: Kind, raw: str, count: int | None) -> dict:
     Acima do teto do tipo a saída é inválida; entre o pedido (`count`) e o teto, o excesso é
     descartado: o aluno nunca recebe mais do que pediu e não se paga um reparo por isso.
     """
-    result = validate_output(kind, read_object(raw))
+    result = validate_model(MODEL_OUTPUT_MODELS[kind], read_object(raw))
     if count is not None:
         for key in ("cards", "items"):
             if key in result:

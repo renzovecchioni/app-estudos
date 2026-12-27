@@ -82,7 +82,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - PDF: o prazo de 10 s só é conferido entre páginas, então o total é o prazo mais uma página.
 - Erro do transcritor nas 3 tentativas devolve a cota: um arquivo que quebre o transcritor tarde gasta CPU sem cobrar.
 - A espera por vaga no limite de chamadas simultâneas não tem prazo.
-- Orçamento de tokens da geração menor que os tetos do esquema: pedido grande pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês).
+- Orçamento visível da geração (Fase 7): `summary`, `guide` e `exam_review` 6000 tokens, `mindmap` 5000, 150 por flashcard e 450 por exercício ou questão de simulado (mais 300 fixos). Nos três documentos o modelo é limitado a 12 seções de 900 caracteres (prompt e esquema; acima disso vai para o reparo); a edição do aluno e rascunhos já gravados seguem os tetos de 30 seções, 8000 caracteres cada e 20 mil no total. Nos demais tipos e no checklist os tetos do esquema continuam maiores que o orçamento: resposta muito longa ainda pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês). Nada disso foi medido com o modelo real, nem o tempo de um simulado de 30 questões contra o prazo de 180 s por tentativa (240 s no total).
 - Bytes órfãos se o storage falhar depois do commit (a varredura da Fase 7 só cobre linhas de `files`). S3 continua pendente.
 - Um trabalho na fila há mais de 15 min (worker parado) deixa de contar na cota até rodar. Linhas de `jobs` não são apagadas.
 - Gravação cujo resumo falha com `output_too_long` mantém a transcrição legível e salvável, mas não serve de fonte para gerar material (a nota salva serve).

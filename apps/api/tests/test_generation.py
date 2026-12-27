@@ -15,8 +15,14 @@ from estudos.core.jobs import Job, enqueue
 from estudos.core.ratelimit import reset_all
 from estudos.core.storage import get_storage
 from estudos.modules.activity.models import ActivityDay
-from estudos.modules.ai import attachments, generation, handlers
-from estudos.modules.ai.generation_schemas import OUTPUT_MODELS
+from estudos.modules.ai import attachments, generation, handlers, quota
+from estudos.modules.ai.generation_schemas import (
+    OUTPUT_MODELS,
+    InvalidOutput,
+    parse_output,
+    validate_output,
+)
+from estudos.modules.ai.llm_calls import request_chars
 from estudos.modules.ai.models import (
     AiConsent,
     AiGeneration,
@@ -24,7 +30,13 @@ from estudos.modules.ai.models import (
     Recording,
     RecordingSegment,
 )
-from estudos.modules.ai.prompts import LABEL_HISTORY, LABEL_PREFERENCES, LABEL_SUBJECT
+from estudos.modules.ai.prompts import (
+    LABEL_HISTORY,
+    LABEL_PREFERENCES,
+    LABEL_SUBJECT,
+    generation_system,
+    repair_system,
+)
 from estudos.modules.ai.providers.base import (
     LLMResult,
     ProviderError,
@@ -205,6 +217,84 @@ async def _recording(who, subject_id, status="ready", text="Trecho da aula") -> 
         ),
     )
     return str(row.id)
+
+
+# --- orçamento, prompt e esquema -----------------------------------------------------------
+
+DOCUMENT_KINDS = ("summary", "guide", "exam_review")
+
+
+def _sections(kind: str, count: int, chars: int) -> dict:
+    sections = [{"heading": f"S{i}", "text": "a" * chars} for i in range(count)]
+    return OUTPUTS[kind] | {"sections": sections}
+
+
+def test_budgets_and_limits_match():
+    assert generation._MAX_TOKENS == {
+        "summary": 6000,
+        "guide": 6000,
+        "exam_review": 6000,
+        "mindmap": 5000,
+    }
+    assert generation._TOKENS_PER_ITEM == {"flashcards": 150, "exercises": 450, "simulado": 450}
+    for kind in DOCUMENT_KINDS:
+        system = generation_system(kind, None, None)
+        assert "no máximo 12 seções" in system and "no máximo 900 caracteres" in system
+        assert parse_output(kind, json.dumps(_sections(kind, 12, 900)), None)
+        for over in (_sections(kind, 13, 10), _sections(kind, 1, 901)):
+            with pytest.raises(InvalidOutput):
+                parse_output(kind, json.dumps(over), None)
+            # O teto é só do modelo: rascunho já gravado e edição do aluno seguem valendo.
+            assert validate_output(kind, over) == over
+    # O reparo precisa poder encurtar o que passou do teto.
+    assert "encurte" in repair_system()
+
+
+@pytest.mark.parametrize(
+    ("kind", "count", "max_tokens"),
+    [
+        ("summary", None, 6000),
+        ("mindmap", None, 5000),
+        ("flashcards", 40, 300 + 150 * 40),
+        ("simulado", 30, 300 + 450 * 30),
+    ],
+)
+async def test_quota_estimate_uses_the_new_ceiling(client, aluna, llm, kind, count, max_tokens):
+    extra = {} if count is None else {"count": count}
+    await _ready(client, aluna, llm, await _subject(client, aluna), kind, **extra)
+    [request] = llm.requests
+    assert request.max_tokens == max_tokens
+    [usage] = await _rows(AiUsage)
+    assert usage.est_tokens == quota.estimate_tokens(request_chars(request), request)
+    assert usage.est_tokens > output_budget(request)
+
+
+async def test_model_output_over_the_section_limit_is_repaired(client, aluna, llm):
+    llm.script += [json.dumps(_sections("summary", 13, 10)), json.dumps(DOCUMENT)]
+    generation_id = await _create(client, aluna, await _subject(client, aluna))
+    await run_once(SessionLocal, "w1")
+    out = await _get(client, aluna, generation_id)
+    assert (out["status"], out["result"]) == ("ready", DOCUMENT)
+    assert [r.task for r in llm.requests] == ["generation_summary", "json_repair"]
+    assert '"maxItems": 12' in llm.requests[1].messages[0].blocks[0].text
+
+
+async def test_larger_stored_draft_stays_editable_and_savable(client, aluna, llm):
+    subject_id = await _subject(client, aluna)
+    generation_id = await _ready(client, aluna, llm, subject_id)
+    old = _sections("summary", 13, 901)
+    await _exec(update(AiGeneration).values(result=old))
+    assert (await _get(client, aluna, generation_id))["result"] == old
+    r = await client.patch(
+        f"/ai/generations/{generation_id}", json={"result": old}, headers=auth(aluna)
+    )
+    assert r.status_code == 200, r.text
+    r = await client.post(
+        f"/ai/generations/{generation_id}/save",
+        json={"subject_id": subject_id},
+        headers=auth(aluna),
+    )
+    assert r.status_code == 200, r.text
 
 
 # --- criação -------------------------------------------------------------------------------
