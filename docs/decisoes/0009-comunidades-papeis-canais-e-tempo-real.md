@@ -145,7 +145,7 @@ Código: `apps/api/src/estudos/modules/communities/` (`policy` regras puras, `vi
 - Uma conexão que morre calada ainda pode parecer "Ao vivo" por até cerca de 55 s: o app relê a primeira página a cada 45 s, com prazo de 10 s, e sem resposta solta a conexão e tenta de novo. Ao voltar ao primeiro plano, e na web quando o navegador avisa que a rede voltou, ele relê e reconecta na hora. No celular não há aviso de rede. Cada canal aberto custa uma leitura a cada 45 s, mesmo parado.
 - Convites, comunidades e o detalhe são relidos quando a tela volta ao foco ou ao puxar; com a tela parada, nada novo aparece.
 - Abrir pela Rede uma matéria ou a edição do perfil, ou por Você os salvos e pedidos da Rede, ainda pode deixar a aba de destino sem a tela inicial embaixo. O selo e a busca de comunidades usam `withAnchor` e não têm esse problema.
-- Mensagem que falhou ao enviar fica só na tela e se perde ao sair do canal; em alguns caminhos, os arquivos dela ficam órfãos. O texto "Não enviada" aparece mesmo quando o resultado é incerto.
+- Mensagem que falhou ao enviar fica só na tela e se perde ao sair do canal; em alguns caminhos, os arquivos dela ficam órfãos até a varredura (24 h, Fase 7). O texto "Não enviada" aparece mesmo quando o resultado é incerto.
 - Corridas estreitas: uma releitura iniciada antes de bloquear alguém pode trazer as mensagens de volta até a próxima; um toque em reação durante a carga de página antiga pode terminar no estado oposto, e outro toque corrige.
 - A busca de questão no canal também lista questões próprias, que a API recusa ao enviar.
 

@@ -83,7 +83,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Erro do transcritor nas 3 tentativas devolve a cota: um arquivo que quebre o transcritor tarde gasta CPU sem cobrar.
 - A espera por vaga no limite de chamadas simultâneas não tem prazo.
 - Orçamento de tokens da geração menor que os tetos do esquema: pedido grande pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês).
-- Bytes órfãos se o storage falhar depois do commit (sem varredura). S3 continua pendente.
+- Bytes órfãos se o storage falhar depois do commit (a varredura da Fase 7 só cobre linhas de `files`). S3 continua pendente.
 - Um trabalho na fila há mais de 15 min (worker parado) deixa de contar na cota até rodar. Linhas de `jobs` não são apagadas.
 - Gravação cujo resumo falha com `output_too_long` mantém a transcrição legível e salvável, mas não serve de fonte para gerar material (a nota salva serve).
 
@@ -95,7 +95,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
 - Envio de áudio lento (acima de ~15 min, a validade do token) recebe 401 no fim e falha sempre: o app só renova depois do 401, e reenvia tudo uma vez.
 - Envio de arquivo no nativo: o `fetch` do Expo (SDK 58) recusa a parte `{uri, name, type}` do `FormData`, então **todo** upload (`useUploadFile` e o áudio) passa por `uploadWithProgress` (`XMLHttpRequest`). Verificado por teste e na leitura do código do Expo, **não em aparelho**.
-- Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20.
+- Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20 até a varredura (24 h, Fase 7).
 - Câmera, microfone e `expo-file-system` exigem **novo development build**.
 
 ## O que não foi verificado

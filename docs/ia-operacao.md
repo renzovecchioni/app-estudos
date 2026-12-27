@@ -34,7 +34,7 @@ cd apps/api
 .venv/bin/alembic upgrade head
 .venv/bin/python -m estudos.worker
 ```
-- Sem worker, gerações e gravações ficam na fila e **a retenção e a limpeza não rodam**.
+- Sem worker, gerações e gravações ficam na fila e **a retenção e a limpeza não rodam** (inclusive a dos arquivos enviados e não usados).
 - Use o mesmo `.env` e o mesmo diretório de trabalho da API (o storage local é `.storage/`, caminho relativo).
 - Rode **um** worker (mais de um é seguro pela fila, mas não foi exercitado em uso real). Ele processa um trabalho por vez. Encerre com SIGTERM: termina o trabalho em curso.
 - Uma transcrição travada dentro do modelo só termina reiniciando o worker.
@@ -59,6 +59,7 @@ uv sync --extra transcription
 | Gravação sem áudio enviado | 7 dias |
 | Conversas do Tutor | até o usuário apagar |
 | `ai_usage` (só números) | sem prazo |
+| Arquivo enviado e não usado (de qualquer parte do app) | 24 h |
 
 Materiais, cartões e posts salvos ficam. `DELETE /ai/data` apaga o conteúdo de IA de um usuário.
 

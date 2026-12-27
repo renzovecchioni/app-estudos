@@ -4,10 +4,11 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +31,10 @@ MAX_AUDIO_BYTES = 40 * 1024 * 1024  # só no envio do áudio de uma gravação d
 # Arquivos enviados que ainda nao foram usados. O fluxo normal usa logo apos o envio;
 # so falhas e abuso acumulam; o dono libera o que nao usa com `DELETE /files/{id}`.
 MAX_UNATTACHED = 20
+# Rascunho (post, Tutor, mensagem) guarda arquivo enviado e ainda sem uso: so o que passou deste
+# prazo sai na varredura.
+UNUSED_FILE_TTL = timedelta(hours=24)
+SWEEP_BATCH = 100
 FILE_NOT_FOUND = "Arquivo nao encontrado"
 FILE_IN_USE = "Arquivo em uso"
 
@@ -40,7 +45,8 @@ def in_use():
     gravacao (o que foi apagado continua contando).
     Tambem e o criterio para recusar um segundo uso do mesmo arquivo (409).
 
-    Todo novo lugar que referencia `files.id` entra neste `or_`.
+    Todo novo lugar que referencia `files.id` entra neste `or_` (um teste compara com as FKs) e
+    trava o arquivo antes de referencia-lo: a varredura apaga o que nao aparece aqui.
     """
     return or_(
         select(Material.id).where(Material.file_id == File.id).exists(),
@@ -249,6 +255,43 @@ async def delete_unused_file(
         await storage.delete(key)
     except Exception:  # a exclusao ja valeu; bytes orfaos ficam para uma limpeza futura
         log.exception("nao foi possivel apagar os bytes de %s", key)
+
+
+async def sweep_unused_files(
+    session_factory: Callable[[], AsyncSession], storage: Storage, now: datetime
+) -> int:
+    """Apaga os arquivos de todos os usuarios que ninguem usa e que foram enviados ha mais de
+    `UNUSED_FILE_TTL`. Uma transacao por lote; devolve quantos sairam do banco.
+
+    A busca pula o que outra transacao travou, e o uso e conferido DE NOVO em outro comando, ja
+    com a trava: a busca le um snapshot anterior a ela e nao ve o uso confirmado nesse intervalo
+    (e uma FK com CASCADE ou SET NULL desfaria a referencia sem erro). Depois da trava ninguem
+    passa a usar o arquivo. Os bytes saem depois do commit, por melhor esforco.
+    """
+    removed = 0
+    last_id: UUID | None = None
+    while True:
+        unused = select(File.id).where(File.created_at < now - UNUSED_FILE_TTL, ~in_use())
+        if last_id is not None:  # sempre avanca, mesmo que nada do lote anterior tenha saido
+            unused = unused.where(File.id > last_id)
+        unused = unused.order_by(File.id).limit(SWEEP_BATCH).with_for_update(skip_locked=True)
+        async with session_factory() as session:
+            ids = list(await session.scalars(unused))
+            if not ids:
+                return removed
+            keys = list(
+                await session.scalars(
+                    delete(File)
+                    .where(File.id.in_(ids), ~in_use())
+                    .returning(File.storage_key)
+                    .execution_options(synchronize_session=False)
+                )
+            )
+            await session.commit()
+        for key in keys:
+            await discard_bytes(storage, key)
+        removed += len(keys)
+        last_id = ids[-1]
 
 
 async def _is_visible_avatar(session: AsyncSession, viewer: User, record: File) -> bool:
