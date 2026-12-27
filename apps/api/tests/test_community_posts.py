@@ -8,6 +8,7 @@ from sqlalchemy import func, select, update
 
 from estudos.core.db import SessionLocal
 from estudos.modules.communities.models import Community, CommunityMember
+from estudos.modules.social import feed
 from estudos.modules.social.models import Post, PostAttachment
 from estudos.modules.social.ranking import FeedCandidate, rank
 from estudos.modules.users.models import User
@@ -245,6 +246,47 @@ async def test_following_does_not_repeat_a_post_that_matches_twice(client):
     (community_id,) = await seed(member=bia)
     post_id = await one_post(ana["id"], **hours_ago(1), community_id=UUID(community_id))
     assert await ids(client, bia, "following") == [post_id]
+
+
+# 1, 7 e 25: a janela nao enche a pagina e vale a busca fonte a fonte; 45 e 1000: basta a janela.
+@pytest.mark.parametrize("window", [1, 7, 25, 45, 1000])
+async def test_following_gives_the_same_pages_whatever_the_window(client, monkeypatch, window):
+    monkeypatch.setattr(feed, "FOLLOWING_WINDOW", window)
+    eva = await make_user(client, "eva", "public")
+    ana = await make_user(client, "ana", "public")
+    bia = await make_user(client, "bia", "public")
+    caio = await make_user(client, "caio", "public")
+    await follow(client, eva, "ana")
+    (community_id,) = await seed(member=eva)
+    labelled = {"community_id": UUID(community_id)}
+    # Proprios, de seguido, da comunidade, pelos dois lados e de fora, em blocos de 6 com o mesmo
+    # instante: o corte da pagina (20) cai no meio de um empate.
+    sources = [(eva, {}), (ana, {}), (bia, labelled), (ana, labelled), (caio, {})]
+    wanted = []
+    for i in range(45):
+        author, extra = sources[i % 5]
+        age = timedelta(hours=1 + i // 6)
+        post_id = await one_post(author["id"], age=age, **extra)
+        if author is not caio:
+            wanted.append((-age, UUID(post_id)))
+    expected = [str(post_id) for _, post_id in sorted(wanted, reverse=True)]
+    # Recentes que nao podem aparecer por nenhum dos dois caminhos: oculto, so para seguidores de
+    # quem nao segue, e de autor banido da comunidade.
+    recent = timedelta(minutes=1)
+    await one_post(ana["id"], age=recent, hidden_at=datetime.now(UTC))
+    await one_post(bia["id"], age=recent, visibility="followers", **labelled)
+    await set_member(community_id, caio, status="banned")
+    await one_post(caio["id"], age=recent, **labelled)
+
+    seen, cursor = [], None
+    while True:
+        params = {"cursor": cursor} if cursor else {}
+        body = (await get_feed(client, eva, "following", **params)).json()
+        seen += [p["id"] for p in body["items"]]
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == expected
 
 
 @pytest.mark.parametrize("status", ["pending", "banned"])

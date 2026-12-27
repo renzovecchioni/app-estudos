@@ -9,7 +9,7 @@ capturado e depois explicado com os mesmos parametros. Tudo corre em transacao d
 inclusive o `claim` e a varredura. Recusa banco cujo nome nao termine em `_load`.
 
 Criterio: nenhum `Seq Scan` em tabela com mais de 10 mil linhas e nenhum comando acima de 100 ms
-(execucao mais planejamento). Sai com codigo 1 se algum caso falhar.
+(execucao mais planejamento). Sai com codigo 1 se algum caso falhar, fora os `ACCEPTED_SCANS`.
 """
 
 import argparse
@@ -23,6 +23,21 @@ from load_common import load_database_url, uid
 MAX_MS = 100
 BIG_TABLE = 10_000
 RUNS = 3  # a primeira aquece o cache; vale a menor das demais
+# `Seq Scan` aceito (motivo em docs/validacao/2026-12-fase-7.md); o limite de tempo segue valendo.
+ACCEPTED_SCANS = {
+    "busca users, termo comum": {"users"},
+    "busca users, 2 letras": {"users"},
+    # Cruzar todos os arquivos com quem os referencia le essas tabelas; o plano escolhe quais.
+    "varredura de arquivos": {
+        "ai_message_files",
+        "communities",
+        "materials",
+        "message_attachments",
+        "post_attachments",
+        "recordings",
+        "users",
+    },
+}
 
 
 def cases():
@@ -75,6 +90,14 @@ def cases():
         await sweep_unused_files(factory, NoStorage(), now)
 
     out = [
+        (f"feed seguindo, {name}", as_user(uid("user", index), following_page_2))
+        for name, index in (
+            ("5 mil seguidos", 999_995),
+            ("10 mil seguidos", 999_990),
+            ("so comunidade grande parada", 999_998),
+        )
+    ]
+    out += [
         ("feed seguindo", as_user(heavy, lambda s, u: feed.following_feed(s, u, None))),
         ("feed seguindo, pagina 2", as_user(heavy, following_page_2)),
         (
@@ -123,10 +146,19 @@ async def capture(engine, run) -> list[tuple[str, tuple]]:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     found: dict[str, tuple] = {}
+    settings: list[str] = []  # `SET LOCAL` emitidos antes do comando: valem no `explain` tambem
 
     def listener(conn, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().split(None, 1)[0] in ("SELECT", "UPDATE", "DELETE", "INSERT", "WITH"):
-            found.setdefault(statement, parameters)
+        if statement.startswith("SET LOCAL"):
+            settings.append(statement)
+        elif statement.lstrip().split(None, 1)[0] in (
+            "SELECT",
+            "UPDATE",
+            "DELETE",
+            "INSERT",
+            "WITH",
+        ):
+            found.setdefault(statement, (parameters, tuple(settings)))
 
     async with engine.connect() as conn:
         transaction = await conn.begin()
@@ -143,14 +175,16 @@ async def capture(engine, run) -> list[tuple[str, tuple]]:
         finally:
             event.remove(engine.sync_engine, "before_cursor_execute", listener)
             await transaction.rollback()
-    return list(found.items())
+    return [(statement, *value) for statement, value in found.items()]
 
 
-async def explain(engine, statement: str, parameters, fmt: str):
+async def explain(engine, statement: str, parameters, settings: tuple, fmt: str):
     best = None
     for attempt in range(RUNS):
         async with engine.connect() as conn:
             transaction = await conn.begin()
+            for setting in settings:
+                await conn.exec_driver_sql(setting)
             result = await conn.exec_driver_sql(
                 f"EXPLAIN (ANALYZE, BUFFERS, FORMAT {fmt}) {statement}", parameters
             )
@@ -203,15 +237,16 @@ async def main(args) -> int:
             continue
         statements = await capture(engine, run)
         if args.plan:
-            for statement, parameters in statements:
+            for statement, parameters, settings in statements:
                 print(f"\n=== {name}\n{statement}\n{parameters}")
-                print(await explain(engine, statement, parameters, "TEXT"))
+                print(await explain(engine, statement, parameters, settings, "TEXT"))
             continue
-        plans = [await explain(engine, s, p, "JSON") for s, p in statements]
+        plans = [await explain(engine, *found, "JSON") for found in statements]
         scanned = set().union(*(seq_scans(p["Plan"]) for p in plans))
         big = sorted(t for t in scanned if sizes.get(t, 0) > BIG_TABLE)
         slowest = max(p["ms"] for p in plans)
-        failed += bool(big) or slowest > MAX_MS
+        new_scans = set(big) - ACCEPTED_SCANS.get(name, set())
+        failed += bool(new_scans) or slowest > MAX_MS
         print(
             f"| {name} | {len(plans)} | {slowest:.1f} | {sum(p['ms'] for p in plans):.1f}"
             f" | {', '.join(big) or 'nao'} |"

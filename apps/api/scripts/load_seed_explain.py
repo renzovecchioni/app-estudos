@@ -213,6 +213,37 @@ async def seed() -> None:
             f" {ago('i', 90)} FROM generate_series(1, 45000) i "
             f"{pick('u', 'a', 'i * 3', users)}"
         )
+        # Duas comunidades publicas grandes, com 12 mil posts cada: a 0 (todos os usuarios da carga,
+        # inclusive o `carga1`), com posts recentes, e a 1, parada (tudo com mais de 100 dias), em
+        # que o `antigo` e o unico a mais.
+        await run(
+            "UPDATE posts SET community_id = "
+            f"'{uid('community', 0)}' WHERE id IN (SELECT id FROM posts WHERE community_id IS NULL"
+            " AND created_at > now() - interval '60 days' ORDER BY id LIMIT 12000)"
+        )
+        await run(
+            "INSERT INTO posts (id, author_id, kind, body, visibility, community_id, search_text,"
+            f" created_at) SELECT gen_random_uuid(), a.id, 'text', {words('i', 20)}, 'public',"
+            f" '{uid('community', 1)}', {words('i', 20)},"
+            f" now() - interval '100 days' - (i % 7000000) * interval '1 second'"
+            f" FROM generate_series(1, 12000) i {pick('u', 'a', 'i * 5', users)}"
+        )
+        # Leitores do "Seguindo": o parado e os que seguem 5 mil e 10 mil pessoas.
+        for index, name in ((999_998, "antigo"), (999_995, "segue5000"), (999_990, "segue10000")):
+            await run(
+                "INSERT INTO users (id, email, password_hash, birth_date, username) VALUES"
+                f" ('{uid('user', index)}', '{name}@example.com', 'x', date '1998-01-01', '{name}')"
+            )
+        await run(
+            "INSERT INTO community_members (community_id, user_id, role, status) VALUES"
+            f" ('{uid('community', 1)}', '{uid('user', 999_998)}', 'member', 'active')"
+        )
+        for index, total in ((999_995, 5000), (999_990, 10000)):
+            await run(
+                "INSERT INTO follows (follower_id, followee_id, status)"
+                f" SELECT '{uid('user', index)}', id, 'accepted' FROM u ORDER BY md5(id::text)"
+                f" LIMIT {total}"
+            )
         await run(TEMP[1])
         posts = await count("p")
         await run(
@@ -263,6 +294,14 @@ async def seed() -> None:
         )
         await run(TEMP[4])
         communities = await count("c")
+        # Posts espalhados por muitas comunidades, como num app em uso: com so meia duzia nas
+        # estatisticas, o planejador supoe que qualquer comunidade tem um quinto dos posts.
+        # (`n > 5` pula as da carga, inclusive as duas grandes.)
+        await run(
+            "UPDATE posts SET community_id = x.id FROM (SELECT id, row_number() OVER (ORDER BY id)"
+            " n FROM posts WHERE community_id IS NULL) y JOIN c x ON x.n = 6 + y.n % 2000"
+            " WHERE posts.id = y.id AND y.n <= 6000"
+        )
         await run(
             "INSERT INTO community_members (community_id, user_id, role, status)"
             " SELECT x.id, a.id, 'member', CASE WHEN i % 50 = 0 THEN 'banned' ELSE 'active' END"
