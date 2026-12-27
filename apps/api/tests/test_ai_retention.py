@@ -488,6 +488,29 @@ async def test_delete_all_keeps_a_file_still_used_elsewhere(client, ana, llm):
     assert await _count(Material, file_id=UUID(png)) == 1 and len(_stored(ana)) == 1
 
 
+async def test_delete_data_keeps_recent_chat_reservation(client, ana):
+    minute = timedelta(minutes=1)
+    fields = {"ref_type": "ai_conversation"}
+    ttl = quota.RESERVATION_TTL
+    recent = await _reserve(ana, age=ttl - minute, ref_id=uuid4(), **fields)
+    unlinked = await _reserve(ana, **fields)
+    stale = await _reserve(ana, age=ttl + minute, ref_id=uuid4(), **fields)
+
+    await _delete_all(client, ana)
+
+    assert [(await _status(id_))[0] for id_ in (recent, unlinked, stale)] == [
+        "reserved",
+        "reserved",
+        "released",
+    ]
+    assert {u.ref_id for u in await _all(AiUsage)} == {None}
+    used = (await client.get("/ai/usage", headers=auth(ana))).json()
+    assert (used["daily_chat"]["used"], used["monthly_tokens"]["used"]) == (2, 18)
+    # A manutenção continua devolvendo a que ninguém acertar.
+    await _maintain(datetime.now(UTC) + ttl + minute)
+    assert {u.status for u in await _all(AiUsage)} == {"released"}
+
+
 async def test_delete_all_cancels_queued_work_and_closes_reservations_once(client, ana, llm):
     rid = await _uploaded(client, ana)
     assert await _work()  # transcrita: 50 minutos já gastos, resumo na fila
@@ -501,10 +524,12 @@ async def test_delete_all_cancels_queued_work_and_closes_reservations_once(clien
     found = {u.kind: (u.status, u.minutes) for u in await _all(AiUsage)}
     assert found["recording"] == ("settled", 50)
     assert found["generation"] == ("released", 0)
-    assert (await _status(chat))[0] == (await _status(repair))[0] == "released"
+    assert (await _status(chat))[0] == "reserved"  # a chamada pode estar em andamento
+    assert (await _status(repair))[0] == "released"
     assert await _work(1) is False and llm.calls == 0
     used = (await client.get("/ai/usage", headers=auth(ana))).json()
-    assert used["daily_generations"]["used"] == used["monthly_tokens"]["used"] == 0
+    assert used["daily_generations"]["used"] == 0
+    assert (used["daily_chat"]["used"], used["monthly_tokens"]["used"]) == (1, 9)  # só o chat
     assert used["monthly_recording_minutes"]["used"] == 50
 
 

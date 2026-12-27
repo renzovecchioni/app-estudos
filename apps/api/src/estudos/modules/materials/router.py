@@ -2,7 +2,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 
 from estudos.core.deps import CurrentUser, SessionDep
 from estudos.core.storage import get_storage
@@ -80,18 +80,18 @@ async def delete_material(material_id: UUID, user: CurrentUser, session: Session
     material = await session.get(Material, material_id)
     if material is None or material.user_id != user.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Material nao encontrado")
+    file_id = material.file_id
+    if file_id is not None:
+        # A mesma trava de quem passa a referenciar um arquivo: so um dos dois vence.
+        await session.scalar(select(File.id).where(File.id == file_id).with_for_update())
+    await session.delete(material)
+    await session.flush()
     storage_key = None
-    if material.file_id is not None:
-        file = await session.get(File, material.file_id)
-        if file is not None:
-            storage_key = file.storage_key
-            await session.delete(material)
-            await session.flush()
-            await session.delete(file)
-        else:
-            await session.delete(material)
-    else:
-        await session.delete(material)
+    if file_id is not None:
+        # Dados antigos podem ter o mesmo arquivo em dois lugares: so sai o que ninguem mais usa.
+        storage_key = await session.scalar(
+            delete(File).where(File.id == file_id, ~in_use()).returning(File.storage_key)
+        )
     await session.commit()
     if storage_key is not None:
         try:

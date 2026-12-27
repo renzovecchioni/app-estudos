@@ -7,6 +7,7 @@ from sqlalchemy import select
 from estudos.core.db import SessionLocal
 from estudos.core.storage import get_storage
 from estudos.modules.files.models import File
+from estudos.modules.users.models import User
 from tests.conftest import auth
 from tests.imagens import make_png
 
@@ -173,6 +174,25 @@ async def test_delete_removes_file_row_and_bytes(client, ana, catalog):
     async with SessionLocal() as s:
         assert await s.get(File, UUID(file_id)) is None
     assert (await client.get("/materials", headers=auth(ana))).json() == []
+
+
+async def test_delete_material_keeps_file_used_elsewhere(client, ana, catalog):
+    file_id = await _upload(client, ana, PNG)
+    sid = catalog["subject_id"]
+    m = (await _create(client, ana, sid, "image", file_id=file_id)).json()
+    async with SessionLocal() as s:  # dados antigos: as rotas de hoje recusam o segundo uso
+        file = await s.get(File, UUID(file_id))
+        owner, key = file.owner_id, file.storage_key
+        (await s.get(User, owner)).avatar_file_id = file.id
+        await s.commit()
+
+    assert (await client.delete(f"/materials/{m['id']}", headers=auth(ana))).status_code == 204
+
+    assert (await client.get("/materials", headers=auth(ana))).json() == []
+    assert await get_storage().exists(key)
+    async with SessionLocal() as s:
+        assert await s.get(File, UUID(file_id)) is not None
+        assert (await s.get(User, owner)).avatar_file_id == UUID(file_id)
 
 
 async def test_delete_succeeds_even_if_bytes_cannot_be_removed(client, ana, catalog, monkeypatch):

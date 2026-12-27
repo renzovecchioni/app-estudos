@@ -214,10 +214,11 @@ async def _cancel_queued(session: AsyncSession, user_id: UUID, ref_ids: list[UUI
 
 
 async def _detach_usage(session: AsyncSession, user_id: UUID) -> None:
-    """Tira do uso a referência ao que não existe mais e fecha o que nenhum trabalho vai acertar.
+    """Tira do uso a referência ao que não existe mais e fecha o que ninguém mais vai acertar.
 
-    A chamada do Tutor em andamento não tem trabalho na fila: a reserva é devolvida aqui, e o
-    acerto dela, que ainda vale depois (`quota.settle`), conta o que o provedor cobrar.
+    A chamada do Tutor em andamento não tem trabalho na fila: a reserva `chat` mais nova que
+    `quota.RESERVATION_TTL` fica aberta e contando, para apagar os dados não liberar cota em
+    paralelo. Quem a fecha é a própria chamada ou, se ela morreu, a manutenção.
     """
     gone = AiUsage.ref_id.is_not(None) & ~or_(
         *(
@@ -233,8 +234,12 @@ async def _detach_usage(session: AsyncSession, user_id: UUID) -> None:
         .with_for_update(of=AiUsage)
         .execution_options(populate_existing=True)
     )
+    oldest_live_chat = clock.utcnow() - quota.RESERVATION_TTL
     for usage, running in rows.all():
         usage.ref_id = None
-        if usage.status == "reserved" and (usage.kind == "chat" or not running):
+        if usage.status != "reserved":
+            continue
+        abandoned = usage.created_at < oldest_live_chat if usage.kind == "chat" else not running
+        if abandoned:
             await recordings.close_reservation(session, usage)
     await session.flush()

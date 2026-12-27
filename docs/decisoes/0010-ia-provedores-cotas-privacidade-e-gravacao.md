@@ -66,10 +66,10 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Rate limit por IP em memória (ADR 0001). Injeção de prompt só **mitigada**. Não há moderação da saída.
 - Cotas são provisórias e o custo não é cobrado. Provocar timeouts gera gasto não contabilizado.
 - Menor usa a IA e pode gravar aula; consentimento dos responsáveis e de quem tem a voz gravada continua pendente.
-- O FastAPI lê o corpo multipart **antes** de autenticar: um pedido sem token válido ainda ocupa banda e disco temporário até o teto da rota.
+- Envio `multipart/*` sem token de acesso válido leva 401 antes de o corpo ser lido (`core/bodylimit.py`, só o token, sem banco). Token válido de usuário que não existe mais, e corpo que não é multipart (JSON, `urlencoded`), ainda são lidos até o teto da rota antes do 401.
 - Um só usuário pode ocupar as 8 vagas de extração de PDF e causar 503 nos anexos dos outros.
 - Envio concorrente pode passar um pouco das 100 mensagens por conversa. Sem deduplicação por conteúdo.
-- `DELETE /ai/data` devolve a reserva de um chat em andamento, o que permite exceder a cota em paralelo (limitado pelo rate limit).
+- `DELETE /ai/data` mantém aberta a reserva de chat com menos de 15 min (a chamada pode estar em andamento); se ela morreu, a cota do dia só volta quando a reserva vence.
 - Gerações **salvas nunca expiram** (o texto colado é limpo, o resultado fica).
 
 ### Desempenho e operação
