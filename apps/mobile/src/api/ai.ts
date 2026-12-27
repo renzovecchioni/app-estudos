@@ -13,7 +13,7 @@ import { useCallback, useRef, useState } from "react";
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
-import { ApiError, api, uploadWithProgress } from "./client";
+import { ApiError, api, refreshSession, uploadWithProgress } from "./client";
 import { forgetRequest, rememberRequest } from "./generationRequests";
 import { readItem, retryTransient } from "./social";
 import type {
@@ -630,6 +630,22 @@ export const useSaveNotes = () =>
       apiInTime<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
   });
 
+/**
+ * Token novo antes do envio longo, para ele não chegar vencido e subir tudo duas vezes. É só adiantamento:
+ * falhando ou demorando, o envio segue (e renova no 401). A renovação não é cancelada no prazo, porque
+ * o refresh token é de uso único.
+ */
+async function renewBeforeUpload(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    refreshSession().catch(() => false),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SHORT_CALL_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 /** O servidor já tem o áudio desta gravação? Falha de leitura conta como "não sei" (falso). */
 async function audioArrived(id: string, attempts: number): Promise<RecordingDetail | null> {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -663,6 +679,7 @@ export function useUploadAudio() {
   return useMutation({
     mutationFn: async ({ recordingId, form, durationMs, onProgress, signal }: UploadAudioVars) => {
       form.append("duration_ms", String(durationMs));
+      await renewBeforeUpload();
       try {
         return await uploadWithProgress<RecordingDetail>(`/recordings/${enc(recordingId)}/audio`, form, { onProgress, signal });
       } catch (error) {

@@ -98,6 +98,7 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
   let rereadTimer: Timer;
   let reading = false;
   let readAgain = false;
+  let hidden = false; // app em segundo plano: os intervalos não releem
 
   function setStatus(next: LiveStatus) {
     if (next === status) return;
@@ -105,7 +106,12 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
     onStatus(next);
     clearInterval(readTimer);
     if (next === "reconnecting") return;
-    readTimer = setInterval(() => void read(), next === "live" ? LIVE_READ_MS : POLL_MS);
+    readTimer = setInterval(
+      () => {
+        if (!hidden) void read();
+      },
+      next === "live" ? LIVE_READ_MS : POLL_MS,
+    );
   }
 
   // --- releitura ---
@@ -285,6 +291,7 @@ function followChannel({ channelId, client, onStatus, onLost }: Options): () => 
   }
 
   const appState = AppState.addEventListener("change", (next) => {
+    hidden = next === "background";
     if (next === "active") wake();
   });
   const unlisten = onNetworkChange({

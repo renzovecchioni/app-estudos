@@ -537,6 +537,22 @@ test("sem WebSocket: polling de 10 s com status polling", async () => {
   expect(reads()).toBe(3);
 });
 
+test("em segundo plano não relê, nem ao vivo nem no polling", async () => {
+  await mount();
+  await goLive();
+  apiMock.mockClear();
+  await act(async () => appState.forEach((listener) => listener("background")));
+  await tick(90_000);
+  await drop(4400);
+  await tick(30_000);
+  expect(reads()).toBe(0);
+  await foreground();
+  await tick();
+  expect(reads()).toBe(1);
+  await tick(10_000);
+  expect(reads()).toBe(2);
+});
+
 test("fecha e limpa os timers ao desmontar", async () => {
   const { unmount } = await mount();
   await goLive();

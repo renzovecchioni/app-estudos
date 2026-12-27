@@ -1,4 +1,4 @@
-import { ApiError, api, getAccessToken, onSessionExpired, renewAccessToken } from "@/api/client";
+import { ApiError, api, getAccessToken, onSessionExpired, refreshSession, renewAccessToken } from "@/api/client";
 import { tokens } from "@/api/tokens";
 
 jest.mock("expo-secure-store", () => {
@@ -178,4 +178,22 @@ test("renewAccessToken devolve null quando a sessão acabou", async () => {
   await tokens.set({ access: "a", refresh: "recusado" });
   expect(await renewAccessToken("a")).toBeNull();
   expect(await getAccessToken()).toBeNull();
+});
+
+test("refreshSession usa a mesma renovação única", async () => {
+  const [a, b, data] = await Promise.all([refreshSession(), refreshSession(), api("/a")]);
+  expect([a, b, data]).toEqual([true, true, { ok: true }]);
+  expect(server.calls.refresh).toEqual(["old-refresh"]);
+});
+
+test.each([
+  ["saiu da conta", null],
+  ["entrou com outra conta", { access: "b-access", refresh: "b-refresh" }],
+])("renovação que volta depois que %s não grava os tokens antigos", async (_name, next) => {
+  const renewing = refreshSession();
+  await new Promise((r) => setTimeout(r, 1));
+  if (next) await tokens.set(next);
+  else await tokens.clear();
+  await expect(renewing).resolves.toBe(false);
+  expect(await tokens.get()).toEqual(next);
 });

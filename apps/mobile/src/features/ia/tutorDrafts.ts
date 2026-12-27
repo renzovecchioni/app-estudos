@@ -35,8 +35,11 @@ export function takeDraftAttachments(conversationId: string): AttachmentItem[] {
 // que abrir apaga os guardados de OUTRAS conversas. Só memória: se o app for encerrado, o que estava
 // guardado se perde sem apagar (limite conhecido; a varredura de órfãos é do servidor).
 const mounted = new Set<string>();
+/** Telas que estavam abertas na saída da conta: desmontam depois da limpeza e não podem regravar. */
+const forgotten = new Set<string>();
 
 export function markMounted(conversationId: string): void {
+  forgotten.delete(conversationId);
   mounted.add(conversationId);
 }
 export function markUnmounted(conversationId: string): void {
@@ -46,7 +49,7 @@ export function markUnmounted(conversationId: string): void {
 /** Guarda (sem duplicar) os anexos enviados que a tela deixou para trás. */
 export function keepDraftFiles(conversationId: string, items: AttachmentItem[]): void {
   const sent = items.filter((a) => a.status === "done" && a.fileId);
-  if (!sent.length) return;
+  if (!sent.length || forgotten.has(conversationId)) return;
   const have = draftFiles.get(conversationId) ?? [];
   const ids = new Set(have.map((a) => a.fileId));
   draftFiles.set(conversationId, [...have, ...sent.filter((a) => !ids.has(a.fileId))]);
@@ -66,4 +69,12 @@ export function takeStaleDraftFileIds(except: string): string[] {
     draftFiles.delete(conversationId);
   }
   return ids;
+}
+
+/** Saída da conta: nada do que era dela fica para a próxima (os arquivos sem uso são varridos no servidor). */
+export function clearTutorDrafts(): void {
+  drafts.clear();
+  draftFiles.clear();
+  mounted.forEach((id) => forgotten.add(id));
+  mounted.clear();
 }

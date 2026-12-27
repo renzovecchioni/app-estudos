@@ -59,6 +59,12 @@ function refreshTokens(): Promise<boolean> {
   return refreshing;
 }
 
+/**
+ * Renova os tokens agora, pela mesma renovação única de `api()`. `false`: sem sessão, recusada (a sessão
+ * acabou) ou falha passageira do servidor. Sem rede, lança `ApiError`.
+ */
+export const refreshSession = (): Promise<boolean> => refreshTokens();
+
 async function doRefresh(): Promise<boolean> {
   const current = await tokens.get();
   if (!current) return false;
@@ -66,6 +72,9 @@ async function doRefresh(): Promise<boolean> {
     method: "POST",
     body: { refresh_token: current.refresh },
   });
+  const data = res.ok ? await res.json() : undefined;
+  // Saiu ou trocou de conta com a renovação no ar: a resposta é da sessão anterior e não vale.
+  if ((await tokens.get())?.refresh !== current.refresh) return false;
   if (!res.ok) {
     // Só um token recusado encerra a sessão; erro do servidor (5xx) é passageiro.
     if (res.status === 401 || res.status === 403) {
@@ -74,7 +83,6 @@ async function doRefresh(): Promise<boolean> {
     }
     return false;
   }
-  const data = await res.json();
   await tokens.set({ access: data.access_token, refresh: data.refresh_token });
   return true;
 }
