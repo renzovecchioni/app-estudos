@@ -242,15 +242,22 @@ const has = (label: string) => screen.queryByRole("button", { name: label }) !==
 const type = async (label: string, text: string) => {
   await fireEvent.changeText(screen.getByLabelText(label), text);
 };
-const settle = () =>
+const wait = (ms: number) =>
   act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await new Promise((resolve) => setTimeout(resolve, ms));
   });
+let queryClient: { isFetching: () => number; isMutating: () => number } | undefined;
+/** 60 ms e, com a máquina carregada, até mais 1 s enquanto houver leitura ou gravação. */
+async function settle() {
+  await wait(60);
+  for (let i = 0; i < 50 && (queryClient?.isFetching() || queryClient?.isMutating()); i++) await wait(20);
+}
 const heading = (name: string) => screen.queryByRole("header", { name }) !== null;
 const isDisabled = (el: { props: { accessibilityState?: { disabled?: boolean } } }) => !!el.props.accessibilityState?.disabled;
 
 async function show(opts?: Parameters<typeof renderScreen>[1]) {
   const view = await renderScreen(<ConfigurarScreen />, opts);
+  queryClient = view.client;
   await settle();
   return view;
 }
@@ -293,13 +300,13 @@ describe("acesso à tela", () => {
   test("o 404 vence o cache: quem perdeu o acesso não continua vendo a tela de admin", async () => {
     serve({ requests: [request()] });
     const { client } = await show();
-    expect(screen.getByText("Caio Reis")).toBeTruthy();
+    // Sem o cache do Jest (caso do CI) o `settle` de 60 ms nem sempre basta: esperar o elemento.
+    expect(await screen.findByText("Caio Reis")).toBeTruthy();
     world.notFound = true;
     await act(async () => {
       await client.invalidateQueries({ queryKey: communityKeys.community("k1") });
     });
-    await settle();
-    expect(screen.getByText("Comunidade não encontrada")).toBeTruthy();
+    expect(await screen.findByText("Comunidade não encontrada")).toBeTruthy();
     expect(screen.queryByText("Caio Reis")).toBeNull();
   });
 

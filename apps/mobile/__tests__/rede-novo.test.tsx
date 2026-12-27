@@ -129,7 +129,8 @@ async function open(server: Server = {}) {
 }
 const kind = async (label: string) => fireEvent.press(screen.getByRole("button", { name: label }));
 const type = async (label: string, text: string) => fireEvent.changeText(screen.getByLabelText(label), text);
-const press = async (label: string) => fireEvent.press(screen.getByLabelText(label));
+// Espera o elemento: `open` só garante o "Publicar", e as matérias podem chegar depois.
+const press = async (label: string) => fireEvent.press(await screen.findByLabelText(label));
 const attach = async (picker: jest.Mock, file: unknown) => {
   picker.mockResolvedValueOnce(file);
   await press(picker === pickImage ? "Anexar imagem" : "Anexar PDF");
