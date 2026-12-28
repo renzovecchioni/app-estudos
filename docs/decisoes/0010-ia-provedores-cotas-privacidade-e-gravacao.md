@@ -91,9 +91,9 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Só o envio ao Tutor tem chave de idempotência. Nos outros POSTs (geração, gravação, conversa), após falha de rede incerta o app relê o servidor antes de reenviar, e uma geração idêntica recente pode ser confundida com a nova.
 - No Tutor, "Tentar de novo" repete o mesmo `client_id`; com `in_progress` o app relê a conversa por até cerca de 1 min e devolve o botão. Depois de um envio incerto, "Editar mensagem" só gera outra chave se o conteúdo mudar (aí, se a original também for respondida, as duas ficam na conversa), e Voltar não apaga os anexos: eles ficam guardados para a conversa e só são apagados quando outra conversa do Tutor é aberta.
 - Sem nova tentativa automática de rede além do que está acima; o reenvio é manual.
-- O acompanhamento (polling) para ao sair da tela, mas **não** ao ir para segundo plano (não há `focusManager` ligado ao `AppState`).
+- ~~O acompanhamento (polling) não para ao ir para segundo plano~~ — resolvido na Fase 7: `focusManager` ligado ao `AppState` (`lib/useAppFocus.ts`); não conferido em aparelho.
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
-- Envio de áudio lento (acima de ~15 min, a validade do token) recebe 401 no fim e falha sempre: o app só renova depois do 401, e reenvia tudo uma vez.
+- Desde a Fase 7 o app renova o token antes de enviar o áudio (espera até 20 s). Um envio que demore mais que a validade do token (~15 min) depois disso ainda pode receber 401 no fim e reenviar tudo uma vez.
 - Envio de arquivo no nativo: o `fetch` do Expo (SDK 58) recusa a parte `{uri, name, type}` do `FormData`, então **todo** upload (`useUploadFile` e o áudio) passa por `uploadWithProgress` (`XMLHttpRequest`). Verificado por teste e na leitura do código do Expo, **não em aparelho**.
 - Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20 até a varredura (24 h, Fase 7).
 - Câmera, microfone e `expo-file-system` exigem **novo development build**.

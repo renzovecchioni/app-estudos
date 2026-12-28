@@ -584,7 +584,8 @@ async def _get_ready(session: AsyncSession, user: User, generation_id: UUID) -> 
 async def edit(
     session: AsyncSession, user: User, generation_id: UUID, result: dict
 ) -> GenerationDetail:
-    """Troca o resultado inteiro, com a mesma validação da resposta do modelo."""
+    """Troca o resultado inteiro, validado com `OUTPUT_MODELS`. A resposta do modelo tem tetos
+    menores nos três documentos (`MODEL_OUTPUT_MODELS`)."""
     row = await _get_ready(session, user, generation_id)
     try:
         row.result = validate_output(row.kind, result)
