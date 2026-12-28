@@ -1,0 +1,1559 @@
+Disciplina: Probabilidade
+Assunto: Probabilidade simples
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+1. Em uma biblioteca, 14 dos 40 livros expostos são de ficção. Desses 14, seis são nacionais. Um livro é sorteado entre todos os expostos. Qual a probabilidade de ser de ficção nacional?
+A) 15%
+B) 35%
+C) 21%
+D) 6%
+E) 42,9%
+Gabarito: A
+
+Disciplina: Probabilidade
+Assunto: Probabilidade condicional
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+2. Uma escola recebeu 60 projetos. Dos 24 feitos em dupla, 18 foram aprovados. Entre os individuais, houve 12 aprovações. Um projeto aprovado é escolhido ao acaso para abrir a feira. Qual a probabilidade de ter sido feito em dupla?
+A) 3/10
+B) 3/4
+C) 2/5
+D) 3/5
+E) 1/2
+Gabarito: D
+
+Disciplina: Probabilidade
+Assunto: Sorteio sem reposição
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+3. Oito sensores visualmente idênticos incluem três defeituosos. Um técnico escolhe dois ao acaso, sem reposição. Ele só abre um chamado se exatamente um deles falhar. Qual a probabilidade de abrir o chamado?
+A) 9/28
+B) 25/28
+C) 15/56
+D) 15/28
+E) 15/64
+Gabarito: D
+
+Disciplina: Probabilidade
+Assunto: Teorema de Bayes
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+4. Uma gráfica usa a máquina A em 70% das impressões e a B nas demais. As taxas de borrão são de 2% em A e 7% em B. Uma folha sorteada ao acaso apresentou borrão. Qual a probabilidade de ela ter saído de B?
+A) 30%
+B) 60%
+C) 77,8%
+D) 7%
+E) 40%
+Gabarito: B
+
+Disciplina: Álgebra
+Assunto: Função afim
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+5. Uma oficina cobra R$ 36 pela visita e R$ 24 por hora de serviço. Sem peças adicionais, qual expressão dá o valor em reais de uma visita com h horas de trabalho?
+A) 36h − 24
+B) 24 + 36h
+C) 60h
+D) 36 + 24h
+E) 24(h + 36)
+Gabarito: D
+
+Disciplina: Álgebra
+Assunto: Sistemas de equações lineares
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+6. Um cineclube vendeu 150 ingressos. A inteira custava R$ 24 e a meia, R$ 12. A arrecadação foi de R$ 2.520. Quantas meias foram vendidas?
+A) 45
+B) 105
+C) 60
+D) 90
+E) 75
+Gabarito: D
+
+Disciplina: Álgebra
+Assunto: Inequação do primeiro grau
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+7. Duas empresas alugam bicicletas por dias inteiros. A primeira cobra R$ 50 de adesão e R$ 12 por dia. A segunda cobra R$ 20 por dia, sem adesão. A partir de quantos dias a primeira fica estritamente mais barata?
+A) 5
+B) 8
+C) 7
+D) 6
+E) 9
+Gabarito: C
+
+Disciplina: Álgebra
+Assunto: Máximo de uma função quadrática
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+8. Para cada aumento de R$ 2 no ingresso de R$ 20, uma sala que recebe 180 pessoas perde 10 espectadores. Admitindo esse modelo para aumentos inteiros de R$ 2, que preço maximiza a receita de uma sessão?
+A) R$ 36
+B) R$ 26
+C) R$ 30
+D) R$ 24
+E) R$ 28
+Gabarito: E
+
+Disciplina: Álgebra
+Assunto: Decaimento exponencial
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+9. Um filtro reduz em 20% a concentração de um pigmento a cada passagem. A concentração inicial é 100 mg/L. Sem reposição de pigmento, qual o menor número de passagens para ficar abaixo de 35 mg/L?
+A) 5
+B) 6
+C) 4
+D) 7
+E) 3
+Gabarito: A
+
+Disciplina: Estatística
+Assunto: Mediana
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+10. Os tempos de espera, em minutos, de sete pacientes foram 18, 7, 25, 9, 14, 8 e 10. Que tempo deve ser publicado como mediana do grupo?
+A) 10 min
+B) 9 min
+C) 14 min
+D) 18 min
+E) 13 min
+Gabarito: A
+
+Disciplina: Estatística
+Assunto: Média ponderada
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+11. Em uma rota, 30 entregas demoraram em média 18 minutos. Em outra, 20 entregas demoraram em média 28 minutos. Qual foi o tempo médio por entrega nas duas rotas reunidas?
+A) 23 min
+B) 25 min
+C) 24 min
+D) 20 min
+E) 22 min
+Gabarito: E
+
+Disciplina: Estatística
+Assunto: Variação absoluta e percentual
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+12. Os bairros Norte e Sul tinham 80 e 40 pontos de descarte irregular. Após um mutirão, passaram a ter 50 e 20. Qual comparação descreve as reduções?
+A) Os dois eliminaram o mesmo número de pontos.
+B) Norte teve maior redução nos dois critérios.
+C) Sul teve maior redução nos dois critérios.
+D) As reduções percentuais foram iguais.
+E) Sul teve maior redução percentual e Norte eliminou mais pontos.
+Gabarito: E
+
+Disciplina: Estatística
+Assunto: Média aritmética e valores desconhecidos
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+13. Uma central informa que a média de 12 atendimentos foi 16 minutos. A média dos cinco primeiros foi 12 minutos e a dos cinco últimos, 18. O sexto atendimento durou o dobro do sétimo. Quanto durou o sexto?
+A) 28 min
+B) 24 min
+C) 14 min
+D) 32 min
+E) 21 min
+Gabarito: A
+
+Disciplina: Razões e proporções
+Assunto: Escala cartográfica
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+14. Uma ciclovia mede 7,5 cm em um mapa de escala 1 para 40 000. Qual é a distância real?
+A) 1,875 km
+B) 30 km
+C) 300 km
+D) 3 km
+E) 0,3 km
+Gabarito: D
+
+Disciplina: Matemática financeira
+Assunto: Porcentagens sucessivas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+15. Um produto recebeu desconto de 20% e, na semana seguinte, aumento de 15% sobre o preço já reduzido. Comparado ao valor original, o preço final ficou quanto menor?
+A) 3%
+B) 5%
+C) 8%
+D) 12%
+E) 17%
+Gabarito: C
+
+Disciplina: Matemática financeira
+Assunto: Juros compostos
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+16. Uma cooperativa aplicou R$ 5.000 a juros compostos de 2% ao mês por três meses, sem taxas ou retiradas. Quanto recebeu somente de juros?
+A) R$ 300,00
+B) R$ 302,00
+C) R$ 310,00
+D) R$ 306,04
+E) R$ 5.306,04
+Gabarito: D
+
+Disciplina: Razões e proporções
+Assunto: Produtividade e proporcionalidade inversa
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+17. Quatro máquinas iguais produziriam uma encomenda em 15 horas. Após 6 horas, uma delas parou. As restantes mantiveram a produtividade. Quanto tempo a mais que o previsto foi necessário para concluir a encomenda?
+A) 2 h
+B) 5 h
+C) 4 h 30 min
+D) 1 h 30 min
+E) 3 h
+Gabarito: E
+
+Disciplina: Geometria plana
+Assunto: Área de figuras compostas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+18. Um mural retangular de 6 m por 4 m tem uma abertura de 2 m por 1,5 m. Quantos metros quadrados receberão tinta em uma face do mural, excluída a abertura?
+A) 20
+B) 21
+C) 22
+D) 24
+E) 18
+Gabarito: B
+
+Disciplina: Geometria plana
+Assunto: Teorema de Pitágoras
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+19. Uma rampa reta vence um desnível de 1,2 m em um percurso horizontal de 3,5 m. Qual é o comprimento da superfície inclinada?
+A) 3,3 m
+B) 3,7 m
+C) 2,3 m
+D) 4,7 m
+E) 4,1 m
+Gabarito: B
+
+Disciplina: Geometria espacial
+Assunto: Volume do cilindro
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+20. Uma cisterna cilíndrica de raio interno 1 m e altura 2 m está com 75% da capacidade. Adotando π = 3,14, quantos litros ainda cabem nela?
+A) 1 570
+B) 4 710
+C) 785
+D) 3 140
+E) 6 280
+Gabarito: A
+
+Disciplina: Geometria espacial
+Assunto: Volume de um paralelepípedo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+21. Uma caixa sem tampa será feita retirando quadrados de lado 4 cm dos quatro cantos de uma folha de 32 cm por 24 cm e dobrando as abas. Se cada caixa receber 1,4 L de terra, quanto espaço sobrará até a borda, em cm³? Despreze a espessura.
+A) 136
+B) 140
+C) 840
+D) 36
+E) 536
+Gabarito: A
+
+Disciplina: Geometria espacial
+Assunto: Escala de áreas e cálculo de volume
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+22. Uma maquete em escala 1 para 50 tem um espelho d’água circular de área 12 cm². No projeto real, a profundidade uniforme será de 40 cm. Quantos litros serão necessários para enchê-lo?
+A) 3 000
+B) 24
+C) 1 200
+D) 120
+E) 480
+Gabarito: C
+
+Disciplina: Análise combinatória
+Assunto: Princípio multiplicativo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+23. Uma oficina permite escolher uma entre quatro estampas, uma entre três cores e um entre dois tamanhos. Todas as combinações estão disponíveis. Quantos modelos distintos podem ser encomendados?
+A) 18
+B) 24
+C) 36
+D) 12
+E) 9
+Gabarito: B
+
+Disciplina: Análise combinatória
+Assunto: Arranjos simples
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+24. Uma mostra exibirá três dos seis curtas inscritos em horários sucessivos, sem repetição. Dois programas são diferentes se a ordem ou a seleção mudar. Quantos programas são possíveis?
+A) 216
+B) 36
+C) 120
+D) 18
+E) 20
+Gabarito: C
+
+Disciplina: Análise combinatória
+Assunto: Combinações com restrições
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+25. Uma comissão de quatro pessoas será sorteada entre cinco alunos e três professores. Quantas comissões distintas têm pelo menos dois professores?
+A) 45
+B) 60
+C) 40
+D) 30
+E) 35
+Gabarito: E
+
+Disciplina: Sequências
+Assunto: Soma de uma progressão aritmética
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+26. A primeira fileira de um auditório tem 12 assentos. Cada fileira seguinte tem dois assentos a mais que a anterior. Quantos assentos existem nas dez primeiras fileiras juntas?
+A) 200
+B) 220
+C) 210
+D) 120
+E) 300
+Gabarito: C
+
+Disciplina: Trigonometria
+Assunto: Tangente no triângulo retângulo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+27. Em terreno plano, um observador vê o alto de uma torre sob ângulo de elevação de 30°. Seus olhos estão 1,6 m acima do solo e a base da torre fica a 18 m na horizontal. Use √3 = 1,73. Qual altura mais se aproxima da real?
+A) 32,7 m
+B) 19,6 m
+C) 17,2 m
+D) 10,4 m
+E) 12,0 m
+Gabarito: E
+
+Disciplina: Geometria analítica
+Assunto: Mediatriz e interseção de retas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+28. Em um mapa cartesiano com unidade de 1 km, há escolas em (1, 2) e (7, 6). Um ponto de ônibus deverá ficar à mesma distância em linha reta das duas escolas e na via de equação y = x + 2. Qual a abscissa desse ponto?
+A) 3,0
+B) 3,2
+C) 4,8
+D) 4,0
+E) 2,4
+Gabarito: B
+
+Disciplina: Grandezas e medidas
+Assunto: Capacidade de armazenamento
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+29. Uma plataforma limita cada envio a 25 MB. Um aluno já anexou 8,5 MB e quer incluir o maior número possível de fotos de 2 MB cada. Desprezando dados adicionais, quantas fotos cabem?
+A) 7
+B) 16
+C) 8
+D) 9
+E) 12
+Gabarito: C
+
+Disciplina: Grandezas e medidas
+Assunto: Vazões simultâneas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+30. Uma bomba enche uma caixa vazia em 6 horas. Outra faz o mesmo em 4 horas. Com ambas ligadas, um vazamento constante perde por hora o equivalente a 1/12 da capacidade da caixa. Em quanto tempo a caixa vazia fica cheia?
+A) 2 h 24 min
+B) 3 h
+C) 3 h 30 min
+D) 5 h
+E) 2 h
+Gabarito: B
+
+Disciplina: Biologia
+Assunto: Ecologia e eutrofização
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+31. Após a entrada de esgoto rico em nutrientes, uma lagoa ficou verde. Dias depois, aumentou a atividade de decompositores e caiu o oxigênio dissolvido. Qual processo explica diretamente essa queda?
+A) Absorção de nitrato pelas raízes
+B) Evaporação da água superficial
+C) Fotossíntese das algas
+D) Sedimentação de partículas minerais
+E) Respiração aeróbia dos decompositores
+Gabarito: E
+
+Disciplina: Biologia
+Assunto: Biomagnificação na cadeia alimentar
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+32. Em uma cadeia formada por fitoplâncton, pequenos crustáceos, sardinhas e atuns, um contaminante persistente e pouco excretado se acumula nos tecidos. Ocorre biomagnificação. Em qual amostra se espera a maior concentração por grama?
+A) Água da superfície
+B) Músculo de sardinha
+C) Fitoplâncton
+D) Músculo de atum
+E) Crustáceos
+Gabarito: D
+
+Disciplina: Biologia
+Assunto: Fluxo gênico e corredores ecológicos
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+33. Duas populações de um roedor ficaram isoladas por uma rodovia. Depois da instalação de passagens de fauna, análises de parentesco identificaram filhotes de pais vindos de lados opostos. Qual efeito genético foi demonstrado?
+A) Formação de duas espécies
+B) Elevação da taxa de mutação
+C) Eliminação da seleção natural
+D) Retomada do fluxo gênico
+E) Fixação dos mesmos alelos em todos os indivíduos
+Gabarito: D
+
+Disciplina: Biologia
+Assunto: Herança autossômica recessiva
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+34. Uma condição autossômica recessiva tem penetrância completa. Dois pais sem a condição tiveram uma filha afetada e um filho sem a condição. Sem outras informações, qual a probabilidade de esse filho ser heterozigoto?
+A) 3/4
+B) 1/2
+C) 1/4
+D) 2/3
+E) 1/3
+Gabarito: D
+
+Disciplina: Biologia
+Assunto: Seleção natural e resistência
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+35. Antes da primeira aplicação de um inseticida, pesquisadores conservaram ovos de uma população de mosquitos. Mesmo sem exposição prévia, alguns descendentes desses ovos resistiram ao produto. Qual hipótese esse resultado favorece?
+A) A população já apresentava variação hereditária de resistência.
+B) A resistência dependia do aprendizado dos adultos.
+C) O produto tornou os indivíduos geneticamente idênticos.
+D) O produto induziu resistência dirigida em todos os indivíduos.
+E) O contato com o produto era indispensável ao surgimento da resistência.
+Gabarito: A
+
+Disciplina: Biologia
+Assunto: Regulação da transcrição
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+36. Em uma bactéria, a sequência codificadora de uma enzima não mudou. Após uma alteração no promotor, a quantidade de RNA mensageiro da enzima caiu 90%, sem mudança na degradação desse RNA. Qual etapa foi diretamente prejudicada?
+A) Dobramento da proteína
+B) Ligação do aminoácido ao RNA transportador
+C) Início da transcrição
+D) Transporte da enzima pela membrana
+E) Duplicação do cromossomo
+Gabarito: C
+
+Disciplina: Biologia
+Assunto: Osmose
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+37. Ao colocar sal sobre fatias de pepino, um cozinheiro observa líquido no fundo da tigela. Que processo explica a saída de água das células para o meio externo mais concentrado?
+A) Osmose
+B) Exocitose
+C) Transporte ativo de água
+D) Difusão de proteínas
+E) Fagocitose
+Gabarito: A
+
+Disciplina: Biologia
+Assunto: Desnaturação de enzimas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+38. Em um experimento, uma enzima digestiva foi aquecida a 90 °C e depois resfriada a 37 °C. Mesmo com substrato em excesso e pH adequado, sua atividade não retornou. O que melhor explica o resultado?
+A) Conversão da enzima em material genético
+B) Esgotamento do substrato disponível
+C) Alteração persistente da forma do sítio ativo
+D) Aumento da afinidade pelo substrato com catálise preservada
+E) Diminuição permanente da temperatura da solução
+Gabarito: C
+
+Disciplina: Biologia
+Assunto: Fotossíntese e trocas gasosas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+39. Com luz constante, uma planta sob seca fechou os estômatos. A concentração interna de CO₂ caiu, mas a capacidade fotoquímica dos cloroplastos permaneceu estável no início. Qual limitação explica a queda inicial na produção de açúcares?
+A) Impossibilidade de absorção de luz pela clorofila
+B) Aumento da entrada de CO₂ por difusão
+C) Paralisação da respiração em todas as células
+D) Perda imediata de todos os pigmentos
+E) Menor oferta de carbono para o ciclo de Calvin
+Gabarito: E
+
+Disciplina: Biologia
+Assunto: Estimativa populacional por marcação e recaptura
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+40. Uma equipe marcou 60 peixes e os devolveu ao lago. Após a mistura aleatória, capturou 80 peixes, dos quais 12 estavam marcados. Admitindo população fechada, marcas intactas e mesma chance de captura, qual é a estimativa do tamanho da população?
+A) 128
+B) 400
+C) 240
+D) 960
+E) 480
+Gabarito: B
+
+Disciplina: Química
+Assunto: Concentração comum
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+41. Um laboratório dissolveu 6 g de sal e completou o volume da solução até 300 mL. Qual é a concentração em g/L?
+A) 20
+B) 18
+C) 2
+D) 1,8
+E) 50
+Gabarito: A
+
+Disciplina: Química
+Assunto: Diluição de soluções
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+42. Um corante de concentração 0,50 mol/L será diluído até 200 mL para produzir uma solução de 0,075 mol/L. Que volume da solução inicial deve ser usado?
+A) 15 mL
+B) 30 mL
+C) 37,5 mL
+D) 75 mL
+E) 170 mL
+Gabarito: B
+
+Disciplina: Química
+Assunto: Estequiometria com pureza e rendimento
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+43. Uma amostra de 250 g de calcário contém 80% de CaCO₃ em massa. Na reação CaCO₃ → CaO + CO₂, o rendimento é 75%. Com massas molares de 100 e 44 g/mol para CaCO₃ e CO₂, respectivamente, que massa de gás se obtém?
+A) 82,5 g
+B) 66 g
+C) 44 g
+D) 88 g
+E) 110 g
+Gabarito: B
+
+Disciplina: Química
+Assunto: Reagente limitante
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+44. Na síntese N₂ + 3 H₂ → 2 NH₃, misturam-se 4 mol de N₂ e 9 mol de H₂. Se a reação prosseguir até consumir o reagente limitante, quantos mol de NH₃ serão produzidos?
+A) 8
+B) 6
+C) 4
+D) 3
+E) 9
+Gabarito: B
+
+Disciplina: Química
+Assunto: Escala de pH
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+45. Um efluente passou de pH 3 para pH 5. Considerando soluções diluídas, por qual fator a concentração de íons H₃O⁺ foi dividida?
+A) 100
+B) 2
+C) 1 000
+D) 10
+E) 5
+Gabarito: A
+
+Disciplina: Química
+Assunto: Deslocamento do equilíbrio químico
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+46. Em um reator fechado em equilíbrio, ocorre 2 SO₂(g) + O₂(g) ⇌ 2 SO₃(g), com liberação de calor no sentido direto. Que alteração dupla favorece o rendimento de SO₃ pelos dois efeitos?
+A) Adicionar catalisador e aquecer
+B) Comprimir e resfriar
+C) Expandir e resfriar
+D) Comprimir e aquecer
+E) Expandir e aquecer
+Gabarito: B
+
+Disciplina: Química
+Assunto: Proteção catódica e oxidação
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+47. Uma tubulação de ferro submersa é conectada a blocos de magnésio, metal que se oxida mais facilmente. Por que os blocos precisam ser trocados periodicamente?
+A) Consomem elétrons ao liberar íons positivos.
+B) Atuam como isolantes elétricos até se romperem.
+C) Convertem o ferro em um metal mais reativo.
+D) Perdem átomos na forma de íons e fornecem elétrons ao ferro.
+E) Recebem elétrons do ferro e aumentam sua massa.
+Gabarito: D
+
+Disciplina: Química
+Assunto: Funções orgânicas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+48. Uma fábrica obtém uma substância de aroma frutado por reação entre ácido etanoico e etanol. Qual função orgânica está presente no produto CH₃COOCH₂CH₃?
+A) Aldeído
+B) Ácido carboxílico
+C) Éster
+D) Éter
+E) Cetona
+Gabarito: C
+
+Disciplina: Química
+Assunto: Separação de misturas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+49. Uma oficina recolhe água contendo areia insolúvel e sal dissolvido. Deseja recuperar primeiro a areia e depois a água líquida com baixo teor de sal. Que sequência atende aos dois objetivos?
+A) Peneiração e decantação
+B) Filtração e destilação simples
+C) Decantação e filtração comum
+D) Filtração e evaporação sem condensação
+E) Imantação e centrifugação
+Gabarito: B
+
+Disciplina: Química
+Assunto: Termoquímica e eficiência energética
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+50. A combustão de 1 mol de um combustível libera 1 200 kJ. Um aquecedor transfere à água 70% dessa energia. Quantos mol são necessários para aquecer 10 kg de água de 20 a 60 °C? Use calor específico de 4,2 kJ/(kg·°C).
+A) 1,0
+B) 1,4
+C) 2,0
+D) 4,0
+E) 2,8
+Gabarito: C
+
+Disciplina: Física
+Assunto: Velocidade média
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+51. Um ônibus percorre 90 km em 1 h 30 min, incluindo uma parada de 15 minutos. Qual a velocidade média escalar considerando toda a viagem?
+A) 90 km/h
+B) 72 km/h
+C) 60 km/h
+D) 54 km/h
+E) 45 km/h
+Gabarito: C
+
+Disciplina: Física
+Assunto: Tempo de reação e frenagem
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+52. Uma bicicleta a 8 m/s leva 0,75 s até o início da frenagem. Depois desacelera uniformemente a 4 m/s² até parar. Que distância total percorre desde a percepção do obstáculo?
+A) 10 m
+B) 6 m
+C) 8 m
+D) 16 m
+E) 14 m
+Gabarito: E
+
+Disciplina: Física
+Assunto: Potência mecânica e rendimento
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+53. Um elevador de carga ergue 600 kg por 12 m em 20 s, com velocidade constante e rendimento de 75%. Adote g = 10 m/s² e despreze a massa da cabine. Qual a potência elétrica média consumida?
+A) 5,4 kW
+B) 7,2 kW
+C) 3,6 kW
+D) 2,7 kW
+E) 4,8 kW
+Gabarito: E
+
+Disciplina: Física
+Assunto: Consumo de energia elétrica
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+54. Um aparelho de 1 500 W funciona 20 minutos por dia durante 30 dias. Qual o consumo mensal de energia elétrica?
+A) 45 kWh
+B) 0,5 kWh
+C) 15 kWh
+D) 30 kWh
+E) 10 kWh
+Gabarito: C
+
+Disciplina: Física
+Assunto: Associação de lâmpadas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+55. Duas lâmpadas iguais, projetadas para 12 V, são ligadas a uma bateria ideal de 12 V. Ambas devem funcionar na tensão nominal e uma deve permanecer acesa se o filamento da outra romper. Que ligação satisfaz essas condições?
+A) As duas em série com um resistor adicional
+B) As duas em série entre os polos
+C) As duas em paralelo com um resistor em série com o conjunto, de resistência não nula
+D) Cada lâmpada diretamente entre os dois polos da bateria
+E) Cada lâmpada com os dois terminais conectados ao mesmo polo
+Gabarito: D
+
+Disciplina: Física
+Assunto: Circuito misto de resistores
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+56. Uma fonte ideal de 12 V alimenta um resistor de 2 Ω em série com uma associação em paralelo de 6 Ω e 3 Ω. Qual é a potência dissipada apenas no resistor de 3 Ω?
+A) 12 W
+B) 48 W
+C) 18 W
+D) 4 W
+E) 6 W
+Gabarito: A
+
+Disciplina: Física
+Assunto: Propagação do som e eco
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+57. Um sonar recebe o eco de um pulso 0,40 s após a emissão. A velocidade do som na água é 1 500 m/s. A que distância está o obstáculo imóvel?
+A) 600 m
+B) 750 m
+C) 150 m
+D) 375 m
+E) 300 m
+Gabarito: E
+
+Disciplina: Física
+Assunto: Refração da luz
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+58. Um raio de luz monocromática entra obliquamente do ar em um vidro de maior índice de refração. Que mudança ocorre no vidro?
+A) O comprimento de onda diminui e a frequência permanece constante.
+B) A frequência e o comprimento de onda aumentam.
+C) A velocidade aumenta e a frequência diminui.
+D) A velocidade diminui e o comprimento de onda permanece constante.
+E) A frequência aumenta e a velocidade permanece constante.
+Gabarito: A
+
+Disciplina: Física
+Assunto: Calorimetria e mudança de estado
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+59. Em um recipiente isolado, misturam-se 200 g de água a 60 °C e 50 g de gelo a 0 °C. Adote calor específico da água de 1 cal/(g·°C) e calor latente de fusão de 80 cal/g. Desprezando o recipiente, qual é a temperatura final?
+A) 48 °C
+B) 24 °C
+C) 30 °C
+D) 32 °C
+E) 40 °C
+Gabarito: D
+
+Disciplina: Física
+Assunto: Princípio de Pascal
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+60. Em uma prensa hidráulica ideal, os pistões circulares têm raios de 2 cm e 10 cm. Os pistões estão à mesma altura. Ao aplicar 80 N no menor, que força o fluido exerce no maior, considerando apenas o acréscimo de pressão?
+A) 4 000 N
+B) 16 N
+C) 400 N
+D) 800 N
+E) 2 000 N
+Gabarito: E
+
+Disciplina: História
+Assunto: Mineração e tributação colonial
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+61. Em uma vila mineradora do século XVIII, o ouro devia passar por uma casa de fundição antes de circular em barras marcadas pela Coroa. Qual interesse metropolitano orientava essa exigência?
+A) Reservar o ouro ao consumo local
+B) Substituir a tributação pela livre circulação
+C) Ampliar a autonomia monetária das vilas
+D) Transferir a gestão das minas aos trabalhadores
+E) Fiscalizar a cobrança de tributos
+Gabarito: E
+
+Disciplina: História
+Assunto: Economia açucareira e mercado interno
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+62. Um inventário de engenho registra, além dos canaviais, roças de mandioca, uma oficina e dívidas com criadores de gado do interior. Que interpretação da economia açucareira esses registros sustentam?
+A) A criação de gado substituiu a exportação de açúcar.
+B) A produção exportadora articulava atividades de abastecimento e redes internas.
+C) O abastecimento dependia exclusivamente de produtos europeus.
+D) Os engenhos eram economicamente isolados de outras regiões.
+E) As oficinas indicam a predominância do trabalho assalariado.
+Gabarito: B
+
+Disciplina: História
+Assunto: Escravidão e estratégias de alforria
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+63. Em uma pesquisa sobre o Brasil escravista, uma turma encontra registros de pessoas escravizadas que juntaram pecúlio e recorreram à Justiça em busca de alforria. Que dimensão da experiência dessas pessoas se torna visível?
+A) A substituição das fugas por uma via única de resistência
+B) A mobilização de recursos jurídicos dentro de uma ordem coercitiva
+C) A igualdade civil entre senhores e escravizados
+D) A extinção da escravidão pela simples existência de poupança
+E) A extensão automática da liberdade a todos os familiares
+Gabarito: B
+
+Disciplina: História
+Assunto: Constituição de 1824 e Poder Moderador
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+64. A Constituição de 1824 previa eleições para a Câmara e atribuía ao imperador, pelo Poder Moderador, a possibilidade de dissolvê-la e convocar outra. Que tensão institucional decorre dessa combinação?
+A) Representação eletiva submetida a mecanismos de intervenção monárquica
+B) Supressão de órgãos representativos em favor de conselhos militares
+C) Soberania parlamentar assegurada pelo veto dos eleitores
+D) Federalismo provincial garantido por eleições diretas
+E) Subordinação da Coroa a um primeiro-ministro eleito pelo voto popular
+Gabarito: A
+
+Disciplina: História
+Assunto: Coronelismo na Primeira República
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+65. Em um município da Primeira República, um chefe político intermediava favores públicos, cobrava votos e contava com o apoio de autoridades estaduais. Que mecanismo sustentava esse arranjo?
+A) Distribuição de cargos por concurso impessoal
+B) Troca de apoio eleitoral por acesso a recursos estatais
+C) Rotação obrigatória das elites proprietárias
+D) Voto secreto fiscalizado por órgãos independentes
+E) Autonomia econômica dos eleitores frente aos proprietários
+Gabarito: B
+
+Disciplina: História
+Assunto: Ditadura militar e crítica das fontes
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+66. Uma pesquisa compara duas fontes do período da ditadura militar brasileira. Um jornal deixa de publicar notícias sobre uma greve, enquanto boletins clandestinos relatam detenções no mesmo período. Como investigar a divergência com maior rigor?
+A) Aceitar cada dado do boletim por ter circulado clandestinamente.
+B) Descartar as duas fontes por terem sido produzidas durante a ditadura.
+C) Cruzar os relatos com ordens de censura, arquivos sindicais e depoimentos.
+D) Contar os textos publicados e adotar a versão mais frequente.
+E) Tratar o silêncio do jornal como prova de que a greve não ocorreu.
+Gabarito: C
+
+Disciplina: História
+Assunto: Participação popular na Constituinte
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+67. Na elaboração da Constituição de 1988, movimentos sociais organizaram abaixo-assinados para apresentar emendas populares. Que prática democrática essa mobilização exemplifica?
+A) Suspensão das associações civis
+B) Nomeação indireta de representantes militares
+C) Participação da sociedade na formulação de normas
+D) Delegação do voto a chefes de família
+E) Restrição da cidadania aos contribuintes
+Gabarito: C
+
+Disciplina: História
+Assunto: Revolução Industrial e disciplina do trabalho
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+68. Em uma fábrica inglesa do século XIX, multas por atraso substituíram o costume de organizar a produção doméstica conforme a tarefa do dia. Que transformação do trabalho o regulamento expressa?
+A) Controle crescente dos operários sobre o ritmo das máquinas
+B) Remuneração definida apenas pelas estações do ano
+C) Redução do papel dos supervisores na produção
+D) Disciplina do tempo pelo relógio e pela direção da fábrica
+E) Retorno da produção ao núcleo familiar
+Gabarito: D
+
+Disciplina: História
+Assunto: Revolução Haitiana e direitos universais
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+69. Durante a independência do Haiti, trabalhadores escravizados reivindicaram para si a liberdade proclamada pela Revolução Francesa. Qual contradição do mundo atlântico essa apropriação evidencia?
+A) Recusa dos insurgentes a qualquer linguagem de direitos
+B) Incompatibilidade entre circulação de ideias e rotas marítimas
+C) Consenso metropolitano favorável à independência das colônias
+D) Igualdade jurídica consolidada antes da revolta colonial
+E) Universalismo dos direitos convivendo com escravidão colonial
+Gabarito: E
+
+Disciplina: História
+Assunto: Patrimônio e memória social
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+70. Uma estação ferroviária foi preservada como símbolo da engenharia nacional. Décadas depois, uma exposição incorporou relatos de carregadores, cozinheiras e familiares dos operários. Que mudança ocorreu na narrativa patrimonial?
+A) Abandono da história local em favor de uma cronologia nacional
+B) Confirmação de que a técnica explica sozinha as mudanças sociais
+C) Substituição de todos os vestígios materiais por fontes orais
+D) Ampliação dos sujeitos reconhecidos na história da estação
+E) Redução do patrimônio a um inventário de objetos de engenharia
+Gabarito: D
+
+Disciplina: Geografia
+Assunto: Densidade demográfica
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+71. Duas cidades têm 120 mil moradores cada. A primeira ocupa 300 km² e a segunda, 600 km². Em relação à segunda, como é a densidade demográfica da primeira?
+A) Um quarto
+B) O quádruplo
+C) A metade
+D) Igual
+E) O dobro
+Gabarito: E
+
+Disciplina: Geografia
+Assunto: Indicadores de mobilidade urbana
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+72. Um mapa municipal colore de forma mais intensa os bairros com maior número absoluto de viagens de ônibus. Para comparar a frequência média de uso pelos moradores, qual indicador deve ser calculado para o mesmo período?
+A) Total de viagens dividido pela extensão das ruas
+B) Número de ônibus por quilômetro quadrado
+C) Viagens feitas pelos moradores divididas pela população do bairro
+D) Área do bairro dividida pelo total de linhas
+E) População do bairro dividida pelo número de pontos
+Gabarito: C
+
+Disciplina: Geografia
+Assunto: Envelhecimento populacional
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+73. Em uma década, a parcela de idosos de uma cidade passou de 12% para 18%, enquanto a população total diminuiu. Qual informação permite decidir se o número absoluto de idosos cresceu?
+A) Se a taxa de natalidade ficou abaixo da média nacional
+B) Se o saldo migratório foi negativo em todos os anos
+C) Se a expectativa de vida superou 70 anos
+D) Se a população urbana ultrapassou a rural
+E) Se a população final permaneceu acima de dois terços da inicial
+Gabarito: E
+
+Disciplina: Geografia
+Assunto: Mobilidade pendular
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+74. Todos os dias úteis, milhares de pessoas deixam uma cidade pela manhã para trabalhar na metrópole vizinha e retornam à noite. Como se chama esse deslocamento?
+A) Mobilidade pendular
+B) Migração internacional
+C) Êxodo rural
+D) Migração de retorno definitivo
+E) Transumância pastoril
+Gabarito: A
+
+Disciplina: Geografia
+Assunto: Gentrificação
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+75. Após a recuperação de um cais, imóveis antes alugados por famílias de baixa renda foram convertidos em hospedagens de curta duração. Com aluguéis mais altos, antigos moradores se mudaram para bairros distantes. Qual processo reúne essas mudanças?
+A) Desindustrialização nacional
+B) Gentrificação
+C) Conurbação
+D) Desconcentração industrial
+E) Verticalização obrigatória
+Gabarito: B
+
+Disciplina: Geografia
+Assunto: Acessibilidade e transporte coletivo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+76. Uma linha expressa reduziu o trajeto entre duas estações de 45 para 25 minutos. No mesmo período, a espera média pelo ônibus que alimenta a linha passou de 5 para 30 minutos. Mantidos os demais tempos, qual avaliação cabe para quem depende dessa conexão?
+A) A viagem completa ficou 25 minutos mais longa.
+B) A espera adicional anulou exatamente o ganho da linha.
+C) O tempo total caiu 20 minutos por causa da maior velocidade.
+D) O tempo total cresceu 5 minutos, apesar do ganho no trecho expresso.
+E) A média de espera não altera a acessibilidade por transporte coletivo.
+Gabarito: D
+
+Disciplina: Geografia
+Assunto: Ilhas de calor
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+77. Na mesma noite sem nuvens, sensores registraram 29 °C no centro densamente construído e 24 °C em uma área rural próxima, na mesma altitude. Que característica urbana contribui para a diferença?
+A) Liberação noturna do calor armazenado em superfícies construídas
+B) Aumento da evapotranspiração por impermeabilização
+C) Expansão da cobertura vegetal sobre as avenidas
+D) Menor absorção de energia pelo asfalto escuro
+E) Redução da atividade humana no campo durante o dia como única causa
+Gabarito: A
+
+Disciplina: Geografia
+Assunto: Drenagem urbana e infiltração
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+78. Após a pavimentação de um bairro, chuvas de intensidade semelhante passaram a provocar picos de vazão mais altos e rápidos no córrego. Qual intervenção atua diretamente na causa dessa mudança?
+A) Retificar o canal e acelerar a drenagem para jusante
+B) Concentrar as saídas de água em um ponto do córrego
+C) Cobrir os quintais com lajes de concreto
+D) Criar jardins de chuva e pavimentos permeáveis
+E) Remover a vegetação das margens
+Gabarito: D
+
+Disciplina: Geografia
+Assunto: Chuvas orográficas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+79. Em uma serra litorânea, ventos úmidos chegam do oceano. Uma encosta recebe chuva frequente, enquanto o vale do lado oposto é seco. Qual sequência explica o contraste?
+A) Subida com resfriamento e condensação, seguida de descida com aquecimento
+B) Descida de ar marítimo na encosta úmida e subida no vale seco
+C) Subida com aquecimento e condensação, seguida de descida com resfriamento
+D) Condensação no vale causada pela compressão do ar descendente
+E) Aquecimento do ar ascendente com aumento da umidade relativa até a saturação
+Gabarito: A
+
+Disciplina: Geografia
+Assunto: Modernização agrícola e concentração fundiária
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+80. Uma região passou a exportar mais grãos depois que grandes propriedades mecanizadas reuniram antigas pequenas lavouras. No mesmo período, caiu o número de famílias proprietárias. Qual combinação descreve o processo?
+A) Divisão dos latifúndios e predomínio da agricultura de subsistência
+B) Desconcentração de terras e expansão do trabalho familiar
+C) Reforma agrária e fortalecimento dos mercados locais
+D) Diversificação de cultivos e redução da produção comercial
+E) Modernização técnica e concentração fundiária
+Gabarito: E
+
+Disciplina: Filosofia
+Assunto: Ética kantiana
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+81. Um estudante devolve uma carteira perdida porque considera que qualquer pessoa deveria agir assim, mesmo sem testemunhas. Qual critério aproxima o argumento da ética kantiana?
+A) Maximização do prazer individual
+B) Busca de recompensa pública
+C) Possibilidade de universalizar a regra da ação
+D) Temor de uma penalidade
+E) Obediência ao costume do grupo
+Gabarito: C
+
+Disciplina: Filosofia
+Assunto: Utilitarismo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+82. Ao escolher entre dois projetos, um conselho estima os benefícios e prejuízos para todos os atingidos e prefere aquele com maior saldo de bem-estar coletivo. Qual tradição ética orienta a decisão?
+A) Relativismo baseado no costume local
+B) Utilitarismo
+C) Ética das virtudes centrada no caráter do agente
+D) Ética do dever baseada exclusivamente na intenção
+E) Egoísmo ético
+Gabarito: B
+
+Disciplina: Filosofia
+Assunto: Contrato social em Hobbes
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+83. Em um debate sobre segurança, alguém argumenta que, sem um poder comum capaz de garantir acordos, até pessoas prudentes podem atacar primeiro por medo das demais. Qual função do Estado decorre desse diagnóstico hobbesiano?
+A) Manter a competição armada como garantia da liberdade
+B) Abolir os pactos para preservar a confiança espontânea
+C) Distribuir o poder de punição igualmente entre famílias rivais
+D) Eliminar os conflitos pela educação estética
+E) Reduzir a insegurança recíproca por meio de uma autoridade coercitiva
+Gabarito: E
+
+Disciplina: Filosofia
+Assunto: Método socrático
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+84. Em uma assembleia, uma moradora afirma que toda decisão legal é justa. Um colega pede que ela defina justiça e apresenta uma lei discriminatória que ela própria rejeita. Que procedimento de inspiração socrática ele emprega?
+A) Submeter a validade do conceito à maioria
+B) Examinar a coerência da definição por meio de perguntas e contraexemplos
+C) Tomar a primeira resposta como princípio indiscutível
+D) Proibir o emprego de exemplos particulares
+E) Apelar à reputação de um legislador
+Gabarito: B
+
+Disciplina: Filosofia
+Assunto: Refutabilidade em Popper
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+85. Uma teoria prevê que todas as amostras de certo mineral se dilatam ao aquecer sob condições definidas. Um grupo planeja procurar uma amostra que se contraia nessas condições. Em uma leitura popperiana, por que esse teste é relevante?
+A) Expõe uma previsão universal a um resultado que poderia refutá-la.
+B) Garante a verdade da teoria se uma amostra se dilatar.
+C) Torna a teoria compatível com qualquer resultado obtido.
+D) Substitui a observação por um consenso entre especialistas.
+E) Demonstra que hipóteses universais dispensam condições de teste.
+Gabarito: A
+
+Disciplina: Sociologia
+Assunto: Socialização
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+86. Ao ingressar em uma escola, uma criança aprende com os colegas quando pedir a palavra e como negociar as regras do recreio. Qual processo social aparece na situação?
+A) Especialização produtiva
+B) Segregação espacial
+C) Mobilidade de classe
+D) Socialização
+E) Secularização
+Gabarito: D
+
+Disciplina: Sociologia
+Assunto: Etnocentrismo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+87. Um visitante descreve um ritual de outra comunidade como inferior apenas porque seus participantes não seguem os costumes da cidade onde ele cresceu. Qual atitude orienta esse julgamento?
+A) Etnocentrismo
+B) Observação participante
+C) Pluralismo religioso
+D) Relativismo cultural
+E) Intercâmbio intercultural
+Gabarito: A
+
+Disciplina: Sociologia
+Assunto: Gestão algorítmica do trabalho
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+88. Entregadores escolhem quando se conectar a um aplicativo, mas os critérios de distribuição de pedidos e de bloqueio são definidos por um sistema de pontuação pouco transparente. Que forma de controle se destaca?
+A) Propriedade compartilhada da plataforma
+B) Autogestão coletiva das regras
+C) Gestão algorítmica do trabalho
+D) Fim da supervisão da produtividade
+E) Negociação direta de cada tarifa com os consumidores
+Gabarito: C
+
+Disciplina: Sociologia
+Assunto: Capital cultural em Bourdieu
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+89. Duas escolas adotam a mesma prova de artes. As questões pressupõem familiaridade com museus e concertos que uma das turmas frequenta desde a infância. Na perspectiva de Bourdieu, como o exame pode reproduzir desigualdades?
+A) Ao medir exclusivamente diferenças biológicas de percepção
+B) Ao impedir que repertórios familiares influenciem a aprendizagem
+C) Ao eliminar os efeitos da origem social com critérios uniformes
+D) Ao converter familiaridade cultural adquirida fora da escola em mérito escolar aparente
+E) Ao transformar automaticamente dinheiro em títulos acadêmicos
+Gabarito: D
+
+Disciplina: Sociologia
+Assunto: Viés de seleção e inferência causal
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+90. Um estudo encontra maior frequência de leitura entre adolescentes que participam de clubes de livros. Os participantes entraram por escolha própria. Qual estratégia permite investigar melhor se o clube mudou um hábito que já existia?
+A) Excluir da análise todos os adolescentes que não frequentam clubes.
+B) Comparar o total de livros dos clubes grandes com o dos pequenos.
+C) Sortear vagas entre interessados e comparar a evolução dos sorteados e dos demais.
+D) Entrevistar apenas os participantes que mais leram durante o semestre.
+E) Ampliar a amostra de membros e medir somente a leitura ao fim do ano.
+Gabarito: C
+
+Disciplina: Língua Portuguesa
+Assunto: Informação explícita em avisos
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+91. “A feira mudou de praça, mas não de dia. Todo sábado, das 7h às 13h, estaremos em frente à estação.” Qual informação o aviso retifica para quem já frequentava a feira?
+A) O local de realização
+B) A duração de cada edição
+C) O dia da semana
+D) A frequência mensal
+E) O tipo de mercadoria
+Gabarito: A
+
+Disciplina: Língua Portuguesa
+Assunto: Ironia e crítica social
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+92. “A cidade ganhou dez quilômetros de ciclovias. Falta agora descobrir como pedalar os cinquenta metros entre o fim de cada uma e o começo da próxima.” Qual crítica o comentário constrói?
+A) A cidade deveria substituir as ciclovias por ruas de pedestres.
+B) A bicicleta deveria ser restrita a viagens de até cinquenta metros.
+C) A extensão total esconde a falta de conexão entre os trechos.
+D) Os novos percursos são longos demais para o uso diário.
+E) O cálculo da extensão foi feito com unidades incompatíveis.
+Gabarito: C
+
+Disciplina: Língua Portuguesa
+Assunto: Estratégias de argumentação
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+93. “Ninguém discute a necessidade de plantar árvores. Discute-se por que os bairros mais quentes receberam justamente as mudas que sobraram.” Que estratégia orienta a argumentação?
+A) Rejeitar a meta ambiental por considerá-la impossível de medir.
+B) Atribuir o calor dos bairros à chegada de novas mudas.
+C) Deslocar a discussão dos critérios de distribuição para a espécie botânica.
+D) Usar o consenso inicial como prova de que os bairros foram atendidos igualmente.
+E) Partir de um acordo sobre a meta para questionar a distribuição dos recursos.
+Gabarito: E
+
+Disciplina: Língua Portuguesa
+Assunto: Leitura crítica de pesquisas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+94. Uma campanha anuncia “Nove em cada dez leitores recomendam nosso jornal”. Em letras menores, informa que a pesquisa ouviu assinantes que renovaram o plano por cinco anos. Que aspecto limita o alcance da conclusão?
+A) A expressão numérica exclui qualquer intenção persuasiva.
+B) A proporção deveria ser apresentada apenas em valores absolutos.
+C) A indicação do período de assinatura torna o dado contraditório.
+D) A seleção privilegia leitores que já demonstraram fidelidade.
+E) A renovação impede que o assinante avalie o conteúdo.
+Gabarito: D
+
+Disciplina: Língua Portuguesa
+Assunto: Coesão e valor concessivo
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+95. “O centro cultural ampliou o horário. Mesmo assim, as oficinas continuam lotadas.” Que relação a expressão “mesmo assim” estabelece com a primeira frase?
+A) Explicação do termo anterior
+B) Indicação de finalidade
+C) Confirmação de uma causa
+D) Quebra de uma expectativa
+E) Enumeração de etapas
+Gabarito: D
+
+Disciplina: Língua Portuguesa
+Assunto: Ambiguidade pronominal
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+96. “Bia entregou a mochila a Lia quando ela saiu da biblioteca.” O autor quer deixar claro que Lia saiu. Qual reescrita preserva o momento da entrega e elimina a ambiguidade?
+A) Quando Lia saiu da biblioteca, Bia lhe entregou a mochila.
+B) Bia, ao deixar a biblioteca, passou a mochila a Lia.
+C) Depois que Bia saiu da biblioteca, Lia recebeu a mochila.
+D) Quando ela saiu da biblioteca, Bia entregou a mochila a Lia.
+E) Ao sair da biblioteca, Bia entregou a mochila a Lia.
+Gabarito: A
+
+Disciplina: Língua Portuguesa
+Assunto: Polissemia e humor
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+97. Na porta de uma oficina de costura lê-se “Aqui se dá ponto até em conversa sem fim”. De que recurso depende o humor do anúncio?
+A) Da ausência de relação entre o anúncio e o ofício
+B) Do uso de um termo técnico com sentido único
+C) Do encontro entre o ponto da costura e a ideia de encerrar uma conversa
+D) Da substituição de uma palavra por outra de som oposto
+E) Da imitação de uma instrução médica de emergência
+Gabarito: C
+
+Disciplina: Língua Portuguesa
+Assunto: Voz passiva e foco informacional
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+98. Compare as manchetes “Construtora derruba casarão na madrugada” e “Casarão é derrubado na madrugada”. Que efeito a segunda escolha produz em relação à primeira?
+A) Destaca o edifício atingido e deixa implícito o responsável pela ação.
+B) Nomeia o agente com maior precisão técnica.
+C) Transforma a demolição em evento futuro e incerto.
+D) Apaga a informação sobre o momento do acontecimento.
+E) Atribui ao casarão a iniciativa da demolição.
+Gabarito: A
+
+Disciplina: Língua Portuguesa
+Assunto: Adequação do registro linguístico
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+99. À amiga, Joana escreve “Me manda o arquivo quando der?”. À coordenação, escreve “Poderiam encaminhar o arquivo, por gentileza?”. O que explica a diferença entre os pedidos?
+A) Diferença obrigatória entre oralidade e escrita
+B) Incapacidade de empregar a língua escrita na conversa informal
+C) Uso de duas línguas nacionais distintas
+D) Adequação do registro à relação com o interlocutor
+E) Mudança do objeto solicitado em cada mensagem
+Gabarito: D
+
+Disciplina: Língua Portuguesa
+Assunto: Variação regional do léxico
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+100. Uma rádio reúne depoimentos em que o mesmo alimento é chamado de mandioca, aipim e macaxeira. Que dimensão da diversidade linguística o programa evidencia?
+A) Variação regional do vocabulário
+B) Diferença entre linguagem verbal e visual
+C) Variação na concordância nominal
+D) Alternância entre discurso direto e indireto
+E) Transformação histórica da ordem das palavras
+Gabarito: A
+
+Disciplina: Língua Portuguesa
+Assunto: Hipertexto e multimodalidade
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+101. Uma reportagem digital mostra primeiro um mapa de enchentes. Ao tocar em um bairro, o leitor ouve moradores e acessa documentos de diferentes décadas. Que mudança na leitura decorre dessa organização?
+A) Os documentos se tornam equivalentes às opiniões dos moradores.
+B) A presença de áudio elimina o papel editorial na seleção das fontes.
+C) O mapa fixa uma sequência cronológica obrigatória para os relatos.
+D) O leitor constrói percursos entre linguagens e fontes conectadas.
+E) A navegação impede o confronto entre épocas distintas.
+Gabarito: D
+
+Disciplina: Língua Portuguesa
+Assunto: Elipse e persuasão
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+102. “Seu armário está cheio de casacos. A praça, de gente com frio.” Em uma campanha de doação, que efeito produz a omissão de “está cheia” na segunda frase?
+A) Cria dúvida sobre quem possui os casacos e quem organiza a campanha.
+B) Desvia o foco da doação para a conservação das roupas no inverno.
+C) Isola os espaços de modo a impedir que o leitor identifique uma relação entre eles.
+D) Apresenta informações estatísticas para comprovar o alcance da ação.
+E) Aproxima os dois cenários e realça o contraste entre excesso e necessidade.
+Gabarito: E
+
+Disciplina: Literatura
+Assunto: Personificação na poesia
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+103. “Na gaveta da avó, o relógio dorme. / Toda manhã, acordo seu coração de corda.” Que recurso aproxima o relógio de um ser vivo?
+A) Comparação explícita com um animal
+B) Reprodução de fala regional
+C) Citação histórica
+D) Enumeração científica
+E) Personificação
+Gabarito: E
+
+Disciplina: Literatura
+Assunto: Percepção do espaço pelo eu lírico
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+104. “Minha rua cabia inteira / na janela do ônibus. / Voltei a pé. / Levei a tarde para atravessá-la.” Que contraste organiza a experiência do eu lírico?
+A) A janela limita a lembrança a um único instante da infância.
+B) O crescimento físico da rua impede o retorno do viajante.
+C) A velocidade do deslocamento altera a percepção do espaço.
+D) O passeio a pé elimina o interesse pela paisagem.
+E) O retorno confirma a exatidão da primeira medida.
+Gabarito: C
+
+Disciplina: Literatura
+Assunto: Memória afetiva e contraste poético
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+105. “No inventário, coube a casa / em uma linha. / O cheiro de café / não coube em cartório algum.” O que a oposição entre os dois registros sugere?
+A) O eu lírico ignora que a casa pertenceu à família.
+B) A descrição patrimonial deixa de fora a experiência afetiva da herança.
+C) O valor de mercado depende da conservação dos objetos domésticos.
+D) A linguagem jurídica transforma lembranças em despesas de inventário.
+E) A memória familiar pode ser integralmente transmitida por escritura.
+Gabarito: B
+
+Disciplina: Literatura
+Assunto: Confiabilidade do narrador
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+106. “Eu conhecia bem o vizinho. Nunca trocamos uma palavra, mas, pela hora em que fechava as cortinas, sabia até quais eram seus sonhos.” Que traço do narrador convida o leitor a desconfiar do relato?
+A) A descrição das cortinas comprova acesso ao pensamento do outro.
+B) A certeza sobre a intimidade alheia excede as evidências disponíveis.
+C) A conversa direta revela uma mentira do vizinho.
+D) O emprego do passado impede qualquer lembrança confiável.
+E) A alternância de narradores contradiz a sequência temporal.
+Gabarito: B
+
+Disciplina: Literatura
+Assunto: Discurso indireto livre
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+107. “O trem já partira. Elisa apertou o bilhete. Por que diabos confiara naquele relógio? Agora, mais uma noite naquela estação.” Que procedimento aproxima a narração do pensamento de Elisa?
+A) Discurso direto introduzido por verbo de elocução e travessão
+B) Descrição impessoal restrita ao movimento dos trens
+C) Diálogo explícito entre a passageira e um funcionário
+D) Relato autobiográfico integral em primeira pessoa
+E) Discurso indireto livre, com marcas expressivas da personagem na voz narrativa
+Gabarito: E
+
+Disciplina: Literatura
+Assunto: Intertextualidade e contos de fadas
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+108. Um microconto começa com “Era uma vez uma princesa que abriu a torre por dentro, alugou o salão para festas e contratou o dragão para cuidar da portaria”. Como o texto dialoga com os contos tradicionais?
+A) Troca a narrativa por um regulamento de funcionamento de espaços comerciais.
+B) Redistribui os papéis de personagens conhecidos e frustra a expectativa de resgate.
+C) Conserva a princesa como figura passiva à espera de uma intervenção externa.
+D) Reproduz a oposição convencional entre o guardião ameaçador e a vítima indefesa.
+E) Elimina as marcas do conto maravilhoso ao situar toda a ação no mundo real.
+Gabarito: B
+
+Disciplina: Artes
+Assunto: Arte urbana e memória coletiva
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+109. Uma artista projeta à noite retratos de antigos moradores nas fachadas de casas prestes a ser demolidas. Qual elemento liga a obra à memória do bairro?
+A) A possibilidade de vender cópias numeradas dos retratos
+B) A permanência física da imagem sobre as casas demolidas
+C) A coincidência entre o local da projeção e o espaço vivido pelos retratados
+D) A transferência da obra para uma galeria fechada
+E) A neutralização da história pela iluminação artificial
+Gabarito: C
+
+Disciplina: Artes
+Assunto: Instalação participativa
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+110. Em uma instalação, visitantes gravam uma palavra que associam à cidade. As gravações se misturam à trilha sonora e alteram o que o próximo grupo escuta. Como a obra redefine o papel do público?
+A) Reproduz a mesma experiência sonora a cada sessão.
+B) Restringe o público à avaliação de um produto concluído.
+C) Impede qualquer mediação por escolhas da artista.
+D) Incorpora suas intervenções à composição em transformação.
+E) Reserva aos visitantes a conservação de uma partitura fixa.
+Gabarito: D
+
+Disciplina: Artes
+Assunto: Criação musical e cultura popular
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+111. Uma compositora registra cantos de trabalho com um coletivo de lavadeiras. Na montagem, mantém as vozes, transforma o ritmo das batidas de roupa em percussão eletrônica e inclui as participantes na criação. Que interpretação articula forma e processo?
+A) A participação das lavadeiras limita a obra à conservação de um repertório fixo.
+B) A criação compartilhada reelabora uma prática cotidiana em outra linguagem sonora.
+C) O uso de tecnologia garante uma reprodução documental sem intervenção.
+D) A troca de instrumentos apaga necessariamente toda referência ao trabalho.
+E) A presença de vozes impede a experimentação rítmica.
+Gabarito: B
+
+Disciplina: Educação Física
+Assunto: Cooperação nos esportes coletivos
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+112. Em um jogo de passes, a turma decide que um gol só vale depois que todas as pessoas do time tocarem na bola. Qual objetivo pedagógico a regra favorece diretamente?
+A) Priorizar finalizações individuais
+B) Padronizar a força dos arremessos
+C) Selecionar os jogadores mais rápidos
+D) Reduzir o número de passes por ataque
+E) Ampliar a participação na construção da jogada
+Gabarito: E
+
+Disciplina: Educação Física
+Assunto: Capoeira e cultura corporal
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+113. Ao ensinar capoeira, uma escola associa movimentos, canto, instrumentos e relatos de mestres sobre a história das rodas. Que compreensão da prática orienta essa escolha?
+A) Competição baseada na contagem individual de pontos
+B) Coreografia esportiva independente da transmissão oral
+C) Exercício cuja função central é medir a capacidade aeróbica
+D) Manifestação da cultura corporal vinculada à memória coletiva
+E) Técnica de combate definida exclusivamente pela eficácia dos golpes
+Gabarito: D
+
+Disciplina: Educação Física
+Assunto: Inclusão e avaliação das práticas corporais
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+114. Uma escola ranqueia alunos pelo total de passos diários. Estudantes que usam cadeira de rodas e praticam esportes questionam o critério. Que revisão preserva a meta de incentivar regularidade e enfrenta o problema da métrica?
+A) Aplicar o mesmo mínimo de passos a todas as modalidades.
+B) Substituir os passos por distância de corrida em pista.
+C) Acompanhar a frequência de práticas escolhidas com metas individuais acessíveis.
+D) Classificar as turmas apenas pela velocidade de deslocamento.
+E) Excluir da avaliação os estudantes que usam cadeira de rodas.
+Gabarito: C
+
+Disciplina: Inglês
+Assunto: Compreensão de uma campanha ambiental
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+115. “Bring a mug, borrow a book. Our café is cutting down on disposable cups.” O que o café pede ao público para reduzir o descarte?
+A) Comprar copos descartáveis
+B) Devolver livros usados
+C) Doar utensílios à biblioteca
+D) Trocar livros por café
+E) Levar uma caneca própria
+Gabarito: E
+
+Disciplina: Inglês
+Assunto: Expressões idiomáticas e contexto
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+116. “The last bus leaves at ten. My shift ends at ten past. On paper, my neighborhood has public transport.” O que a expressão “on paper” sugere?
+A) O serviço existe formalmente, mas o horário impede o trabalhador de usá-lo na volta.
+B) O itinerário está disponível apenas em mapas impressos.
+C) O bairro receberá uma nova linha no próximo mês.
+D) O transporte exige um bilhete de papel.
+E) O trabalhador termina o turno antes da partida do ônibus.
+Gabarito: A
+
+Disciplina: Inglês
+Assunto: Ironia em textos sobre tecnologia
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+117. “Our new app saves you a minute at checkout. It only takes twenty minutes to set up. By your twenty-first visit, you’ll be saving time.” Qual recurso sustenta a crítica do texto?
+A) O texto atribui a demora ao atendimento dos funcionários.
+B) O cálculo do tempo acumulado relativiza a promessa de conveniência imediata.
+C) A comparação de preços demonstra que o aplicativo cobra taxas ocultas.
+D) A repetição de números comprova que o cadastro é instantâneo.
+E) A previsão de visitas estabelece um limite de uso mensal.
+Gabarito: B
+
+Disciplina: Espanhol
+Assunto: Finalidade de um anúncio comunitário
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+118. “Se buscan vecinos para regar el huerto los domingos. No hace falta experiencia, solo ganas de aprender.” O que o anúncio procura?
+A) Profissionais para vender hortaliças
+B) Voluntários para cuidar da horta aos domingos
+C) Doadores de material escolar
+D) Clientes para um curso obrigatório
+E) Vizinhos com experiência comprovada em irrigação
+Gabarito: B
+
+Disciplina: Espanhol
+Assunto: Inferência e relações de vizinhança
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+119. “Antes conocía a mis vecinos por el ruido de sus puertas. Desde que pusimos un banco en la acera, los conozco por sus nombres.” Que efeito o relato atribui ao banco?
+A) Resolveu o problema acústico das portas.
+B) Transformou a calçada em estacionamento.
+C) Favoreceu encontros e vínculos entre moradores.
+D) Afastou os moradores do espaço público.
+E) Substituiu as conversas por mensagens escritas.
+Gabarito: C
+
+Disciplina: Espanhol
+Assunto: Ironia e crítica social
+Origem: inspirada em provas do ENEM (2007–2026)
+Licenca: autoral (baseada em prova pública)
+
+120. “Nos dijeron que el pueblo estaba vacío. Qué raro. Para levantar la presa tuvieron que mudarnos a todos.” Que efeito produz a última frase?
+A) Contesta a ideia de vazio ao revelar a remoção dos habitantes.
+B) Indica que a população retornou assim que a obra terminou.
+C) Atribui a saída dos moradores a uma decisão espontânea.
+D) Confirma que a vila já estava desocupada antes da obra.
+E) Explica que a barragem foi construída pelos moradores removidos.
+Gabarito: A
