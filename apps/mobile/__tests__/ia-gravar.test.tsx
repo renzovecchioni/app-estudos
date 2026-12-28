@@ -43,8 +43,10 @@ jest.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void | (() => void)) => require("./helpers/render").useFocusEffect(effect),
   usePreventRemove: (blocked: boolean, onBlocked: () => void) => void (mockPrevent = { blocked, onBlocked }),
 }));
+// O que está guardado como tokens; `null` = nada (a renovação antes do envio acontece).
+let mockStoredTokens: string | null = null;
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
+  getItemAsync: async () => mockStoredTokens,
   setItemAsync: async () => {},
   deleteItemAsync: async () => {},
 }));
@@ -116,6 +118,7 @@ beforeEach(() => {
   creates = [];
   notesSent = [];
   uploads = [];
+  mockStoredTokens = null;
   createError = deleteError = null;
   lostCreate = null;
   listFails = false;
@@ -746,6 +749,34 @@ describe("gravando", () => {
 
   test("test_audio_upload_renews_token_first", async () => {
     await startRecording();
+    await stopAndSend();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock.mock.invocationCallOrder[0]).toBeLessThan(uploadMock.mock.invocationCallOrder[0]);
+  });
+
+  /** JWT de mentira (só o miolo é lido), com o `exp` a `ms` de agora. */
+  const storeAccessToken = (claims: object) => {
+    const payload = btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    mockStoredTokens = JSON.stringify({ access: `cabecalho.${payload}.assinatura`, refresh: "r" });
+  };
+  const expIn = (ms: number) => ({ sub: "u1", typ: "access", exp: Math.floor((Date.now() + ms) / 1000) });
+
+  test("token com mais de 5 minutos de vida: envia sem gastar o refresh token", async () => {
+    await startRecording();
+    storeAccessToken(expIn(6 * MIN));
+    await stopAndSend();
+    expect(uploads).toHaveLength(1);
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["perto de vencer", () => storeAccessToken(expIn(4 * MIN))],
+    ["vencido", () => storeAccessToken(expIn(-MIN))],
+    ["sem exp", () => storeAccessToken({ sub: "u1" })],
+    ["ilegível", () => void (mockStoredTokens = JSON.stringify({ access: "nao-e-jwt", refresh: "r" }))],
+  ])("token %s: renova antes do envio", async (_name, store) => {
+    await startRecording();
+    store();
     await stopAndSend();
     expect(refreshMock).toHaveBeenCalledTimes(1);
     expect(refreshMock.mock.invocationCallOrder[0]).toBeLessThan(uploadMock.mock.invocationCallOrder[0]);

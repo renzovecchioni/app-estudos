@@ -13,7 +13,7 @@ import { useCallback, useRef, useState } from "react";
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
-import { ApiError, api, refreshSession, uploadWithProgress } from "./client";
+import { ApiError, api, getAccessToken, refreshSession, uploadWithProgress } from "./client";
 import { forgetRequest, rememberRequest } from "./generationRequests";
 import { readItem, retryTransient } from "./social";
 import type {
@@ -630,12 +630,29 @@ export const useSaveNotes = () =>
       apiInTime<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
   });
 
+/** Com mais vida que isto no token de acesso, o envio do áudio não gasta o refresh token. */
+const FRESH_TOKEN_MS = 5 * 60_000;
+
+/** Quanto falta para o JWT vencer, pelo `exp` do miolo (só leitura, sem conferir a assinatura). Ilegível: 0. */
+function tokenLifeMs(token: string | null): number {
+  try {
+    const payload = token!.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="))) as { exp?: unknown };
+    return typeof exp === "number" ? exp * 1000 - Date.now() : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
- * Token novo antes do envio longo, para ele não chegar vencido e subir tudo duas vezes. É só adiantamento:
- * falhando ou demorando, o envio segue (e renova no 401). A renovação não é cancelada no prazo, porque
- * o refresh token é de uso único.
+ * Token novo antes do envio longo, se o atual está perto de vencer, para o envio não chegar vencido e subir
+ * tudo duas vezes. Só perto de vencer: se o servidor troca o refresh token (de uso único) e a resposta se
+ * perde, a renovação seguinte conta como reuso, derruba a sessão e o áudio não enviado é apagado.
+ * É só adiantamento: falhando ou demorando, o envio segue (e renova no 401). A renovação não é cancelada
+ * no prazo, pelo mesmo motivo.
  */
 async function renewBeforeUpload(): Promise<void> {
+  if (tokenLifeMs(await getAccessToken().catch(() => null)) > FRESH_TOKEN_MS) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
     refreshSession().catch(() => false),
