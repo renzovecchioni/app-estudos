@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -9,6 +9,8 @@ from estudos.core.db import Base, CreatedAtMixin, IdMixin
 
 class Question(IdMixin, CreatedAtMixin, Base):
     __tablename__ = "questions"
+    # Contar questoes por assunto (cartoes e overview geral) sem ler a tabela.
+    __table_args__ = (Index("ix_questions_topic_covering", "topic_id", "id"),)
 
     topic_id: Mapped[UUID] = mapped_column(ForeignKey("topics.id", ondelete="CASCADE"), index=True)
     statement: Mapped[str] = mapped_column(Text)

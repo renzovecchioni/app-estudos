@@ -23,11 +23,12 @@ from estudos.core.jobs import JOB_HANDLERS, Job, NonRetryable, claim, complete, 
 from estudos.core.storage import Storage, get_storage
 from estudos.modules.ai import handlers as ai_handlers  # noqa: F401  (registra os handlers)
 from estudos.modules.ai.providers.base import _ProviderFailure
+from estudos.modules.files.service import sweep_unused_files
 
 logger = logging.getLogger(__name__)
 
 IDLE_SLEEP = 2  # segundos de espera com a fila vazia
-MAINTENANCE_INTERVAL = 300  # segundos entre `recover_stale` e a manutencao da IA
+MAINTENANCE_INTERVAL = 300  # segundos entre as manutencoes (fila, IA e arquivos)
 HEARTBEAT_SECONDS = 60  # renova `locked_at` do trabalho em curso (bem abaixo dos 15 min do stale)
 ERROR_MESSAGE_CHARS = 200
 
@@ -194,6 +195,12 @@ async def _maintain(session_factory: SessionFactory, storage: Storage) -> None:
         if recovered:
             logger.warning("%d trabalho(s) parado(s) tratado(s)", recovered)
         await ai_handlers.run_maintenance(session, storage, now)
+    try:
+        removed = await sweep_unused_files(session_factory, storage, now)
+        if removed:
+            logger.info("%d arquivo(s) sem uso apagado(s)", removed)
+    except Exception as exc:  # como na manutencao da IA: nao derruba o worker, so a classe no log
+        logger.error("varredura de arquivos falhou: %s", type(exc).__name__)
 
 
 async def run_loop(

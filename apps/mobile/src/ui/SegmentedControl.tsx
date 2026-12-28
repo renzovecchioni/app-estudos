@@ -45,7 +45,7 @@ const makeStyles = (c: Colors) =>
     },
     item: {
       flex: 1,
-      minHeight: tokens.touch.min - 8,
+      minHeight: tokens.touch.min,
       alignItems: "center",
       justifyContent: "center",
       borderRadius: tokens.radius.pill,

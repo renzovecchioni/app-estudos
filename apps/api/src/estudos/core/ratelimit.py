@@ -13,6 +13,7 @@ from math import ceil
 from fastapi import HTTPException, Request, status
 
 from estudos.core.config import get_settings
+from estudos.core.deps import CurrentUser
 
 _MAX_KEYS = (
     10_000  # teto da tabela; passou disso, limpa expiradas e depois descarta as mais antigas
@@ -52,6 +53,19 @@ class SlidingWindowLimiter:
             self._shrink(now, cutoff)
         return 0.0
 
+    def wait_for(self, key: str) -> float:
+        """Como `hit`, mas so consulta: nao registra a chamada nem cria a chave."""
+        calls = self._hits.get(key)
+        if calls is None:
+            return 0.0
+        now = self._clock()
+        while calls and calls[0] <= now - self._window:
+            calls.popleft()
+        if len(calls) < self._limit:
+            return 0.0
+        self._hits.move_to_end(key)  # chave sob ataque nao pode ser a descartada pelo teto
+        return calls[0] + self._window - now
+
     def _shrink(self, now: float, cutoff: float) -> None:
         # Varre no maximo uma vez por janela (evita custo O(n) a cada chamada sob ataque).
         if now - self._last_sweep >= self._window:
@@ -82,24 +96,61 @@ def client_key(host: str) -> str:
 _limiters: list[SlidingWindowLimiter] = []
 
 
+def _register(limiter: SlidingWindowLimiter) -> SlidingWindowLimiter:
+    _limiters.append(limiter)  # para o `reset_all`
+    return limiter
+
+
+def _refuse_if_waiting(wait: float) -> None:
+    if wait > 0:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Muitas tentativas. Aguarde e tente de novo.",
+            headers={"Retry-After": str(max(1, ceil(wait)))},
+        )
+
+
 def rate_limit(name: str, limit: int, window_seconds: float):
     """Dependencia FastAPI: 429 com Retry-After quando o IP passa do limite desta rota."""
-    limiter = SlidingWindowLimiter(limit, window_seconds)
-    _limiters.append(limiter)
+    limiter = _register(SlidingWindowLimiter(limit, window_seconds))
 
     async def dependency(request: Request) -> None:
         if not get_settings().rate_limit_enabled:
             return
         host = request.client.host if request.client else "desconhecido"
-        wait = limiter.hit(f"{name}:{client_key(host)}")
-        if wait > 0:
-            raise HTTPException(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                "Muitas tentativas. Aguarde e tente de novo.",
-                headers={"Retry-After": str(max(1, ceil(wait)))},
-            )
+        _refuse_if_waiting(limiter.hit(f"{name}:{client_key(host)}"))
 
     return dependency
+
+
+def user_rate_limit(name: str, limit: int, window_seconds: float):
+    """Como `rate_limit`, mas por conta: a chave e o `id` de quem chama (exige token)."""
+    limiter = _register(SlidingWindowLimiter(limit, window_seconds))
+
+    async def dependency(user: CurrentUser) -> None:
+        if not get_settings().rate_limit_enabled:
+            return
+        _refuse_if_waiting(limiter.hit(f"{name}:{user.id}"))
+
+    return dependency
+
+
+class FailureLimit:
+    """Limite de FALHAS por chave (ex.: senha errada por e-mail): `check` consulta, `fail` conta.
+
+    Para o limite valer com pedidos simultaneos, nao pode haver `await` entre os dois.
+    """
+
+    def __init__(self, limit: int, window_seconds: float) -> None:
+        self._limiter = _register(SlidingWindowLimiter(limit, window_seconds))
+
+    def check(self, key: str) -> None:
+        if get_settings().rate_limit_enabled:
+            _refuse_if_waiting(self._limiter.wait_for(key))
+
+    def fail(self, key: str) -> None:
+        if get_settings().rate_limit_enabled:
+            self._limiter.hit(key)
 
 
 def reset_all() -> None:

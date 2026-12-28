@@ -65,6 +65,8 @@ class CommunityMember(Base):
         CheckConstraint("status IN ('active','pending','banned')", name="ck_cm_status"),
         Index("ix_cm_user_status", "user_id", "status"),
         Index("ix_cm_community_status_role", "community_id", "status", "role"),
+        # Os banidos de todas as comunidades (`social.visibility.author_banned_from_community`).
+        Index("ix_cm_status_community_user", "status", "community_id", "user_id"),
     )
 
     community_id: Mapped[UUID] = mapped_column(

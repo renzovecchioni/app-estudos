@@ -18,3 +18,6 @@ export function rememberRequest(generationId: string, request: GenerationIn): vo
 export const recallRequest = (generationId: string): GenerationIn | undefined => requests.get(generationId);
 
 export const forgetRequest = (generationId: string): void => void requests.delete(generationId);
+
+/** Saída da conta: o texto colado e os materiais escolhidos são dela. */
+export const clearRequests = (): void => requests.clear();

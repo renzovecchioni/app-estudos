@@ -30,6 +30,13 @@ class Post(IdMixin, CreatedAtMixin, Base):
         CheckConstraint(f"kind IN {POST_KINDS}", name="ck_posts_kind"),
         CheckConstraint("visibility IN ('public', 'followers')", name="ck_posts_visibility"),
         Index(
+            "uq_posts_author_client",
+            "author_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("client_id IS NOT NULL"),
+        ),
+        Index(
             "ix_posts_author_created",
             "author_id",
             text("created_at DESC"),
@@ -63,6 +70,8 @@ class Post(IdMixin, CreatedAtMixin, Base):
     search_text: Mapped[str | None] = mapped_column(String(400))
     # Publicado a partir de uma resposta da IA (Fase 6): o feed mostra o aviso.
     ai_generated: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    # Chave de idempotencia escolhida pelo app: repetir o envio devolve este post.
+    client_id: Mapped[UUID | None] = mapped_column()
     hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

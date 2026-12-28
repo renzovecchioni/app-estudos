@@ -72,6 +72,7 @@ function saveAndAnswer(body: TutorMessageIn): SentTutorMessage {
     content: body.text ?? "",
     mode: body.mode ?? "free",
     files: (body.file_ids ?? []).map((id) => ({ id, mime: mimes[id] ?? "image/jpeg" })),
+    client_id: body.client_id ?? null,
   });
   const assistant_message = tutorMessage({
     id: `a${seq}`,
@@ -213,7 +214,9 @@ describe("anexos: foto, galeria e PDF", () => {
     await type("Confira o item b");
     await fireEvent.press(sendButton());
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
-    expect(sendsOf()).toEqual([{ text: "Confira o item b", mode: "free", file_ids: ["f1", "f2"] }]);
+    expect(sendsOf()).toEqual([
+      { text: "Confira o item b", mode: "free", file_ids: ["f1", "f2"], client_id: expect.any(String) },
+    ]);
     // Os anexos foram para a mensagem: a bandeja esvaziou e nada foi apagado.
     expect(screen.queryByLabelText("Remover anexo camera.jpg")).toBeNull();
     expect(deletes()).toEqual([]);
@@ -228,7 +231,7 @@ describe("anexos: foto, galeria e PDF", () => {
     expect(isDisabled(sendButton())).toBe(false);
     await fireEvent.press(sendButton());
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
-    expect(sendsOf()[0]).toEqual({ text: "", mode: "free", file_ids: ["f1"] });
+    expect(sendsOf()[0]).toEqual({ text: "", mode: "free", file_ids: ["f1"], client_id: expect.any(String) });
   });
 
   test("o modo Conferir resolucao manda mode check com o anexo", async () => {
@@ -356,7 +359,7 @@ describe("anexos: foto, galeria e PDF", () => {
     expect(mockRouter.back).toHaveBeenCalled();
   });
 
-  test("Voltar depois de a mensagem falhar tambem apaga os anexos dela (nunca usados)", async () => {
+  test("Voltar depois de uma falha DEFINITIVA tambem apaga os anexos dela (nunca usados)", async () => {
     onSend = async () => {
       throw new ApiError(502, "x", false, { code: "provider_error" });
     };
@@ -368,6 +371,33 @@ describe("anexos: foto, galeria e PDF", () => {
     await screen.findByText("Não enviada");
     await fireEvent.press(button("Voltar"));
     await waitFor(() => expect(deletes()).toEqual(["/files/f1"]));
+  });
+
+  test.each([
+    ["direto da mensagem que falhou", false],
+    ["depois de Editar mensagem", true],
+  ])("Voltar depois de uma falha INCERTA nao apaga os anexos (%s): o servidor ainda pode usa-los", async (_nome, edit) => {
+    onSend = async () => {
+      throw LOST;
+    };
+    const first = await openChat();
+    await attach(pickPhoto, "Tirar foto", image("incerta.jpg"));
+    await type("oi");
+    await screen.findByLabelText("Remover anexo incerta.jpg");
+    await fireEvent.press(sendButton());
+    await screen.findByText("Não enviada");
+    if (edit) {
+      await fireEvent.press(button("Editar mensagem"));
+      await attach(pickPhoto, "Tirar foto", image("nova.jpg")); // esta nunca foi enviada: sai do servidor
+      await screen.findByLabelText("Remover anexo nova.jpg");
+    }
+    await fireEvent.press(button("Voltar"));
+    await first.unmount();
+    expect(deletes()).toEqual(edit ? ["/files/f2"] : []);
+
+    await openChat(); // guardados como rascunho: voltam a bandeja
+    expect(await screen.findByLabelText("Remover anexo incerta.jpg")).toBeTruthy();
+    expect(screen.queryByLabelText("Remover anexo nova.jpg")).toBeNull();
   });
 
   test("Voltar depois de a resposta chegar nao apaga nada (os anexos sao da mensagem)", async () => {
@@ -383,9 +413,6 @@ describe("anexos: foto, galeria e PDF", () => {
 });
 
 // --- anexos x reenvio --------------------------------------------------------------------------
-
-const VERIFYING = "Verificando se a mensagem chegou…";
-const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 
 describe("anexos sobrevivem ao reenvio sem novo upload", () => {
   test("falha clara: Tentar de novo reusa os MESMOS file_ids, sem subir nem apagar nada", async () => {
@@ -415,72 +442,26 @@ describe("anexos sobrevivem ao reenvio sem novo upload", () => {
     expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
   });
 
-  describe("falha incerta (janela de verificacao)", () => {
-    beforeEach(() => jest.useFakeTimers());
-    afterEach(() => jest.useRealTimers());
-
-    test("a rede cai, o servidor grava 20 s depois: confirma sozinho, mensagem so com anexo, sem reenvio nem upload", async () => {
-      onSend = async (body) => {
-        setTimeout(() => saveAndAnswer(body), 20_000);
-        throw LOST;
-      };
-      await openChat();
-      await attach(pickPhoto, "Tirar foto", image("so.jpg"));
-      await screen.findByLabelText("Remover anexo so.jpg");
-      await fireEvent.press(sendButton()); // sem texto: so o anexo
-      expect(await screen.findByText(VERIFYING)).toBeTruthy();
-      expect(screen.queryByRole("button", { name: "Tentar de novo" })).toBeNull();
-      await advance(25_000);
-      expect(await screen.findByText("Resposta 1")).toBeTruthy();
-      expect(sendsOf()).toHaveLength(1);
-      expect(uploads()).toHaveLength(1);
-      expect(deletes()).toEqual([]);
-      expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
-    });
-
-    test("a janela fecha sem a mensagem: o reenvio usa os mesmos file_ids e grava uma vez so", async () => {
-      let attempt = 0;
-      onSend = async (body) => {
-        attempt += 1;
-        if (attempt === 1) throw LOST; // nunca chegou
-        return saveAndAnswer(body);
-      };
-      await openChat();
-      await attach(pickPhoto, "Tirar foto", image("a.jpg"));
-      await attach(pickPdf, "Anexar PDF", pdf("b.pdf"), "application/pdf");
-      await type("Resolva");
-      await screen.findByLabelText("Remover anexo b.pdf");
-      await fireEvent.press(sendButton());
-      expect(await screen.findByText(VERIFYING)).toBeTruthy();
-      await advance(131_000);
-      expect(await screen.findByText("Não enviada")).toBeTruthy();
-      await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
-      expect(await screen.findByText("Resposta 1")).toBeTruthy();
-      expect(sendsOf().map((b) => b.file_ids)).toEqual([["f1", "f2"], ["f1", "f2"]]);
-      expect(uploads()).toHaveLength(2);
-      expect(deletes()).toEqual([]);
-      expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
-    });
-
-    test("mensagem gravada com OUTROS anexos nao conta como entregue", async () => {
-      // O servidor tem uma mensagem de mesmo texto e posicao, mas com um arquivo diferente.
-      stored = [];
-      onSend = async () => {
-        stored.push(
-          tutorMessage({ id: "x1", role: "user", content: "igual", files: [{ id: "outro", mime: "image/jpeg" }] }),
-          tutorMessage({ id: "x2", role: "assistant", content: "r", ai_generated: true }),
-        );
-        throw LOST;
-      };
-      await openChat();
-      await attach(pickPhoto, "Tirar foto", image("meu.jpg"));
-      await type("igual");
-      await screen.findByLabelText("Remover anexo meu.jpg");
-      await fireEvent.press(sendButton());
-      expect(await screen.findByText(VERIFYING)).toBeTruthy();
-      await advance(131_000);
-      expect(await screen.findByText("Não enviada")).toBeTruthy();
-    });
+  test("falha incerta: o reenvio usa o mesmo client_id e os mesmos file_ids e grava uma vez so", async () => {
+    let attempt = 0;
+    onSend = async (body) => {
+      attempt += 1;
+      if (attempt === 1) throw LOST; // nunca chegou
+      return saveAndAnswer(body);
+    };
+    await openChat();
+    await attach(pickPhoto, "Tirar foto", image("a.jpg"));
+    await attach(pickPdf, "Anexar PDF", pdf("b.pdf"), "application/pdf");
+    await screen.findByLabelText("Remover anexo b.pdf");
+    await fireEvent.press(sendButton()); // sem texto: so os anexos
+    expect(await screen.findByText("Não enviada")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Resposta 1")).toBeTruthy();
+    expect(sendsOf().map((b) => b.file_ids)).toEqual([["f1", "f2"], ["f1", "f2"]]);
+    expect(sendsOf()[1].client_id).toBe(sendsOf()[0].client_id);
+    expect(uploads()).toHaveLength(2);
+    expect(deletes()).toEqual([]);
+    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
   });
 
   test("Editar mensagem devolve texto E anexos a bandeja, sem apagar os arquivos", async () => {

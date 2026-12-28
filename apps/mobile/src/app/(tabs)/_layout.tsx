@@ -53,7 +53,11 @@ export default function TabsLayout() {
         tabBarActiveTintColor: colors.ink,
         tabBarInactiveTintColor: colors.tabInactive,
         tabBarStyle: { backgroundColor: colors.background, borderTopColor: colors.border },
-        tabBarLabelStyle: { fontFamily: tokens.font.bodyMedium, fontSize: 12 },
+        // A barra tem 49 de altura e o botão 5 de margem interna: ícone e rótulo precisam caber em 38, senão o
+        // rótulo é cortado embaixo. O corpo 11 e a largura além de 100% (avança na margem do botão) fazem
+        // "Comunidades" caber inteiro numa tela de 360 ou mais de largura.
+        tabBarIconStyle: { height: 24 },
+        tabBarLabelStyle: { fontFamily: tokens.font.bodyMedium, fontSize: 11, lineHeight: 14, maxWidth: "120%" },
       }}
     >
       {TABS.map(({ name, title, Icon }) => (

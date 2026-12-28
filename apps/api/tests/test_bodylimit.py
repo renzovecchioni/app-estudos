@@ -1,11 +1,15 @@
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import jwt
 import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from estudos import main
 from estudos.core.bodylimit import BodyLimitMiddleware
+from estudos.core.config import get_settings
+from estudos.core.security import create_access_token, create_file_token
 from estudos.modules.files import service
 from tests.conftest import auth
 
@@ -154,7 +158,7 @@ def test_audio_limit_works_without_raw_path():
     assert main.body_limit(scope) == 40 * MIB + SLACK
 
 
-async def test_real_app_cuts_a_streamed_body_on_the_audio_route(client, monkeypatch):
+async def test_real_app_cuts_a_streamed_body_on_the_audio_route(client, ana, monkeypatch):
     monkeypatch.setattr(service, "MAX_AUDIO_BYTES", 100)
 
     async def chunks():  # sem Content-Length
@@ -162,6 +166,79 @@ async def test_real_app_cuts_a_streamed_body_on_the_audio_route(client, monkeypa
         for _ in range(4):
             yield b"x" * 32_000
 
-    headers = {"Content-Type": "multipart/form-data; boundary=b"}
+    headers = {"Content-Type": "multipart/form-data; boundary=b"} | auth(ana)
     r = await client.post(f"/recordings/{uuid4()}/audio", content=chunks(), headers=headers)
     assert r.status_code == 413
+
+
+# --- multipart sem login: o corpo nem comeca a ser lido ---------------------------------------
+
+_MULTIPART = (b"content-type", b"multipart/form-data; boundary=b")
+
+
+async def _raw_post(app, path: str, headers: list[tuple[bytes, bytes]]):
+    """Chama o app direto no ASGI: `(status, cabecalhos, quantas vezes o corpo foi pedido)`."""
+    reads = 0
+    sent: list = []
+
+    async def receive():
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": b"--b--\r\n", "more_body": False}
+
+    async def send(message):
+        sent.append(message)
+
+    scope = _scope(path) | {
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "scheme": "http",
+        "query_string": b"",
+        "root_path": "",
+        "server": ("t", 80),
+        "client": ("127.0.0.1", 1),
+        "headers": headers,
+    }
+    await app(scope, receive, send)
+    return sent[0]["status"], dict(sent[0]["headers"]), reads
+
+
+def _refused_tokens() -> dict[str, list[tuple[bytes, bytes]]]:
+    def bearer(token: str) -> list[tuple[bytes, bytes]]:
+        return [_MULTIPART, (b"authorization", f"Bearer {token}".encode())]
+
+    past = datetime.now(UTC) - timedelta(minutes=1)
+    claims = {"sub": str(uuid4()), "typ": "access", "exp": past}
+    settings = get_settings()
+    expired = jwt.encode(claims, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    valid = create_access_token(uuid4())
+    return {
+        "sem token": [_MULTIPART],
+        "lixo": bearer("lixo"),
+        "vencido": bearer(expired),
+        "token de arquivo": bearer(create_file_token(uuid4())),
+        "outro esquema": [_MULTIPART, (b"authorization", f"Basic {valid}".encode())],
+        "bearer vazio": [_MULTIPART, (b"authorization", b"Bearer ")],
+        "maiusculas": [(b"content-type", b"Multipart/Form-Data; boundary=b")],
+        # A rota le o primeiro `Content-Type`; a checagem tem de ler o mesmo.
+        "tipo repetido": [_MULTIPART, (b"content-type", b"text/plain")],
+    }
+
+
+@pytest.mark.parametrize("case", list(_refused_tokens()))
+@pytest.mark.parametrize("path", ["/files", AUDIO])
+async def test_multipart_without_token_is_401_before_reading_body(app, path, case):
+    status, headers, reads = await _raw_post(app, path, _refused_tokens()[case])
+    assert (status, reads) == (401, 0)
+    assert headers[b"www-authenticate"] == b"Bearer"
+
+
+async def test_declared_length_over_limit_stays_413_without_token(app):
+    too_big = (b"content-length", str(11 * MIB).encode())
+    status, _, reads = await _raw_post(app, "/files", [_MULTIPART, too_big])
+    assert (status, reads) == (413, 0)
+
+
+async def test_multipart_with_a_valid_token_reaches_the_route(client, ana):
+    r = await client.post("/files", files={"file": ("a.pdf", b"%PDF-x")}, headers=auth(ana))
+    assert r.status_code == 201, r.text

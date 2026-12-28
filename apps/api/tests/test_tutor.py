@@ -14,7 +14,7 @@ from estudos.core.config import get_settings
 from estudos.core.db import SessionLocal
 from estudos.core.storage import get_storage
 from estudos.modules.activity.models import ActivityDay
-from estudos.modules.ai import attachments
+from estudos.modules.ai import attachments, quota, retention
 from estudos.modules.ai.deps import get_llm
 from estudos.modules.ai.models import AiConversation, AiMessage, AiMessageFile, AiUsage
 from estudos.modules.ai.providers.base import (
@@ -964,6 +964,180 @@ async def test_conversation_deleted_during_the_call_is_404_and_tokens_are_settle
     (usage,) = await _usages()
     assert (usage.status, usage.input_tokens, usage.ref_id) == ("settled", 10, None)
     assert await _count(AiMessage) == 0
+
+
+# --- idempotencia (`client_id`) ------------------------------------------------------------
+
+
+async def _make_stale() -> None:
+    """Envelhece as reservas abertas alem do prazo (o processo que as abriu morreu ou travou)."""
+    async with SessionLocal() as s:
+        await s.execute(
+            update(AiUsage).values(created_at=datetime.now(UTC) - quota.RESERVATION_TTL * 2)
+        )
+        await s.commit()
+
+
+async def test_repeated_message_returns_stored_exchange(client, aluna, fake_llm, monkeypatch):
+    # Nem a cota esgotada nem o anexo ja usado barram a repeticao: ela nao gasta nada.
+    monkeypatch.setattr(get_settings(), "ai_daily_chat_messages", 1)
+    fake_llm.script.append("resposta")
+    conversation_id = await _conversation(client, aluna)
+    body = {"client_id": str(uuid4()), "file_ids": [await _upload(client, aluna)]}
+
+    first = await _send(client, aluna, conversation_id, **body)
+    again = await _send(client, aluna, conversation_id, **body)
+
+    assert again["user_message"] == first["user_message"]
+    assert again["assistant_message"] == first["assistant_message"]
+    assert again["usage"] == first["usage"]
+    assert first["user_message"]["client_id"] == body["client_id"]
+    assert first["assistant_message"]["client_id"] is None
+    assert len(fake_llm.requests) == 1
+    assert len(await _usages()) == 1 and await _count(AiMessage) == 2
+
+
+async def test_repeated_message_in_a_full_conversation_returns_the_stored_one(
+    client, aluna, fake_llm
+):
+    fake_llm.script.append("ultima")
+    conversation_id = await _conversation(client, aluna)
+    async with SessionLocal() as s:
+        await s.execute(update(AiConversation).values(message_count=98))
+        await s.commit()
+    key = str(uuid4())
+    first = await _send(client, aluna, conversation_id, client_id=key)
+    again = await _send(client, aluna, conversation_id, client_id=key)
+    assert again["assistant_message"] == first["assistant_message"]
+
+
+async def test_repeat_returns_its_own_answer_and_not_the_latest(client, aluna, fake_llm):
+    fake_llm.script += ["r1", "r2"]
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    await _send(client, aluna, conversation_id, "p1", client_id=key)
+    await _send(client, aluna, conversation_id, "p2", client_id=str(uuid4()))
+    again = await _send(client, aluna, conversation_id, "p1", client_id=key)
+    assert again["user_message"]["content"] == "p1"
+    assert again["assistant_message"]["content"] == "r1"
+
+
+async def test_concurrent_message_is_409_in_progress(client, aluna, gated_llm, monkeypatch):
+    # A cota do dia ja esta toda reservada pela primeira: a resposta certa ainda e `in_progress`.
+    monkeypatch.setattr(get_settings(), "ai_daily_chat_messages", 1)
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    seen = []
+
+    async def repeat():
+        seen.append(await _post(client, aluna, conversation_id, client_id=key))
+
+    r = await _during_call(client, aluna, conversation_id, gated_llm, repeat, client_id=key)
+
+    assert r.status_code == 201
+    assert (seen[0].status_code, seen[0].json()) == (409, {"detail": {"code": "in_progress"}})
+    assert gated_llm.calls == 1 and gated_llm.waiting == 1
+    assert [u.status for u in await _usages()] == ["settled"]
+    assert await _count(AiMessage) == 2
+
+
+async def test_simultaneous_sends_with_the_same_client_id_store_one(client, aluna, fake_llm):
+    fake_llm.script += ["r1", "r2"]
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    results = await asyncio.gather(
+        *(_post(client, aluna, conversation_id, client_id=key) for _ in range(3))
+    )
+    assert {r.status_code for r in results} <= {201, 409}
+    assert all(r.json()["detail"] == {"code": "in_progress"} for r in results if r.is_error)
+    assert len({r.json()["user_message"]["id"] for r in results if r.is_success}) == 1
+    assert fake_llm.calls == 1 and len(await _usages()) == 1
+    assert await _count(AiMessage) == 2
+
+
+@pytest.mark.parametrize(
+    ("failure", "closed_as"),
+    [
+        (ProviderTimeout(), "released"),
+        (ProviderRefused(usage=ProviderUsage(100, 20, "fake-model")), "failed"),
+    ],
+)
+async def test_retry_after_provider_failure_works(client, aluna, fake_llm, failure, closed_as):
+    fake_llm.script += [failure, "agora foi"]
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    assert (await _post(client, aluna, conversation_id, client_id=key)).is_error
+    sent = await _send(client, aluna, conversation_id, client_id=key)
+    assert sent["assistant_message"]["content"] == "agora foi"
+    assert [u.status for u in await _usages()] == [closed_as, "settled"]
+
+
+@pytest.mark.parametrize("maintenance", [False, True])
+async def test_late_answer_of_a_stale_reservation_does_not_collide(
+    client, aluna, gated_llm, app, maintenance
+):
+    """A reserva vence com a chamada ainda no provedor, e a repeticao grava antes da original."""
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    other = FakeLLM(["da repeticao"])
+    seen = []
+
+    async def repeat():
+        await _make_stale()
+        if maintenance:
+            async with SessionLocal() as s:
+                await retention.purge_expired(s, get_storage(), datetime.now(UTC))
+        app.dependency_overrides[get_llm] = lambda: other
+        seen.append(await _send(client, aluna, conversation_id, client_id=key))
+
+    r = await _during_call(client, aluna, conversation_id, gated_llm, repeat, client_id=key)
+
+    # A original devolve a troca ja gravada; os tokens dela contam, a mensagem do dia nao.
+    assert r.status_code == 201
+    assert r.json()["user_message"] == seen[0]["user_message"]
+    assert r.json()["assistant_message"]["content"] == "da repeticao"
+    assert await _count(AiMessage) == 2
+    assert sorted(u.status for u in await _usages()) == ["failed", "settled"]
+    assert await _used(client, aluna) == 1
+
+
+async def test_client_id_never_crosses_users_or_conversations(client, aluna, bia, fake_llm):
+    fake_llm.script += ["da ana", "da bia"]
+    await _consent(client, bia)
+    key = str(uuid4())
+    mine, theirs = await _conversation(client, aluna), await _conversation(client, bia)
+    await _send(client, aluna, mine, client_id=key)
+
+    sent = await _send(client, bia, theirs, client_id=key)
+    assert sent["assistant_message"]["content"] == "da bia"
+    assert (await _post(client, bia, mine, client_id=key)).status_code == 404
+
+    # A mesma chave em outra conversa da propria aluna: recusa clara, sem devolver a outra troca.
+    r = await _post(client, aluna, await _conversation(client, aluna), client_id=key)
+    assert (r.status_code, r.json()) == (409, {"detail": {"code": "client_id_reused"}})
+    assert fake_llm.calls == 2
+
+
+async def test_repeat_respects_consent_and_deletion(client, aluna, fake_llm):
+    fake_llm.script.append("resposta")
+    conversation_id = await _conversation(client, aluna)
+    key = str(uuid4())
+    await _send(client, aluna, conversation_id, client_id=key)
+
+    await client.delete("/ai/consent", headers=auth(aluna))
+    r = await _post(client, aluna, conversation_id, client_id=key)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "consent_required"
+
+    await _consent(client, aluna)
+    assert (await client.delete("/ai/data", headers=auth(aluna))).status_code == 204
+    assert (await _post(client, aluna, conversation_id, client_id=key)).status_code == 404
+    assert fake_llm.calls == 1 and await _count(AiMessage) == 0
+
+
+async def test_invalid_client_id_is_422(client, aluna, fake_llm):
+    conversation_id = await _conversation(client, aluna)
+    assert (await _post(client, aluna, conversation_id, client_id="abc")).status_code == 422
+    assert fake_llm.calls == 0
 
 
 # --- entrada e saida -----------------------------------------------------------------------

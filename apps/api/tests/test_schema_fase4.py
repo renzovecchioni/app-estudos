@@ -394,6 +394,15 @@ async def test_indexes_declared_on_models():
         "(user_id, source_post_id, subject_id, source_position)"
         in defs["uq_materials_post_per_subject"]
     )
+    for name, columns in (
+        ("uq_posts_author_client", "(author_id, client_id)"),
+        ("uq_ai_messages_conversation_client", "(conversation_id, client_id)"),
+        ("uq_ai_usage_user_client", "(user_id, client_id)"),
+    ):
+        assert "UNIQUE" in defs[name] and columns in defs[name]
+        assert "client_id IS NOT NULL" in defs[name]
+    usage = defs["uq_ai_usage_user_client"]
+    assert "reserved" in usage and "settled" in usage and "released" not in usage
     assert "WHERE (source_post_id IS NOT NULL)" in defs["uq_materials_post_per_subject"]
     assert "created_at DESC" in defs["ix_posts_author_created"]
     assert "created_at DESC" in defs["ix_posts_created"]

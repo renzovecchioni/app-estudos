@@ -1,6 +1,9 @@
 """Tutor: conversas privadas do usuário e o envio de uma mensagem ao modelo.
 
-`send_message` segue sempre esta ordem:
+Com `client_id`, repetir um envio devolve a troca já gravada (procurada antes de tudo) ou, enquanto
+a primeira chamada está no provedor, 409 `in_progress`. O que falhou pode ser repetido.
+
+Sem troca gravada, `send_message` segue sempre esta ordem:
 1. valida no banco e encerra a transação;
 2. lê os anexos e extrai os PDFs, sem conexão (`_read_sources`);
 3. em outra transação, confere tudo de novo e monta o contexto e o pedido;
@@ -190,6 +193,7 @@ def _message_out(message: AiMessage, files: Sequence[File]) -> MessageOut:
         ai_generated=message.role == "assistant",
         model=message.model,
         files=[MessageFileOut(id=file.id, mime=file.mime) for file in files],
+        client_id=message.client_id,
         created_at=message.created_at,
     )
 
@@ -417,6 +421,7 @@ async def _save_exchange(
         role="user",
         content=body.text,
         hint_level=body.hint_level,
+        client_id=body.client_id,
         created_at=asked_at,
     )
     reply = AiMessage(
@@ -441,6 +446,54 @@ async def _save_exchange(
     conversation.updated_at = reply.created_at
     await session.flush()
     return _message_out(question, files), _message_out(reply, [])
+
+
+async def _stored_exchange(
+    session: AsyncSession, user_id: UUID, conversation_id: UUID, client_id: UUID | None
+) -> SentMessageOut | None:
+    """A troca já gravada com este `client_id` nesta conversa do usuário, se houver."""
+    if client_id is None:
+        return None
+    question = await session.scalar(
+        select(AiMessage).where(
+            AiMessage.conversation_id == conversation_id,
+            AiMessage.user_id == user_id,
+            AiMessage.client_id == client_id,
+        )
+    )
+    if question is None:
+        return None
+    # `_save_exchange` grava as duas com a conversa travada: a resposta é a mensagem seguinte.
+    reply, usage = (
+        await session.execute(
+            select(AiMessage, AiUsage)
+            .outerjoin(AiUsage, AiUsage.id == AiMessage.usage_id)
+            .where(
+                AiMessage.conversation_id == conversation_id,
+                AiMessage.created_at > question.created_at,
+            )
+            .order_by(AiMessage.created_at)
+            .limit(1)
+        )
+    ).one()
+    files = await session.scalars(
+        select(File)
+        .join(AiMessageFile, AiMessageFile.file_id == File.id)
+        .where(AiMessageFile.message_id == question.id)
+        .order_by(AiMessageFile.position)
+    )
+    return SentMessageOut(
+        user_message=_message_out(question, list(files)),
+        assistant_message=_message_out(reply, []),
+        sources_used=[],
+        usage=ChatUsageOut(
+            model=reply.model or "",
+            input_tokens=usage.input_tokens if usage else 0,
+            output_tokens=usage.output_tokens if usage else 0,
+        ),
+        truncated=False,
+        pdf_truncated=False,
+    )
 
 
 async def _open_conversation(
@@ -504,6 +557,32 @@ async def send_message(
     conversation_id: UUID,
     body: MessageIn,
 ) -> SentMessageOut:
+    """Envia, ou devolve a troca que este `client_id` já gravou."""
+    user_id = user.id
+    stored = await _stored_exchange(session, user_id, conversation_id, body.client_id)
+    if stored is not None:
+        return stored
+    try:
+        return await _send_new(session, storage, provider, user, conversation_id, body)
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_409_CONFLICT:
+            raise
+        # A primeira pode ter terminado depois da busca acima, e aí a conversa cheia, o anexo em uso
+        # ou a chave já acertada são efeito dela.
+        stored = await _stored_exchange(session, user_id, conversation_id, body.client_id)
+        if stored is None:
+            raise
+        return stored
+
+
+async def _send_new(
+    session: AsyncSession,
+    storage: Storage,
+    provider: LLMProvider,
+    user: User,
+    conversation_id: UUID,
+    body: MessageIn,
+) -> SentMessageOut:
     conversation = await _open_conversation(session, user.id, conversation_id)
     user_id = user.id
     if body.file_ids or body.material_ids:
@@ -559,11 +638,24 @@ async def send_message(
         est_tokens=quota.estimate_tokens(chars, request),
         ref_type=USAGE_REF,
         ref_id=conversation.id,
+        client_id=body.client_id,
     )
 
     answer, result = await _call(session, provider, request, reservation)
 
     try:
+        if body.client_id is not None:
+            # A reserva venceu durante a chamada e uma repetição gravou primeiro: vale a dela.
+            await _get_conversation(session, user_id, conversation_id, lock=True)
+            stored = await _stored_exchange(session, user_id, conversation_id, body.client_id)
+            if stored is not None:
+                await quota.settle_failed(
+                    session,
+                    reservation,
+                    usage=ProviderUsage(result.input_tokens, result.output_tokens, result.model),
+                )
+                await session.commit()
+                return stored
         saved = await _save_exchange(
             session,
             user_id,

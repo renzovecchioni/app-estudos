@@ -3,7 +3,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { StrictMode, useEffect, useState } from "react";
 import { AppState, Linking, Platform } from "react-native";
 
-import { ApiError, api, uploadWithProgress } from "@/api/client";
+import { ApiError, api, refreshSession, uploadWithProgress } from "@/api/client";
 import { useSession } from "@/api/session";
 import type { AiConsent, AiUsage, RecordingDetail, RecordingIn, RecordingNote, RecordingStatus } from "@/api/types";
 import RecordingNowScreen from "@/app/(tabs)/ia/gravar/gravando";
@@ -43,8 +43,10 @@ jest.mock("expo-router", () => ({
   useFocusEffect: (effect: () => void | (() => void)) => require("./helpers/render").useFocusEffect(effect),
   usePreventRemove: (blocked: boolean, onBlocked: () => void) => void (mockPrevent = { blocked, onBlocked }),
 }));
+// O que está guardado como tokens; `null` = nada (a renovação antes do envio acontece).
+let mockStoredTokens: string | null = null;
 jest.mock("expo-secure-store", () => ({
-  getItemAsync: async () => null,
+  getItemAsync: async () => mockStoredTokens,
   setItemAsync: async () => {},
   deleteItemAsync: async () => {},
 }));
@@ -56,10 +58,12 @@ jest.mock("@/api/client", () => ({
   ...jest.requireActual("@/api/client"),
   api: jest.fn(),
   uploadWithProgress: jest.fn(),
+  refreshSession: jest.fn(async () => true),
 }));
 
 const apiMock = api as jest.Mock;
 const uploadMock = uploadWithProgress as jest.Mock;
+const refreshMock = refreshSession as jest.Mock;
 
 const MIN = 60_000;
 const AUDIO = "file:///cache/Audio/aula.m4a";
@@ -114,6 +118,7 @@ beforeEach(() => {
   creates = [];
   notesSent = [];
   uploads = [];
+  mockStoredTokens = null;
   createError = deleteError = null;
   lostCreate = null;
   listFails = false;
@@ -740,6 +745,61 @@ describe("gravando", () => {
     await press("Tentar de novo");
     await waitFor(() => expect(uploads).toHaveLength(2));
     expect(parts(uploads[1])).toEqual(parts(uploads[0]));
+  });
+
+  test("test_audio_upload_renews_token_first", async () => {
+    await startRecording();
+    await stopAndSend();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock.mock.invocationCallOrder[0]).toBeLessThan(uploadMock.mock.invocationCallOrder[0]);
+  });
+
+  /** JWT de mentira (só o miolo é lido), com o `exp` a `ms` de agora. */
+  const storeAccessToken = (claims: object) => {
+    const payload = btoa(JSON.stringify(claims)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    mockStoredTokens = JSON.stringify({ access: `cabecalho.${payload}.assinatura`, refresh: "r" });
+  };
+  const expIn = (ms: number) => ({ sub: "u1", typ: "access", exp: Math.floor((Date.now() + ms) / 1000) });
+
+  test("token com mais de 5 minutos de vida: envia sem gastar o refresh token", async () => {
+    await startRecording();
+    storeAccessToken(expIn(6 * MIN));
+    await stopAndSend();
+    expect(uploads).toHaveLength(1);
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["perto de vencer", () => storeAccessToken(expIn(4 * MIN))],
+    ["vencido", () => storeAccessToken(expIn(-MIN))],
+    ["sem exp", () => storeAccessToken({ sub: "u1" })],
+    ["ilegível", () => void (mockStoredTokens = JSON.stringify({ access: "nao-e-jwt", refresh: "r" }))],
+  ])("token %s: renova antes do envio", async (_name, store) => {
+    await startRecording();
+    store();
+    await stopAndSend();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(refreshMock.mock.invocationCallOrder[0]).toBeLessThan(uploadMock.mock.invocationCallOrder[0]);
+  });
+
+  test("renovação sem rede: o envio segue e, se falhar, o áudio continua para tentar de novo", async () => {
+    refreshMock.mockRejectedValueOnce(network());
+    await startRecording();
+    await stopAndSend();
+    await act(async () => uploads[0].fail(new ApiError(500, "Erro 500")));
+    expect(await screen.findByText("O envio falhou")).toBeTruthy();
+    expect(mockDisk.deleted).toEqual([]);
+    await press("Tentar de novo");
+    await waitFor(() => expect(uploads).toHaveLength(2));
+    expect(parts(uploads[1])).toEqual(parts(uploads[0]));
+  });
+
+  test("renovação que nunca responde não prende o envio", async () => {
+    refreshMock.mockImplementationOnce(() => new Promise(() => {}));
+    await startRecording();
+    await press("Parar e enviar");
+    await elapse(21_000);
+    await waitFor(() => expect(uploads).toHaveLength(1));
   });
 
   test("arquivo acima de 40 MiB não é enviado", async () => {

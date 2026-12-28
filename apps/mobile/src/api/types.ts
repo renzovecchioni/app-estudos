@@ -371,6 +371,8 @@ export type PostIn = {
   achievement_type?: AchievementType;
   /** Resposta do Tutor (do próprio autor) que originou a publicação: o servidor é quem marca `ai_generated`. */
   ai_message_id?: string | null;
+  /** Chave de idempotência: repetir a mesma devolve a publicação já criada. */
+  client_id?: string;
 };
 
 export type AnswerOut = { is_correct: boolean; correct_index: number; explanation: string | null };
@@ -654,6 +656,8 @@ export type TutorMessageIn = {
   hint_level?: 1 | 2 | 3 | null;
   file_ids?: string[];
   material_ids?: string[];
+  /** Chave de idempotência: repetir a mesma devolve a troca já gravada (409 `in_progress` se ainda roda). */
+  client_id?: string;
 };
 export type TutorMessageFile = { id: string; mime: string };
 export type TutorMessageOut = {
@@ -665,6 +669,8 @@ export type TutorMessageOut = {
   ai_generated: boolean;
   model: string | null;
   files: TutorMessageFile[];
+  /** O do envio, só na pergunta do aluno. */
+  client_id: string | null;
   created_at: string;
 };
 export type ConversationDetail = ConversationOut & { messages: TutorMessageOut[] };

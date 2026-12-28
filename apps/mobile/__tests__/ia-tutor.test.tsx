@@ -6,6 +6,7 @@ import type { ConversationOut, SentTutorMessage, TutorMessageIn, TutorMessageOut
 import TutorChatScreen from "@/app/(tabs)/ia/tutor/[id]";
 import TutorListScreen from "@/app/(tabs)/ia/tutor/index";
 import { takeDraft } from "@/features/ia/tutorDrafts";
+import { IN_PROGRESS_CHECKS, VERIFY_EVERY_MS } from "@/features/ia/useTutorChat";
 import { tokens } from "@/ui/tokens";
 
 import { conversation, consent, me as makeMe, tutorMessage, usage } from "./helpers/ai";
@@ -56,6 +57,7 @@ function saveAndAnswer(body: TutorMessageIn, over: Partial<SentTutorMessage> = {
     content: body.text ?? "",
     mode: body.mode ?? "free",
     hint_level: body.hint_level ?? null,
+    client_id: body.client_id ?? null,
   });
   const assistant_message = tutorMessage({
     id: `a${seq}`,
@@ -224,7 +226,7 @@ describe("conversa", () => {
     await type("Me ajuda com a questao 3");
     await fireEvent.press(chip("Dica"));
     await waitFor(() => expect(sends).toHaveLength(1));
-    expect(sends[0]).toEqual({ text: "Me ajuda com a questao 3", mode: "hint", hint_level: 1 });
+    expect(sends[0]).toEqual({ text: "Me ajuda com a questao 3", mode: "hint", hint_level: 1, client_id: expect.any(String) });
 
     for (const [i, level] of [2, 3, 3].entries()) {
       await waitFor(() => expect(isDisabled(chip("Dica"))).toBe(false));
@@ -263,7 +265,7 @@ describe("conversa", () => {
     await type("  O que é um evento independente?  ");
     await fireEvent.press(sendButton());
     await waitFor(() => expect(sends).toHaveLength(1));
-    expect(sends[0]).toEqual({ text: "O que é um evento independente?", mode: "free" });
+    expect(sends[0]).toEqual({ text: "O que é um evento independente?", mode: "free", client_id: expect.any(String) });
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
     expect(field().props.value).toBe("");
   });
@@ -455,122 +457,125 @@ describe("conversa", () => {
   });
 });
 
-// --- falha incerta: a resposta ainda pode chegar -----------------------------------------------
+// --- falha incerta e envio em andamento --------------------------------------------------------
 
-/** Teto de latencia do servidor usado pelo app (2 chamadas de 60 s + folga): ver `SERVER_LATENCY_CEILING_MS`. */
-const CEILING = 130_000;
 const VERIFYING = "Verificando se a mensagem chegou…";
+const IN_PROGRESS = new ApiError(409, "Erro 409", false, { code: "in_progress" });
 const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 const retryButton = () => screen.queryByRole("button", { name: "Tentar de novo" });
 
-describe("falha incerta: o servidor pode ainda estar terminando", () => {
+describe("falha incerta: repetir com o mesmo client_id nao duplica", () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
-  test("a conexao cai e o servidor so grava 20 s depois: espera, nao oferece reenvio e mostra a resposta", async () => {
+  test("sem resposta e sem a mensagem no servidor: oferece Tentar de novo na hora, com o mesmo client_id", async () => {
+    for (const lost of [LOST, new ApiError(502, "Erro 502"), new ApiError(503, "Erro 503"), new ApiError(504, "x")]) {
+      sends = [];
+      onSend = async (body) => {
+        if (sends.length === 1) throw lost;
+        return saveAndAnswer(body);
+      };
+      const view = await openChat();
+      await type("Explique P(A|B)");
+      await fireEvent.press(sendButton());
+      expect(await screen.findByText("Não enviada")).toBeTruthy(); // sem esperar janela nenhuma
+      expect(sends).toHaveLength(1);
+
+      await fireEvent.press(retryButton()!);
+      expect(await screen.findByText(/^Resposta \d$/)).toBeTruthy();
+      expect(sends).toHaveLength(2);
+      expect(sends[0].client_id).toEqual(expect.any(String));
+      expect(sends[1]).toEqual(sends[0]);
+      expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1);
+      await view.unmount();
+    }
+  });
+
+  test("in_progress: rele a conversa ate a resposta aparecer, sem botoes e sem reenviar", async () => {
     onSend = async (body) => {
-      setTimeout(() => saveAndAnswer(body), 20_000); // o servidor ainda esta no modelo
-      throw LOST;
+      if (sends.length === 1) {
+        setTimeout(() => saveAndAnswer(body), 20_000); // o servidor ainda esta no modelo
+        throw LOST;
+      }
+      throw IN_PROGRESS;
     };
     await openChat();
     await type("Quanto é 2+2?");
     await fireEvent.press(sendButton());
+    expect(await screen.findByText("Não enviada")).toBeTruthy();
+    await fireEvent.press(retryButton()!);
 
-    // Nada de "Tentar de novo" enquanto a resposta ainda pode chegar; o aviso e uma regiao viva.
+    // O aviso e uma regiao viva, e nada se reenvia enquanto a resposta ainda pode chegar.
     expect(await screen.findByText(VERIFYING)).toBeTruthy();
     expect(screen.getByLabelText(VERIFYING).props.accessibilityLiveRegion).toBe("polite");
     expect(retryButton()).toBeNull();
     expect(screen.queryByRole("button", { name: "Editar mensagem" })).toBeNull();
     expect(isDisabled(sendButton())).toBe(true);
-    await advance(9_000);
-    expect(screen.getByText(VERIFYING)).toBeTruthy();
-    expect(retryButton()).toBeNull();
 
-    await advance(15_000);
+    await advance(25_000);
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
-    expect(screen.getAllByText("Quanto é 2+2?")).toHaveLength(1);
     expect(screen.queryByText(VERIFYING)).toBeNull();
-    expect(posts()).toHaveLength(1); // nunca reenviou
-    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(screen.getAllByText("Quanto é 2+2?")).toHaveLength(1);
+    expect(sends).toHaveLength(2);
   });
 
-  test("a janela fecha sem a mensagem: volta a falha com Tentar de novo e o reenvio grava uma vez so", async () => {
-    let attempt = 0;
+  test("in_progress que nunca termina: para de reler e devolve o Tentar de novo com aviso claro", async () => {
+    onSend = async () => {
+      throw IN_PROGRESS;
+    };
+    await openChat();
+    await type("Me explica");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText(VERIFYING)).toBeTruthy();
+    await advance(IN_PROGRESS_CHECKS * VERIFY_EVERY_MS + 1_000);
+    expect(await screen.findByText(/A IA ainda está respondendo esta mensagem/)).toBeTruthy();
+    expect(screen.queryByText(/chegou ao limite de mensagens/)).toBeNull(); // nao e "conversa cheia"
+    expect(retryButton()).toBeTruthy();
+    expect(sends).toHaveLength(1);
+  });
+
+  test("Editar depois de falha incerta: sem mudar nada repete o client_id; com o texto mudado, nao", async () => {
     onSend = async (body) => {
-      attempt += 1;
-      if (attempt === 1) throw LOST; // nunca chegou ao servidor
+      if (sends.length % 2 === 1) throw LOST;
       return saveAndAnswer(body);
     };
     await openChat();
     await type("Explique P(A|B)");
     await fireEvent.press(sendButton());
-    expect(await screen.findByText(VERIFYING)).toBeTruthy();
-    await advance(CEILING - 10_000);
-    expect(retryButton()).toBeNull(); // ainda dentro da janela
-
-    await advance(20_000);
-    expect(await screen.findByText("Não enviada")).toBeTruthy();
-    expect(screen.queryByText(VERIFYING)).toBeNull();
-    expect(posts()).toHaveLength(1);
-    expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1); // a bolha nao sumiu
-
-    await fireEvent.press(retryButton()!);
+    await fireEvent.press(await screen.findByRole("button", { name: "Editar mensagem" }));
+    await fireEvent.press(sendButton()); // o mesmo conteudo: nao pode ser cobrado de novo
     expect(await screen.findByText("Resposta 1")).toBeTruthy();
-    expect(posts()).toHaveLength(2);
-    expect(screen.getAllByText("Explique P(A|B)")).toHaveLength(1);
-    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(sends[1]).toEqual(sends[0]);
+
+    await type("E P(B|A)?");
+    await fireEvent.press(sendButton());
+    await fireEvent.press(await screen.findByRole("button", { name: "Editar mensagem" }));
+    await type("E P(B|A), por quê?");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText("Resposta 2")).toBeTruthy();
+    expect(new Set(sends.map((b) => b.client_id)).size).toBe(3);
   });
 
-  test("502 e 503 sem corpo da API (proxy) tambem sao incertos", async () => {
-    for (const status of [502, 503]) {
-      sends = [];
-      stored = [];
-      onSend = async () => {
-        throw new ApiError(status, `Erro ${status}`);
-      };
-      const view = await openChat();
-      await type(`Pergunta ${status}`);
-      await fireEvent.press(sendButton());
-      expect(await screen.findByText(VERIFYING)).toBeTruthy();
-      expect(retryButton()).toBeNull();
-      await view.unmount();
-    }
-  });
-
-  test("a conferencia falha (rede ruim): nao reenvia, avisa que nao deu para conferir e so reenvia depois de conferir", async () => {
-    let checkFails = false;
+  test("client_id_reused tem texto proprio, nao 'conversa cheia'", async () => {
     onSend = async () => {
-      checkFails = true; // a partir daqui as leituras da conversa falham
+      throw new ApiError(409, "Erro 409", false, { code: "client_id_reused" });
+    };
+    await openChat();
+    await type("Oi");
+    await fireEvent.press(sendButton());
+    expect(await screen.findByText(/Use Editar mensagem e envie de novo/)).toBeTruthy();
+    expect(screen.queryByText(/chegou ao limite de mensagens/)).toBeNull();
+  });
+
+  test("mensagem igual de outro envio nao conta como entregue", async () => {
+    onSend = async (body) => {
+      saveAndAnswer({ ...body, client_id: "de-outro-aparelho" });
       throw LOST;
     };
-    const base = apiMock.getMockImplementation()!;
-    apiMock.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
-      if (checkFails && path === "/ai/conversations/c1" && (init?.method ?? "GET") === "GET") throw LOST;
-      return base(path, init);
-    });
     await openChat();
-    await type("Me explica");
+    await type("igual");
     await fireEvent.press(sendButton());
-    expect(await screen.findByText(VERIFYING)).toBeTruthy();
-    await advance(10_000);
-    expect(await screen.findByText(/Não foi possível conferir se a mensagem foi enviada/)).toBeTruthy();
-    expect(posts()).toHaveLength(1);
-    expect(screen.getAllByText("Me explica")).toHaveLength(1);
-
-    // Ainda sem conferir: tocar de novo confere (de novo falha) e NAO manda.
-    await fireEvent.press(retryButton()!);
-    await advance(10_000);
-    expect(await screen.findByText(/Não foi possível conferir se a mensagem foi enviada/)).toBeTruthy();
-    expect(posts()).toHaveLength(1);
-
-    // A rede volta, a mensagem nao esta no servidor e a janela ja passou: agora reenvia, uma vez.
-    checkFails = false;
-    onSend = async (body) => saveAndAnswer(body);
-    await advance(CEILING);
-    await fireEvent.press(retryButton()!);
-    expect(await screen.findByText("Resposta 1")).toBeTruthy();
-    expect(posts()).toHaveLength(2);
-    expect(stored.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(await screen.findByText("Não enviada")).toBeTruthy();
   });
 
   test("dois toques seguidos em Tentar de novo mandam uma vez so", async () => {

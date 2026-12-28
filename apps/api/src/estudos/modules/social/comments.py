@@ -57,7 +57,11 @@ def _readable(viewer: User, model) -> ColumnElement[bool]:
         .exists()
     )
     author_is_adult = (
-        select(User.id).where(User.id == model.author_id, adult_filter()).correlate(model).exists()
+        select(User.id)
+        .where(User.id == model.author_id, adult_filter())
+        .correlate(model)
+        .offset(0)  # busca pela chave; sem ele o Postgres monta um hash de todos os adultos
+        .exists()
     )
     return and_(
         model.deleted_at.is_(None),

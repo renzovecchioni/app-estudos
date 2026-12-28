@@ -131,9 +131,28 @@ def _search_text(*parts: str | None) -> str:
 
 
 async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
+    """Publica, ou devolve o post que o autor ja criou com o mesmo `client_id`.
+
+    O repetido pode estar apagado ou em analise: quem monta a resposta (`build_post_out`) aplica a
+    visibilidade de sempre (404 para o apagado).
+    """
     # Permissao ANTES de qualquer consulta: quem nao pode publicar nao descobre nada.
     if (denial := _publish_denial(user)) is not None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, denial)
+
+    # Serializa as publicacoes do mesmo usuario ate o commit: sem isto, publicacoes simultaneas
+    # leem a mesma contagem e passam do teto, e a repeticao com o mesmo `client_id` nao veria o
+    # post da primeira. Chave propria: nao disputa com os uploads. Vem antes da trava dos arquivos.
+    await session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"post:{user.id}", 0)))
+    )
+    if data.client_id is not None:
+        existing = await session.scalar(
+            select(Post).where(Post.author_id == user.id, Post.client_id == data.client_id)
+        )
+        if existing is not None:
+            return existing
+
     if user.profile_visibility == "followers" and data.visibility != "followers":
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -149,11 +168,6 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
             status.HTTP_422_UNPROCESSABLE_CONTENT, "A rotina precisa de ao menos uma imagem"
         )
 
-    # Serializa as publicacoes do mesmo usuario ate o commit (sem isto, publicacoes simultaneas
-    # leem a mesma contagem e passam do teto). Chave propria: nao disputa com os uploads.
-    await session.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"post:{user.id}", 0)))
-    )
     recent = await session.scalar(
         select(func.count())
         .select_from(Post)
@@ -184,6 +198,7 @@ async def create_post(session: AsyncSession, user: User, data: PostIn) -> Post:
         question=question,
         achievement=achievement,
         ai_generated=ai_generated,
+        client_id=data.client_id,
         search_text=_search_text(data.title, body, question["statement"] if question else None),
     )
     session.add(post)

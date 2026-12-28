@@ -24,6 +24,7 @@ class Material(IdMixin, CreatedAtMixin, Base):
             "kind IN ('note','link','pdf','image','mindmap','exercises')", name="ck_materials_kind"
         ),
         Index("ix_materials_user_subject", "user_id", "subject_id"),
+        Index("ix_materials_file", "file_id"),  # `files.service.in_use` e a FK no DELETE
         CheckConstraint(
             "origin IN ('own','post','message','ai','recording')", name="ck_materials_origin"
         ),

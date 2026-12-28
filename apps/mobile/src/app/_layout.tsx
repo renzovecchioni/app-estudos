@@ -8,6 +8,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState } from "react";
 
 import { SessionProvider } from "@/api/session";
+import { useAppFocus } from "@/lib/useAppFocus";
 import { RootRoutes } from "@/navigation/RootRoutes";
 import { ThemeProvider } from "@/ui/theme";
 
@@ -22,6 +23,8 @@ export default function RootLayout() {
     Inter_700Bold,
   });
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1 } } }));
+
+  useAppFocus();
 
   useEffect(() => {
     if (loaded || error) SplashScreen.hideAsync();

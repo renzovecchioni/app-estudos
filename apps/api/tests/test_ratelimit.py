@@ -1,4 +1,12 @@
+import asyncio
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from estudos.core.config import get_settings
 from estudos.core.ratelimit import SlidingWindowLimiter
+from estudos.modules.auth import router as auth_router
+from tests.conftest import auth, register
 
 
 class FakeClock:
@@ -132,3 +140,163 @@ def test_eviction_is_least_recently_active_so_hammered_keys_stay_limited():
     assert limiter.hit("a") > 0  # "a" continua ativa (bloqueada), logo e a mais recente
     limiter.hit("d")  # estoura o teto: sai a menos recente ("b"), nao a "a"
     assert limiter.hit("a") > 0
+
+
+def test_wait_for_queries_without_recording():
+    clock = FakeClock()
+    limiter = SlidingWindowLimiter(2, 10, clock=clock)
+    for _ in range(5):
+        assert limiter.wait_for("k") == 0.0
+    assert len(limiter) == 0  # consultar nao cria chave
+    limiter.hit("k")
+    assert limiter.wait_for("k") == 0.0
+    limiter.hit("k")
+    clock.now = 4
+    assert limiter.wait_for("k") == 6.0
+    clock.now = 10
+    assert limiter.wait_for("k") == 0.0
+
+
+def test_consulting_a_blocked_key_keeps_it_from_being_evicted():
+    limiter = SlidingWindowLimiter(1, 60, clock=FakeClock(), max_keys=3)
+    for key in ("a", "b", "c"):
+        limiter.hit(key)
+    assert limiter.wait_for("a") > 0
+    limiter.hit("d")  # sai a menos recente ("b"), nao a "a"
+    assert limiter.wait_for("a") > 0
+
+
+# --- limite por conta no login ---
+
+PASSWORD = "senha-forte-123"
+WRONG = "errada-123"
+
+
+@pytest.fixture
+def login_clock(monkeypatch):
+    clock = FakeClock()
+    monkeypatch.setattr(auth_router.login_failures._limiter, "_clock", clock)
+    return clock
+
+
+async def _login(app, ip, email, password):
+    """Login vindo do IP `ip` (o limite por IP, 10/min, nao pode mascarar o limite por conta)."""
+    transport = ASGITransport(app=app, client=(f"10.0.{ip}.1", 50000))
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        return await c.post("/auth/login", json={"email": email, "password": password})
+
+
+async def _fail(app, email, times=20):
+    for i in range(times):
+        r = await _login(app, i, email, WRONG)
+        assert r.status_code == 401, (i, r.text)
+
+
+async def test_login_blocks_account_after_20_failures_from_many_ips(app, client, login_clock):
+    tokens = await register(client, "ana@example.com")
+    await register(client, "bia@example.com")
+    await _fail(app, "ana@example.com")
+
+    r = await _login(app, 100, "ana@example.com", PASSWORD)  # IP novo e senha certa
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "900"
+    # A chave e o e-mail em minusculas
+    assert (await _login(app, 101, "ANA@Example.com", PASSWORD)).status_code == 429
+    # Outra conta nao e afetada, e a sessao que ja existia continua renovando
+    assert (await _login(app, 100, "bia@example.com", PASSWORD)).status_code == 200
+    refresh = await client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert refresh.status_code == 200
+
+
+async def test_login_success_does_not_count(app, client, login_clock):
+    await register(client, "ana@example.com")
+    for i in range(25):
+        assert (await _login(app, i, "ana@example.com", PASSWORD)).status_code == 200
+    await _fail(app, "ana@example.com", times=19)
+    assert (await _login(app, 50, "ana@example.com", PASSWORD)).status_code == 200
+    assert (await _login(app, 51, "ana@example.com", WRONG)).status_code == 401  # a 20a falha
+    assert (await _login(app, 52, "ana@example.com", PASSWORD)).status_code == 429
+
+
+async def test_unknown_email_gets_same_response_and_block(app, client, login_clock):
+    await register(client, "ana@example.com")
+
+    async def sequence(email):
+        out = []
+        for i in range(22):
+            r = await _login(app, i, email, WRONG)
+            out.append((r.status_code, r.content, sorted(r.headers.items())))
+        return out
+
+    existing = await sequence("ana@example.com")
+    unknown = await sequence("ninguem@example.com")
+    assert existing == unknown
+    assert [status for status, _, _ in existing] == [401] * 20 + [429] * 2
+
+
+async def test_block_expires_after_15_minutes(app, client, login_clock):
+    await register(client, "ana@example.com")
+    await _fail(app, "ana@example.com")
+
+    # Insistir durante o bloqueio (senha errada ou certa) nao o estende
+    for minute, password in ((1, WRONG), (7, PASSWORD), (14, WRONG)):
+        login_clock.now = minute * 60
+        r = await _login(app, 200 + minute, "ana@example.com", password)
+        assert r.status_code == 429
+        assert r.headers["Retry-After"] == str(900 - minute * 60)
+
+    login_clock.now = 899
+    assert (await _login(app, 30, "ana@example.com", PASSWORD)).status_code == 429
+    login_clock.now = 900
+    assert (await _login(app, 31, "ana@example.com", PASSWORD)).status_code == 200
+
+
+async def test_parallel_failures_cannot_exceed_the_account_limit(app, client, login_clock):
+    await register(client, "ana@example.com")
+    responses = await asyncio.gather(*(_login(app, i, "ana@example.com", WRONG) for i in range(40)))
+    codes = [r.status_code for r in responses]
+    assert (codes.count(401), codes.count(429)) == (20, 20)
+
+
+async def test_account_limit_respects_the_setting(app, client, monkeypatch):
+    await register(client, "ana@example.com")
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", False)
+    await _fail(app, "ana@example.com", times=21)
+
+
+# --- limite por usuario no feed e na consulta de perfil ---
+
+
+async def _exhaust_for_one_user_only(client, url):
+    ana = await register(client, "ana@example.com")
+    bia = await register(client, "bia@example.com")
+    first = (await client.get(url, headers=auth(ana))).status_code
+    assert first != 429
+    for _ in range(59):
+        assert (await client.get(url, headers=auth(ana))).status_code == first
+    r = await client.get(url, headers=auth(ana))
+    assert r.status_code == 429
+    assert 1 <= int(r.headers["Retry-After"]) <= 60
+    # Mesmo IP, outra conta: nao e afetada. Sem token: 401, sem gastar o limite de ninguem.
+    assert (await client.get(url, headers=auth(bia))).status_code == first
+    assert (await client.get(url)).status_code == 401
+    return ana
+
+
+async def test_feed_limited_per_user(client):
+    ana = await _exhaust_for_one_user_only(client, "/feed?tab=following")
+    # As duas abas dividem o mesmo limite
+    assert (await client.get("/feed?tab=for_you", headers=auth(ana))).status_code == 429
+
+
+async def test_profile_lookup_limited_per_user(client):
+    ana = await _exhaust_for_one_user_only(client, "/profiles/fulano")
+    # O nome consultado nao importa: o limite e de quem consulta
+    assert (await client.get("/profiles/sicrano", headers=auth(ana))).status_code == 429
+
+
+async def test_user_limit_respects_the_setting(client, monkeypatch):
+    ana = await register(client, "ana@example.com")
+    monkeypatch.setattr(get_settings(), "rate_limit_enabled", False)
+    for _ in range(61):
+        assert (await client.get("/feed?tab=following", headers=auth(ana))).status_code == 200

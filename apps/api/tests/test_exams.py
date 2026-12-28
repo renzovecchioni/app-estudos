@@ -8,7 +8,9 @@ from tests.conftest import auth
 
 
 def _day(offset: int) -> str:
-    return (date.today() + timedelta(days=offset)).isoformat()
+    # O "hoje" do servidor e o do fuso do usuario (padrao Sao Paulo), nao o da maquina.
+    today = clock.local_today(User(timezone="America/Sao_Paulo"))
+    return (today + timedelta(days=offset)).isoformat()
 
 
 async def _create(client, tokens, subject_id, title="P1", exam_date=None):
@@ -110,7 +112,7 @@ async def test_limit_50_exams_is_409(client, ana, catalog):
         ("   ", "2027-01-10"),
         ("x" * 81, "2027-01-10"),
         ("ok", "1999-12-31"),
-        ("ok", (date.today() + timedelta(days=5 * 366)).isoformat()),
+        ("ok", _day(5 * 366)),
     ],
 )
 async def test_invalid_exam_is_422(client, ana, catalog, title, exam_date):

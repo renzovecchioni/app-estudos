@@ -6,6 +6,7 @@ import { useSubjectCards } from "@/api/learn";
 import { useCreatePost } from "@/api/social";
 import type { Me, PostVisibility } from "@/api/types";
 import { AiBadge } from "@/features/ia/AiBadge";
+import { newClientId } from "@/lib/stopwatch";
 import { Button } from "@/ui/Button";
 import { Chip } from "@/ui/Chip";
 import { ErrorText } from "@/ui/ErrorState";
@@ -124,6 +125,9 @@ export function Composer({ me, onDone, aiShare }: Props) {
   const progress = useAchievementProgress(draft.achievementType, draft.kind === "achievement");
   const create = useCreatePost();
   const submitting = useRef(false);
+  // A chave de idempotência vale para um conteúdo: repetir sem mudar nada não publica duas vezes, e o
+  // que foi editado depois de uma falha é outra publicação (com a mesma chave viria a antiga).
+  const lastSent = useRef<{ content: string; clientId: string } | null>(null);
 
   // Editar qualquer campo apaga o erro da tentativa anterior.
   const update = (patch: Partial<Draft>) => {
@@ -148,7 +152,10 @@ export function Composer({ me, onDone, aiShare }: Props) {
     submitting.current = true;
     setError(null);
     try {
-      await create.mutateAsync(buildPost(effective, attachments.items, aiShare?.messageId));
+      const post = buildPost(effective, attachments.items, aiShare?.messageId);
+      const content = JSON.stringify(post);
+      if (lastSent.current?.content !== content) lastSent.current = { content, clientId: newClientId() };
+      await create.mutateAsync({ ...post, client_id: lastSent.current.clientId });
       onDone(); // continua "enviando": nenhum toque depois do sucesso cria outro post
     } catch (e) {
       setError(publishErrorMessage(e, draft));

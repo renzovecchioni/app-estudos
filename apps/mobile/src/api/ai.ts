@@ -13,7 +13,7 @@ import { useCallback, useRef, useState } from "react";
 import { formatDateTimeIn } from "@/lib/date";
 import { formatInt } from "@/lib/format";
 
-import { ApiError, api, uploadWithProgress } from "./client";
+import { ApiError, api, getAccessToken, refreshSession, uploadWithProgress } from "./client";
 import { forgetRequest, rememberRequest } from "./generationRequests";
 import { readItem, retryTransient } from "./social";
 import type {
@@ -113,6 +113,8 @@ const CODE_TEXT: Record<string, string> = {
     "Não deu para confirmar se o pedido chegou. Ele pode ter sido criado: confira em Seus rascunhos antes de tentar de novo.",
   maybe_recording:
     "Não deu para confirmar o cadastro da gravação com o servidor. Nada foi gravado nem cobrado. Confira a conexão e tente de novo.",
+  in_progress: "A IA ainda está respondendo esta mensagem. Espere um pouco e tente de novo.",
+  client_id_reused: "Não foi possível repetir este envio. Use Editar mensagem e envie de novo.",
   invalid_result: "Alguma parte do rascunho ficou em branco ou grande demais. Confira os campos e tente de novo.",
 };
 
@@ -302,10 +304,10 @@ export function useCreateConversation() {
 }
 
 /**
- * Envia uma mensagem e devolve a resposta inteira (sem streaming). A rota NÃO tem chave de
- * idempotência: reenviar o mesmo corpo grava de novo. Por isso quem repete depois de um erro de rede
- * confere antes se a conversa já tem a mensagem (ver `useTutorChat`). Ao dar certo, a pergunta e a
- * resposta entram no cache da conversa e a lista e o uso são relidos.
+ * Envia uma mensagem e devolve a resposta inteira (sem streaming). Reenviar o mesmo `client_id` devolve
+ * a troca já gravada, ou 409 `in_progress` enquanto a primeira ainda está no modelo (ver
+ * `useTutorChat`). Ao dar certo, a pergunta e a resposta entram no cache da conversa e a lista e o uso
+ * são relidos.
  */
 export function useSendTutorMessage(conversationId: string) {
   const queryClient = useQueryClient();
@@ -628,6 +630,39 @@ export const useSaveNotes = () =>
       apiInTime<RecordingDetail>(`/recordings/${enc(recordingId)}/notes`, { method: "PUT", body: { notes } }),
   });
 
+/** Com mais vida que isto no token de acesso, o envio do áudio não gasta o refresh token. */
+const FRESH_TOKEN_MS = 5 * 60_000;
+
+/** Quanto falta para o JWT vencer, pelo `exp` do miolo (só leitura, sem conferir a assinatura). Ilegível: 0. */
+function tokenLifeMs(token: string | null): number {
+  try {
+    const payload = token!.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(payload.padEnd(Math.ceil(payload.length / 4) * 4, "="))) as { exp?: unknown };
+    return typeof exp === "number" ? exp * 1000 - Date.now() : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Token novo antes do envio longo, se o atual está perto de vencer, para o envio não chegar vencido e subir
+ * tudo duas vezes. Só perto de vencer: se o servidor troca o refresh token (de uso único) e a resposta se
+ * perde, a renovação seguinte conta como reuso, derruba a sessão e o áudio não enviado é apagado.
+ * É só adiantamento: falhando ou demorando, o envio segue (e renova no 401). A renovação não é cancelada
+ * no prazo, pelo mesmo motivo.
+ */
+async function renewBeforeUpload(): Promise<void> {
+  if (tokenLifeMs(await getAccessToken().catch(() => null)) > FRESH_TOKEN_MS) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    refreshSession().catch(() => false),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SHORT_CALL_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
 /** O servidor já tem o áudio desta gravação? Falha de leitura conta como "não sei" (falso). */
 async function audioArrived(id: string, attempts: number): Promise<RecordingDetail | null> {
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -661,6 +696,7 @@ export function useUploadAudio() {
   return useMutation({
     mutationFn: async ({ recordingId, form, durationMs, onProgress, signal }: UploadAudioVars) => {
       form.append("duration_ms", String(durationMs));
+      await renewBeforeUpload();
       try {
         return await uploadWithProgress<RecordingDetail>(`/recordings/${enc(recordingId)}/audio`, form, { onProgress, signal });
       } catch (error) {

@@ -39,6 +39,7 @@ A aba IA tem Tutor, Criar materiais e Gravar aula. O custo é por uso, o públic
 - Modos `free`, `explain`, `steps`, `hint` (nível 1 a 3, só o próximo passo), `similar`, `topic`, `check`. Gabarito e solução oficial só em `explain` e `steps`, e só para questão do catálogo. Conversar não cria tentativa nem conta como estudo.
 - Texto até 4.000 caracteres; até 3 imagens (5 MiB cada) e 1 PDF (30 páginas, 20.000 caracteres). Histórico de 12 mensagens, 100 por conversa, 200 conversas.
 - PDF: extração em até 2 threads por processo, fila de 8 (acima: 503 `busy`), prazo de 10 s, sem conexão do banco presa.
+- **Idempotência** (Fase 7): o envio leva um `client_id` opcional, gravado na pergunta (único por conversa) e na reserva de cota (único por usuário entre `reserved` e `settled`). Repetir devolve a troca gravada, sem reservar cota nem chamar o provedor; com a primeira ainda no provedor, 409 `in_progress`; depois de falha (`failed` ou `released`) a mesma chave pode ser usada de novo. A mesma chave em outra conversa dá 409 `client_id_reused`. Consentimento e posse são conferidos como em qualquer envio (403, 404).
 - A resposta só sai do chat por ato do dono: salvar como nota na matéria ou publicar na Rede (`ai_message_id`, que marca `posts.ai_generated`). O selo acompanha a cópia do post para a biblioteca.
 
 ### Geração de material
@@ -66,10 +67,12 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Rate limit por IP em memória (ADR 0001). Injeção de prompt só **mitigada**. Não há moderação da saída.
 - Cotas são provisórias e o custo não é cobrado. Provocar timeouts gera gasto não contabilizado.
 - Menor usa a IA e pode gravar aula; consentimento dos responsáveis e de quem tem a voz gravada continua pendente.
-- O FastAPI lê o corpo multipart **antes** de autenticar: um pedido sem token válido ainda ocupa banda e disco temporário até o teto da rota.
+- Envio `multipart/*` sem token de acesso válido leva 401 antes de o corpo ser lido (`core/bodylimit.py`, só o token, sem banco). Token válido de usuário que não existe mais, e corpo que não é multipart (JSON, `urlencoded`), ainda são lidos até o teto da rota antes do 401.
 - Um só usuário pode ocupar as 8 vagas de extração de PDF e causar 503 nos anexos dos outros.
-- Envio concorrente pode passar um pouco das 100 mensagens por conversa. Sem deduplicação por conteúdo.
-- `DELETE /ai/data` devolve a reserva de um chat em andamento, o que permite exceder a cota em paralelo (limitado pelo rate limit).
+- Envio concorrente pode passar um pouco das 100 mensagens por conversa. Sem `client_id` não há deduplicação, e com ele o corpo repetido não é comparado com o original.
+- A repetição de um `client_id` não traz `sources_used`, `truncated` nem `pdf_truncated` (não são guardados), e responde 503 se a IA estiver sem chave.
+- Processo morto durante a chamada: a mesma chave responde `in_progress` até a reserva vencer (15 min). Se a chamada passar desse prazo e uma repetição gravar antes, a original devolve a troca da repetição e só os tokens dela contam.
+- `DELETE /ai/data` mantém aberta a reserva de chat com menos de 15 min (a chamada pode estar em andamento); se ela morreu, a cota do dia só volta quando a reserva vence.
 - Gerações **salvas nunca expiram** (o texto colado é limpo, o resultado fica).
 
 ### Desempenho e operação
@@ -79,19 +82,20 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - PDF: o prazo de 10 s só é conferido entre páginas, então o total é o prazo mais uma página.
 - Erro do transcritor nas 3 tentativas devolve a cota: um arquivo que quebre o transcritor tarde gasta CPU sem cobrar.
 - A espera por vaga no limite de chamadas simultâneas não tem prazo.
-- Orçamento de tokens da geração menor que os tetos do esquema: pedido grande pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês).
-- Bytes órfãos se o storage falhar depois do commit (sem varredura). S3 continua pendente.
+- Orçamento visível da geração (Fase 7): `summary`, `guide` e `exam_review` 6000 tokens, `mindmap` 5000, 150 por flashcard e 450 por exercício ou questão de simulado (mais 300 fixos). Nos três documentos o modelo é limitado a 12 seções de 900 caracteres (prompt e esquema; acima disso vai para o reparo); a edição do aluno e rascunhos já gravados seguem os tetos de 30 seções, 8000 caracteres cada e 20 mil no total. Nos demais tipos e no checklist os tetos do esquema continuam maiores que o orçamento: resposta muito longa ainda pode falhar com `output_too_long` (devolve a cota diária; os tokens contam no mês). Nada disso foi medido com o modelo real, nem o tempo de um simulado de 30 questões contra o prazo de 180 s por tentativa (240 s no total).
+- Bytes órfãos se o storage falhar depois do commit (a varredura da Fase 7 só cobre linhas de `files`). S3 continua pendente.
 - Um trabalho na fila há mais de 15 min (worker parado) deixa de contar na cota até rodar. Linhas de `jobs` não são apagadas.
 - Gravação cujo resumo falha com `output_too_long` mantém a transcrição legível e salvável, mas não serve de fonte para gerar material (a nota salva serve).
 
 ### App
-- Sem chave de idempotência nos POSTs. Após falha de rede incerta o app relê o servidor antes de reenviar; a janela de 130 s do Tutor é **heurística**, e uma geração idêntica recente pode ser confundida com a nova.
+- Só o envio ao Tutor tem chave de idempotência. Nos outros POSTs (geração, gravação, conversa), após falha de rede incerta o app relê o servidor antes de reenviar, e uma geração idêntica recente pode ser confundida com a nova.
+- No Tutor, "Tentar de novo" repete o mesmo `client_id`; com `in_progress` o app relê a conversa por até cerca de 1 min e devolve o botão. Depois de um envio incerto, "Editar mensagem" só gera outra chave se o conteúdo mudar (aí, se a original também for respondida, as duas ficam na conversa), e Voltar não apaga os anexos: eles ficam guardados para a conversa e só são apagados quando outra conversa do Tutor é aberta.
 - Sem nova tentativa automática de rede além do que está acima; o reenvio é manual.
-- O acompanhamento (polling) para ao sair da tela, mas **não** ao ir para segundo plano (não há `focusManager` ligado ao `AppState`).
+- ~~O acompanhamento (polling) não para ao ir para segundo plano~~ — resolvido na Fase 7: `focusManager` ligado ao `AppState` (`lib/useAppFocus.ts`); não conferido em aparelho.
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
-- Envio de áudio lento (acima de ~15 min, a validade do token) recebe 401 no fim e falha sempre: o app só renova depois do 401, e reenvia tudo uma vez.
+- Desde a Fase 7 o app renova o token antes de enviar o áudio (espera até 20 s), mas só se o token de acesso tiver 5 min de vida ou menos (ou `exp` ilegível). Um envio que demore mais que o que resta ao token (entre 5 e ~15 min) ainda pode receber 401 no fim e reenviar tudo uma vez. Se uma renovação (esta ou qualquer outra) troca o refresh token e a resposta se perde, a seguinte conta como reuso: a sessão cai e o áudio não enviado é apagado.
 - Envio de arquivo no nativo: o `fetch` do Expo (SDK 58) recusa a parte `{uri, name, type}` do `FormData`, então **todo** upload (`useUploadFile` e o áudio) passa por `uploadWithProgress` (`XMLHttpRequest`). Verificado por teste e na leitura do código do Expo, **não em aparelho**.
-- Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20.
+- Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20 até a varredura (24 h, Fase 7).
 - Câmera, microfone e `expo-file-system` exigem **novo development build**.
 
 ## O que não foi verificado

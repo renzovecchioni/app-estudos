@@ -11,7 +11,15 @@ from estudos.core.db import Base, CreatedAtMixin, IdMixin
 class User(IdMixin, CreatedAtMixin, Base):
     __tablename__ = "users"
     # `files.service.in_use` procura quem usa um arquivo como foto.
-    __table_args__ = (Index("ix_users_avatar_file", "avatar_file_id"),)
+    __table_args__ = (
+        Index("ix_users_avatar_file", "avatar_file_id"),
+        Index(  # busca de usuarios da Rede (`ILIKE '%termo%'`)
+            "ix_users_search_trgm",
+            "search_text",
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "gin_trgm_ops"},
+        ),
+    )
 
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))

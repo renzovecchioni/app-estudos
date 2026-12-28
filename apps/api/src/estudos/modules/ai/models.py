@@ -22,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -85,6 +86,14 @@ class AiUsage(IdMixin, CreatedAtMixin, Base):
         Index("ix_ai_usage_user_day", "user_id", "local_day"),
         Index("ix_ai_usage_user_month", "user_id", "local_month"),
         Index("ix_ai_usage_ref", "ref_id"),  # soltar o vinculo do que foi apagado
+        # `failed` e `released` ficam fora: a chamada que falhou nao bloqueia a nova tentativa.
+        Index(
+            "uq_ai_usage_user_client",
+            "user_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("client_id IS NOT NULL AND status IN ('reserved','settled')"),
+        ),
     )
 
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -102,6 +111,8 @@ class AiUsage(IdMixin, CreatedAtMixin, Base):
     cost_micros: Mapped[int | None] = mapped_column(BigInteger)
     ref_type: Mapped[str | None] = mapped_column(String(20))
     ref_id: Mapped[UUID | None] = mapped_column()
+    # Chave de idempotencia do pedido que abriu a reserva; `quota.release` a apaga.
+    client_id: Mapped[UUID | None] = mapped_column()
     # Dia e mes (primeiro dia) no fuso do usuario, gravados na escrita.
     local_day: Mapped[date] = mapped_column(Date)
     local_month: Mapped[date] = mapped_column(Date)
@@ -134,6 +145,13 @@ class AiMessage(IdMixin, CreatedAtMixin, Base):
         # Cascata de usuario: as FKs para `users` e `ai_usage` procuram por estas colunas.
         Index("ix_ai_messages_user", "user_id"),
         Index("ix_ai_messages_usage", "usage_id"),
+        Index(
+            "uq_ai_messages_conversation_client",
+            "conversation_id",
+            "client_id",
+            unique=True,
+            postgresql_where=text("client_id IS NOT NULL"),
+        ),
     )
 
     conversation_id: Mapped[UUID] = mapped_column(
@@ -146,6 +164,8 @@ class AiMessage(IdMixin, CreatedAtMixin, Base):
     hint_level: Mapped[int | None] = mapped_column(SmallInteger)
     usage_id: Mapped[UUID | None] = mapped_column(ForeignKey("ai_usage.id", ondelete="SET NULL"))
     model: Mapped[str | None] = mapped_column(String(60))
+    # Chave de idempotencia do envio, so na pergunta (a resposta e a mensagem seguinte).
+    client_id: Mapped[UUID | None] = mapped_column()
 
 
 class AiMessageFile(Base):
