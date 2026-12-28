@@ -93,7 +93,7 @@ Apagar conversa, geração, gravação ou `DELETE /ai/data` remove linhas, trech
 - Sem nova tentativa automática de rede além do que está acima; o reenvio é manual.
 - ~~O acompanhamento (polling) não para ao ir para segundo plano~~ — resolvido na Fase 7: `focusManager` ligado ao `AppState` (`lib/useAppFocus.ts`); não conferido em aparelho.
 - Gravação: se o app for morto, o áudio daquela aula se perde para o envio e o arquivo fica no cache privado até a próxima gravação, login ou saída.
-- Desde a Fase 7 o app renova o token antes de enviar o áudio (espera até 20 s). Um envio que demore mais que a validade do token (~15 min) depois disso ainda pode receber 401 no fim e reenviar tudo uma vez.
+- Desde a Fase 7 o app renova o token antes de enviar o áudio (espera até 20 s), mas só se o token de acesso tiver 5 min de vida ou menos (ou `exp` ilegível). Um envio que demore mais que o que resta ao token (entre 5 e ~15 min) ainda pode receber 401 no fim e reenviar tudo uma vez. Se uma renovação (esta ou qualquer outra) troca o refresh token e a resposta se perde, a seguinte conta como reuso: a sessão cai e o áudio não enviado é apagado.
 - Envio de arquivo no nativo: o `fetch` do Expo (SDK 58) recusa a parte `{uri, name, type}` do `FormData`, então **todo** upload (`useUploadFile` e o áudio) passa por `uploadWithProgress` (`XMLHttpRequest`). Verificado por teste e na leitura do código do Expo, **não em aparelho**.
 - Sair da tela do Tutor de certas formas deixa arquivos enviados e não usados contando no teto de 20 até a varredura (24 h, Fase 7).
 - Câmera, microfone e `expo-file-system` exigem **novo development build**.

@@ -30,10 +30,10 @@ export function takeDraftAttachments(conversationId: string): AttachmentItem[] {
 // --- anexos de telas que saíram ----------------------------------------------------------------
 // Anexos já enviados ao servidor e ainda sem uso não podem se perder quando a tela some sem o botão
 // "Voltar" (voltar do sistema, gesto, navegar embora): senão ficam contando no teto de arquivos sem uso
-// do servidor (`MAX_UNATTACHED`), que não varre órfãos, e o aluno não tem como liberá-los. Ao sair, a
+// do servidor (`MAX_UNATTACHED`) até o worker apagá-los (mais de 24 h), e o aluno não tem como liberá-los antes. Ao sair, a
 // tela guarda a bandeja aqui (a mesma conversa a recebe de volta ao reabrir) e a próxima tela do Tutor
 // que abrir apaga os guardados de OUTRAS conversas. Só memória: se o app for encerrado, o que estava
-// guardado se perde sem apagar (limite conhecido; a varredura de órfãos é do servidor).
+// guardado se perde sem apagar daqui, e só a varredura do worker o remove.
 const mounted = new Set<string>();
 /** Telas que estavam abertas na saída da conta: desmontam depois da limpeza e não podem regravar. */
 const forgotten = new Set<string>();
