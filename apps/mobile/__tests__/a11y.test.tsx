@@ -1,6 +1,5 @@
-import { screen } from "@testing-library/react-native";
+import { render, screen } from "@testing-library/react-native";
 import { Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
-import { render } from "@testing-library/react-native";
 
 import { api } from "@/api/client";
 import CanalScreen from "@/app/(tabs)/comunidades/[id]/canal/[channelId]";
@@ -168,15 +167,16 @@ const ROUTES: Record<string, unknown> = {
   "/questions/q1": { id: "q1", topic_id: "t1", statement: "Qual é P(A|B)?", choices: ["0,3", "0,48"], source: "teste", license: null },
 };
 
+// Rotas sem resposta: a tela esconderia os controles que dependem delas e o teste passaria sem vê-los.
 const asked: string[] = [];
 beforeEach(() => {
   asked.length = 0;
   Object.keys(mockParams).forEach((k) => delete mockParams[k]);
   (api as jest.Mock).mockImplementation(async (path: string) => {
     if (path in ROUTES) return ROUTES[path];
-    asked.push(path);
     const bare = path.split("?")[0];
     if (bare in ROUTES) return ROUTES[bare];
+    asked.push(path);
     throw new Error(`rota inesperada ${path}`);
   });
 });
@@ -198,6 +198,7 @@ test.each(SCREENS)("%s: todo controle tem papel e nome", async (_name, ui, param
   Object.assign(mockParams, params);
   await renderScreen(ui());
   expect(await screen.findByText(ready)).toBeTruthy();
+  expect(asked).toEqual([]);
   expect(unlabeledControls(screen)).toEqual([]);
 });
 
