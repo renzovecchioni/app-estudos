@@ -101,10 +101,14 @@ const styles = StyleSheet.create({
   },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: tokens.space.md },
   tile: {
-    width: "47%",
+    // Cresce para dividir a linha em dois: a margem lateral menor deixa "Probabilidade" inteira numa tela de 375.
+    flexBasis: "47%",
+    flexGrow: 1,
+    maxWidth: "48%", // um cartão sozinho na linha mantém a largura dos outros
     minHeight: 160,
     borderRadius: tokens.radius.card,
-    padding: tokens.space.md,
+    paddingVertical: tokens.space.md,
+    paddingHorizontal: tokens.space.sm,
     justifyContent: "space-between",
     gap: tokens.space.sm,
   },

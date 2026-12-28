@@ -168,7 +168,7 @@ function Conversation({ community, channel }: { community: CommunityDetail; chan
   return (
     <>
       <View style={styles.title}>
-        <Text variant="heading" accessibilityRole="header" numberOfLines={1}>
+        <Text variant="heading" accessibilityRole="header" numberOfLines={2}>
           {`# ${channel.name}`}
         </Text>
         <Text variant="caption">{LIVE_LABEL[status]}</Text>

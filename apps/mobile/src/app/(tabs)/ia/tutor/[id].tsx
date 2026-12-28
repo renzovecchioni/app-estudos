@@ -333,7 +333,7 @@ export default function TutorChatScreen() {
         </View>
         {detail && !notFound ? (
           <View style={styles.title}>
-            <Text variant="heading" accessibilityRole="header" numberOfLines={1}>
+            <Text variant="heading" accessibilityRole="header" numberOfLines={2}>
               {detail.title}
             </Text>
             <Text variant="caption">{TUTOR_DISCLAIMER}</Text>
